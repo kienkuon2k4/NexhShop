@@ -308,11 +308,11 @@ export const CardQuad: React.FC<CardQuadProps> = ({
               {/* Progress bar Đã bán */}
               <div className="pt-1.5 space-y-1">
                 <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
-                  <div className="bg-gradient-to-r from-amber-500 to-rose-500 h-full rounded-full w-[82%]"></div>
+                  <div className="bg-gradient-to-r from-amber-500 to-rose-500 h-full rounded-full w-[0%]"></div>
                 </div>
                 <div className="flex justify-between text-[10px] text-slate-500">
-                  <span>Đã bán 82%</span>
-                  <span className="text-rose-600 font-bold">Sắp hết hàng</span>
+                  <span>Đã bán 0</span>
+                  <span className="text-emerald-600 font-bold">Còn hàng</span>
                 </div>
               </div>
             </div>

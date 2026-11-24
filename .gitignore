@@ -39,3 +39,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+/.nextshop.sqlite*
+/.chat_data.json
+*.backup

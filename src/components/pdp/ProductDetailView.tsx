@@ -12,9 +12,13 @@ import {
   RotateCcw,
   Store,
   FileText,
-  BadgeCheck
+  BadgeCheck,
+  Send,
+  MessageSquarePlus,
+  ShieldAlert
 } from 'lucide-react';
-import { Product } from '@/types';
+import { Product, ProductReview } from '@/types';
+import { useAuth } from '@/context/AuthContext';
 import { BuyBox } from './BuyBox';
 import { FREQUENTLY_BOUGHT_TOGETHER } from '@/data/mockData';
 import { formatVND } from '@/utils/format';
@@ -24,15 +28,38 @@ interface ProductDetailViewProps {
   onAddToCart: (product: Product, quantity?: number) => void;
   onBuyNow: (product: Product, quantity?: number) => void;
   onBackToHome: () => void;
+  onAddReview?: (productId: string, review: ProductReview) => Promise<'published' | 'pending' | 'failed'>;
 }
 
 export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   product,
   onAddToCart,
   onBuyNow,
-  onBackToHome
+  onBackToHome,
+  onAddReview
 }) => {
+  const { currentUser, buyerOrders } = useAuth();
   const [selectedVariantIndex, setSelectedVariantIndex] = useState(0);
+
+  // Kiểm tra điều kiện: Chỉ những đơn đã mua và nhận hàng thành công (DELIVERED) mới được đánh giá
+  const isDeliveredBuyer = buyerOrders.some(
+    order => order.status === 'DELIVERED' && 
+      order.items.some(it => it.product.id === product.id || it.product.slug === product.slug)
+  );
+
+  // Kiểm tra xem người dùng hiện tại đã đánh giá sản phẩm này chưa
+  const alreadyReviewed = product.reviews?.some(
+    r => (currentUser?.email && r.userEmail === currentUser.email) || 
+         (currentUser?.name && r.userName === currentUser.name)
+  );
+
+  // Review Form state
+  const [showReviewForm, setShowReviewForm] = useState(false);
+  const [newRating, setNewRating] = useState(5);
+  const [reviewerName, setReviewerName] = useState(currentUser?.name || '');
+  const [newComment, setNewComment] = useState('');
+  const [checkingReview, setCheckingReview] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
 
   // Gallery hình ảnh sản phẩm chuẩn Shopee
   const imageList = product.gallery && product.gallery.length > 0
@@ -154,15 +181,23 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 
           {/* Ratings & Badges */}
           <div className="flex items-center gap-3 text-xs flex-wrap">
-            <div className="flex items-center text-amber-500">
-              <Star className="w-4 h-4 fill-amber-400 text-amber-400 mr-1" />
-              <span className="font-extrabold text-slate-900 mr-1 text-sm">{product.rating}</span>
-              <span className="text-[#007185] hover:underline ml-1 font-semibold">
-                ({product.reviewsCount} đánh giá)
-              </span>
-            </div>
+            {product.reviewsCount > 0 ? (
+              <div className="flex items-center text-amber-500">
+                <Star className="w-4 h-4 fill-amber-400 text-amber-400 mr-1" />
+                <span className="font-extrabold text-slate-900 mr-1 text-sm">{product.rating}</span>
+                <span className="text-[#007185] hover:underline ml-1 font-semibold">
+                  ({product.reviewsCount} đánh giá)
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center text-slate-400">
+                <Star className="w-4 h-4 text-slate-300 mr-1" />
+                <span className="font-bold text-slate-600 mr-1 text-xs">Chưa có đánh giá</span>
+                <span className="text-slate-400 text-[11px]">(0 đánh giá)</span>
+              </div>
+            )}
             <span className="text-slate-300">|</span>
-            <span className="text-slate-700 font-bold">{product.soldCountMonth || '1k+ đã bán'}</span>
+            <span className="text-slate-700 font-bold">{product.soldCountMonth || '0 đã bán'}</span>
           </div>
 
           {/* Pricing Block */}
@@ -256,7 +291,13 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
               </div>
               <div className="py-2.5 flex">
                 <span className="w-44 text-slate-400 font-medium shrink-0">Tình Trạng Kho</span>
-                <span className="text-emerald-700 font-bold">Còn {product.stockQuantity || 150} sản phẩm sẵn sàng giao</span>
+                <span className="text-emerald-700 font-bold">
+                  {!product.inStock || product.stockQuantity === 0
+                    ? 'Tạm hết hàng'
+                    : product.stockQuantity === undefined
+                      ? 'Còn hàng'
+                      : `Còn ${product.stockQuantity} sản phẩm sẵn sàng giao`}
+                </span>
               </div>
               <div className="py-2.5 flex">
                 <span className="w-44 text-slate-400 font-medium shrink-0">Gửi Hàng Từ</span>
@@ -304,42 +345,233 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 
           {/* Customer Reviews Section */}
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs space-y-4">
-            <h3 className="font-bold text-sm text-slate-900 border-b border-slate-200 pb-3">
-              Đánh Giá & Nhận Xét Từ Người Mua Đã Trải Nghiệm
-            </h3>
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3 flex-wrap gap-2">
+              <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
+                <span>Đánh Giá & Nhận Xét Từ Người Mua ({product.reviewsCount})</span>
+              </h3>
+              {isDeliveredBuyer ? (
+                alreadyReviewed ? (
+                  <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-bold text-xs">
+                    <BadgeCheck className="w-4 h-4 text-emerald-600" />
+                    <span>Bạn đã đánh giá sản phẩm này</span>
+                  </div>
+                ) : !showReviewForm ? (
+                  <button
+                    onClick={() => setShowReviewForm(true)}
+                    className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                  >
+                    <MessageSquarePlus className="w-3.5 h-3.5" />
+                    <span>Viết Đánh Giá (Dành cho người đã mua)</span>
+                  </button>
+                ) : null
+              ) : (
+                <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-slate-600 text-xs">
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                  <span className="text-[11px] font-medium">Chỉ khách hàng đã mua và nhận sản phẩm mới có thể gửi đánh giá</span>
+                </div>
+              )}
+            </div>
+
+            {/* Thông báo gửi thành công */}
+            {reviewNotice && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2 animate-in fade-in">
+                <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{reviewNotice}</span>
+              </div>
+            )}
+
+            {/* Form viết đánh giá mới */}
+            {showReviewForm && (
+              <form 
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!isDeliveredBuyer) {
+                    alert('Chỉ khách hàng đã mua và nhận sản phẩm thành công mới có thể gửi đánh giá.');
+                    return;
+                  }
+                  if (checkingReview || !onAddReview || !newComment.trim()) return;
+
+                  const review: ProductReview = {
+                    id: `rev-${Date.now()}`,
+                    userName: reviewerName.trim() || currentUser?.name || 'Khách Mua Hàng',
+                    userEmail: currentUser?.email,
+                    rating: newRating,
+                    comment: newComment.trim(),
+                    createdAt: 'Vừa xong',
+                    isVerifiedBuyer: true
+                  };
+
+                  setCheckingReview(true);
+                  const result = await onAddReview(product.id, review).finally(() => setCheckingReview(false));
+                  if (result === 'failed') return;
+                  setNewComment('');
+                  setShowReviewForm(false);
+                  setReviewNotice(result === 'pending' ? 'Đánh giá đang chờ quản trị viên duyệt.' : 'Đã đăng đánh giá.');
+                  setTimeout(() => setReviewNotice(null), 4000);
+                }}
+                className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="font-extrabold text-xs text-slate-900 flex items-center gap-1.5">
+                    <Star className="w-4 h-4 fill-amber-400 text-amber-400" />
+                    <span>Đánh Giá Của Bạn Về Sản Phẩm</span>
+                  </h4>
+                  <button 
+                    type="button" 
+                    onClick={() => setShowReviewForm(false)}
+                    className="text-slate-400 hover:text-slate-600 text-xs font-semibold cursor-pointer"
+                  >
+                    Hủy bỏ
+                  </button>
+                </div>
+
+                {/* Chọn số sao */}
+                <div className="flex items-center gap-2">
+                  <span className="font-bold text-xs text-slate-700">Mức độ hài lòng:</span>
+                  <div className="flex items-center gap-1">
+                    {[1, 2, 3, 4, 5].map((star) => (
+                      <button
+                        type="button"
+                        key={star}
+                        onClick={() => setNewRating(star)}
+                        className="cursor-pointer transition transform hover:scale-125 p-0.5"
+                      >
+                        <Star className={`w-5 h-5 ${star <= newRating ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
+                      </button>
+                    ))}
+                  </div>
+                  <span className="text-xs font-extrabold text-amber-800 ml-1">
+                    {newRating === 5 ? '5/5 (Rất hài lòng)' : newRating === 4 ? '4/5 (Hài lòng)' : newRating === 3 ? '3/5 (Bình thường)' : newRating === 2 ? '2/5 (Không hài lòng)' : '1/5 (Rất tệ)'}
+                  </span>
+                </div>
+
+                {/* Họ tên người đánh giá */}
+                <div>
+                  <input
+                    type="text"
+                    placeholder="Họ và tên của bạn..."
+                    value={reviewerName}
+                    onChange={(e) => setReviewerName(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                {/* Nội dung nhận xét */}
+                <div>
+                  <textarea
+                    rows={3}
+                    placeholder="Chia sẻ cảm nhận chi tiết về chất lượng sản phẩm, độ hoàn thiện, tốc độ giao hàng NextPass..."
+                    value={newComment}
+                    onChange={(e) => setNewComment(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs outline-none focus:border-amber-400"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowReviewForm(false)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 text-xs font-bold transition cursor-pointer"
+                  >
+                    Đóng
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={checkingReview || !newComment.trim()}
+                    className="px-4 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-extrabold text-xs transition cursor-pointer flex items-center gap-1.5 shadow-xs"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Gửi Đánh Giá Ngay</span>
+                  </button>
+                </div>
+              </form>
+            )}
             
+            {/* Thẻ tổng quan điểm số */}
             <div className="flex items-center gap-6 p-4 rounded-xl bg-amber-50/50 border border-amber-200">
               <div>
-                <div className="text-3xl font-black text-amber-600">{product.rating} <span className="text-base font-normal">trên 5</span></div>
+                <div className="text-3xl font-black text-amber-600">
+                  {product.reviewsCount > 0 ? product.rating : '0.0'} <span className="text-base font-normal">trên 5</span>
+                </div>
                 <div className="flex items-center text-amber-500 mt-1">
                   {[...Array(5)].map((_, i) => (
-                    <Star key={i} className="w-4 h-4 fill-amber-400 text-amber-400" />
+                    <Star 
+                      key={i} 
+                      className={`w-4 h-4 ${
+                        product.reviewsCount > 0 && i < Math.round(product.rating) 
+                          ? 'fill-amber-400 text-amber-400' 
+                          : 'text-slate-300'
+                      }`} 
+                    />
                   ))}
                 </div>
               </div>
               <div className="text-xs text-slate-600 border-l border-amber-200 pl-6">
-                <div>Tổng cộng <strong>{product.reviewsCount}</strong> lượt đánh giá có hình ảnh/video</div>
-                <div className="text-emerald-700 font-bold mt-1">98% khách hàng khuyến nghị nên mua sản phẩm này</div>
+                <div>
+                  Tổng cộng <strong>{product.reviewsCount}</strong> lượt đánh giá từ người mua thực tế
+                </div>
+                <div className="text-emerald-700 font-bold mt-1">
+                  {product.reviewsCount > 0 ? '100% đánh giá xác thực từ đơn hàng' : 'Chưa có dữ liệu đánh giá nào'}
+                </div>
               </div>
             </div>
 
+            {/* Danh sách các đánh giá */}
             <div className="space-y-3 pt-2">
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-6 h-6 rounded-full bg-slate-300 flex items-center justify-center font-bold text-[10px]">T</div>
-                    <span className="font-bold text-slate-900">Trần Minh Quân</span>
-                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold">
-                      Đã mua hàng chính hãng
-                    </span>
+              {product.reviews && product.reviews.length > 0 ? (
+                product.reviews.map((rev) => (
+                  <div key={rev.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <div className="w-6 h-6 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center font-bold text-[10px]">
+                          {rev.userName.charAt(0).toUpperCase()}
+                        </div>
+                        <span className="font-bold text-slate-900">{rev.userName}</span>
+                        {rev.isVerifiedBuyer && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[9px] font-bold flex items-center gap-1">
+                            <BadgeCheck className="w-3 h-3 text-emerald-600" />
+                            Đã mua hàng chính hãng
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-slate-400 text-[10px]">{rev.createdAt}</span>
+                    </div>
+                    <div className="flex items-center text-amber-500 text-xs">
+                      {[...Array(5)].map((_, i) => (
+                        <Star key={i} className={`w-3.5 h-3.5 ${i < rev.rating ? 'fill-amber-400 text-amber-400' : 'text-slate-200'}`} />
+                      ))}
+                    </div>
+                    <p className="text-slate-700 text-xs whitespace-pre-line leading-relaxed">
+                      {rev.comment}
+                    </p>
                   </div>
-                  <span className="text-slate-400 text-[10px]">Hôm qua, 14:20</span>
+                ))
+              ) : (
+                <div className="p-8 text-center bg-slate-50/60 rounded-xl border border-dashed border-slate-200">
+                  <div className="w-10 h-10 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto mb-2">
+                    <Star className="w-5 h-5" />
+                  </div>
+                  <h4 className="font-bold text-slate-800 text-xs">Sản phẩm chưa có lượt đánh giá nào</h4>
+                  <p className="text-slate-400 text-[11px] mt-1 max-w-sm mx-auto">
+                    Hiện tại chưa có người mua nào để lại nhận xét.
+                  </p>
+                  {isDeliveredBuyer && !alreadyReviewed && !showReviewForm && (
+                    <button
+                      onClick={() => setShowReviewForm(true)}
+                      className="mt-3 px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs transition cursor-pointer shadow-2xs"
+                    >
+                      ✍️ Bạn đã nhận hàng, hãy viết đánh giá đầu tiên!
+                    </button>
+                  )}
+                  {!isDeliveredBuyer && (
+                    <div className="mt-3 inline-flex items-center gap-1.5 text-[11px] text-slate-500 bg-white px-3 py-1.5 rounded-lg border border-slate-200 shadow-2xs">
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Chỉ khách đã mua đơn hàng thành công mới được đánh giá</span>
+                    </div>
+                  )}
                 </div>
-                <div className="text-amber-500 font-bold">★★★★★</div>
-                <p className="text-slate-700">
-                  Giao hàng siêu tốc đúng 1 tiếng 45 phút là shipper đã gọi. Hàng bọc cẩn thận 3 lớp bóng khí. Dùng rất ưng ý, chuẩn chính hãng 100%!
-                </p>
-              </div>
+              )}
             </div>
           </div>
 
@@ -405,7 +637,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
             <div className="grid grid-cols-3 gap-2 text-center text-[10px] pt-2 border-t border-slate-100">
               <div>
                 <span className="text-slate-400 block">Đánh Giá</span>
-                <strong className="text-slate-800 text-xs">4.9 / 5.0</strong>
+                <strong className="text-slate-800 text-xs">{product.reviewsCount > 0 ? `${product.rating} / 5.0` : 'Chưa có'}</strong>
               </div>
               <div>
                 <span className="text-slate-400 block">Sản Phẩm</span>

@@ -3,8 +3,12 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User, UserRole, ShopRegistrationRequest, ShippingAddress, BuyerOrder, CartItem } from '@/types';
 
+import { DEFAULT_SHIPPING_ADDRESSES, DEMO_BUYER_ORDERS, DEMO_SHOP_APPLICATIONS, INITIAL_USERS } from '@/data/demo-accounts';
+export { INITIAL_USERS } from '@/data/demo-accounts';
+
 interface AuthContextType {
   currentUser: User | null;
+  isAuthLoaded: boolean;
   login: (email: string, role?: UserRole, password?: string) => boolean;
   logout: () => void;
   pendingShops: Array<ShopRegistrationRequest & { id: string; userEmail: string; status: 'PENDING' | 'APPROVED' | 'REJECTED'; createdAt: string }>;
@@ -35,138 +39,63 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-// Danh sách địa chỉ giao hàng mẫu ban đầu
-export const DEFAULT_SHIPPING_ADDRESSES: ShippingAddress[] = [
-  {
-    id: 'addr-01',
-    receiverName: 'Nguyễn Văn Mua',
-    phone: '0988 123 456',
-    addressLine: 'Số 18, Ngõ 86 Cầu Giấy',
-    ward: 'Phường Quan Hoa',
-    district: 'Quận Cầu Giấy',
-    city: 'Hà Nội',
-    label: 'NHÀ RIÊNG',
-    isDefault: true
-  },
-  {
-    id: 'addr-02',
-    receiverName: 'Nguyễn Văn Mua (Văn Phòng Tech)',
-    phone: '0912 345 678',
-    addressLine: 'Tầng 5, Tòa Nhà Keangnam Landmark 72, Đường Phạm Hùng',
-    ward: 'Phường Mễ Trì',
-    district: 'Quận Nam Từ Liêm',
-    city: 'Hà Nội',
-    label: 'CƠ QUAN',
-    isDefault: false
-  }
-];
-
-// Danh sách tài khoản mặc định của hệ thống (Mật khẩu chuẩn: 123456)
-export const INITIAL_USERS: Record<string, User> = {
-  'admin@nextshop.vn': {
-    id: 'usr-admin-01',
-    name: 'Quản Trị Viên Tối Cao',
-    email: 'admin@nextshop.vn',
-    password: '123456',
-    role: 'ADMIN',
-    phone: '0901 888 999'
-  },
-  'seller@nextshop.vn': {
-    id: 'usr-seller-01',
-    name: 'Shop Gia Dụng Việt',
-    email: 'seller@nextshop.vn',
-    password: '123456',
-    role: 'SELLER',
-    phone: '0912 888 777',
-    shopInfo: {
-      shopName: 'Gia Dụng Thông Minh Việt',
-      category: 'Gia Dụng & Bếp',
-      isApproved: true,
-      rating: 4.9,
-      joinedDate: '10/11/2026'
-    }
-  },
-  'customer@nextshop.vn': {
-    id: 'usr-cust-01',
-    name: 'Nguyễn Văn Mua',
-    email: 'customer@nextshop.vn',
-    password: '123456',
-    role: 'CUSTOMER',
-    phone: '0988 123 456',
-    savedAddresses: DEFAULT_SHIPPING_ADDRESSES
-  }
-};
-
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [currentUser, setCurrentUser] = useState<User | null>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const view = params.get('view');
+        // Khi truy cập link trang web thuần (không có view param hoặc view === 'home'):
+        // Mặc định luôn ở trạng thái CHƯA ĐĂNG NHẬP (null)
+        if (!view || view === 'home') {
+          return null;
+        }
+
+        // Nếu đang ở deep-link khác trong cùng session làm việc
+        const savedEmail = sessionStorage.getItem('nextshop_auth_email');
+        if (savedEmail && INITIAL_USERS[savedEmail]) {
+          return INITIAL_USERS[savedEmail];
+        }
+      } catch {
+        // Ignored
+      }
+    }
+    // Mặc định khi truy cập link trang web: CHƯA ĐĂNG NHẬP (null)
+    return null;
+  });
+  const [isAuthLoaded, setIsAuthLoaded] = useState(true);
 
   // Quản lý Sổ địa chỉ người mua
   const [addresses, setAddresses] = useState<ShippingAddress[]>(DEFAULT_SHIPPING_ADDRESSES);
 
   // Quản lý Lịch sử đơn hàng của người mua
-  const [buyerOrders, setBuyerOrders] = useState<BuyerOrder[]>([
-    {
-      id: 'ord-init-01',
-      orderNumber: 'NX-2026-7842',
-      items: [
-        {
-          product: {
-            id: 'prod-01',
-            title: 'Nồi Chiên Không Dầu Điện Tử Philips 6.5L HD9280/90 [Chính Hãng]',
-            slug: 'noi-chien-khong-dau-philips-6-5l',
-            brand: 'Philips',
-            category: 'giadung',
-            categoryName: 'Gia Dụng & Bếp',
-            price: 1890000,
-            originalPrice: 2850000,
-            rating: 4.9,
-            reviewsCount: 1420,
-            icon: 'kitchen',
-            image: 'https://images.unsplash.com/photo-1584269600464-37b1b58a9fe7?auto=format&fit=crop&w=600&q=80',
-            inStock: true,
-            deliveryTime: 'Giao hỏa tốc 2 giờ',
-            bulletPoints: ['Dung tích cực lớn 6.5L', 'Công nghệ Rapid Air giảm 90% dầu mỡ']
-          },
-          quantity: 1,
-          selectedVariant: 'Bản Tiêu Chuẩn 6.5L'
-        }
-      ],
-      totalPrice: 1890000,
-      shippingFee: 0,
-      taxFee: 0,
-      finalPrice: 1890000,
-      paymentMethod: 'COD',
-      shippingAddress: DEFAULT_SHIPPING_ADDRESSES[0],
-      status: 'DELIVERED',
-      createdAt: '12/11/2026 09:30',
-      deliveryEstimate: 'Đã giao thành công lúc 11:25 ngày 12/11/2026'
-    }
-  ]);
+  const [buyerOrders, setBuyerOrders] = useState<BuyerOrder[]>(DEMO_BUYER_ORDERS);
   
   // Danh sách hồ sơ xin mở shop đang chờ duyệt
-  const [pendingShops, setPendingShops] = useState<Array<ShopRegistrationRequest & { id: string; userEmail: string; status: 'PENDING' | 'APPROVED' | 'REJECTED'; createdAt: string }>>([
-    {
-      id: 'req-01',
-      userEmail: 'customer@nextshop.vn',
-      shopName: 'Thời Trang NextStreet Hub',
-      category: 'thoitrang',
-      phone: '0988 777 666',
-      taxOrId: '0109988776',
-      address: 'Số 25, Phố Huế, Hoàn Kiếm, Hà Nội',
-      status: 'PENDING',
-      createdAt: 'Hôm nay, 11:30'
-    }
-  ]);
+  const [pendingShops, setPendingShops] = useState<Array<ShopRegistrationRequest & { id: string; userEmail: string; status: 'PENDING' | 'APPROVED' | 'REJECTED'; createdAt: string }>>(DEMO_SHOP_APPLICATIONS);
 
-  // Load session & dữ liệu từ localStorage khi khởi động
+  // Load session & dữ liệu từ storage khi khởi động
   useEffect(() => {
     try {
-      const savedEmail = localStorage.getItem('nextshop_auth_email');
-      if (savedEmail && INITIAL_USERS[savedEmail]) {
-        setCurrentUser(INITIAL_USERS[savedEmail]);
+      // Dọn sạch mọi auto-login cũ còn sót trong localStorage
+      localStorage.removeItem('nextshop_auth_email');
+
+      const params = new URLSearchParams(window.location.search);
+      const view = params.get('view');
+
+      // Khi truy cập link web thuần (không có view param hoặc view === 'home'):
+      // Luôn đảm bảo ở trạng thái CHƯA ĐĂNG NHẬP
+      if (!view || view === 'home') {
+        sessionStorage.removeItem('nextshop_auth_email');
+        sessionStorage.removeItem('nextshop_current_view');
+        setCurrentUser(null);
       } else {
-        // Mặc định đăng nhập tài khoản Người mua thông thường
-        setCurrentUser(INITIAL_USERS['customer@nextshop.vn']);
+        const savedEmail = sessionStorage.getItem('nextshop_auth_email');
+        if (savedEmail && INITIAL_USERS[savedEmail]) {
+          setCurrentUser(INITIAL_USERS[savedEmail]);
+        } else {
+          setCurrentUser(null);
+        }
       }
 
       // Load địa chỉ đã lưu
@@ -188,6 +117,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     } catch {
       // Bỏ qua lỗi parsing localStorage
+    } finally {
+      setIsAuthLoaded(true);
     }
   }, []);
 
@@ -294,7 +225,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     setCurrentUser(user);
     try {
-      localStorage.setItem('nextshop_auth_email', email);
+      sessionStorage.setItem('nextshop_auth_email', email);
     } catch {
       // Ignored
     }
@@ -304,6 +235,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = () => {
     setCurrentUser(null);
     try {
+      sessionStorage.removeItem('nextshop_auth_email');
+      sessionStorage.removeItem('nextshop_current_view');
       localStorage.removeItem('nextshop_auth_email');
     } catch {
       // Ignored
@@ -375,6 +308,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   return (
     <AuthContext.Provider value={{
       currentUser,
+      isAuthLoaded,
       login,
       logout,
       pendingShops,

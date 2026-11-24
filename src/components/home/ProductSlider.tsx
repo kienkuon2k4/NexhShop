@@ -144,12 +144,25 @@ export const ProductSlider: React.FC<ProductSliderProps> = ({
               </div>
               
               {/* Rating & Sold count */}
-              <div className="flex items-center text-amber-500 text-[11px] my-1.5">
-                <Star className="w-3 h-3 fill-amber-400 text-amber-400 mr-1" />
-                <span className="font-bold text-slate-800 mr-1">{item.rating}</span>
-                <span className="text-slate-400 font-normal">({item.reviewsCount})</span>
-                <span className="text-slate-300 mx-1">|</span>
-                <span className="text-slate-500 font-medium text-[10px]">{item.soldCountMonth}</span>
+              <div className="flex items-center text-[11px] my-1.5">
+                {item.reviewsCount > 0 ? (
+                  <div className="flex items-center text-amber-500">
+                    <Star className="w-3 h-3 fill-amber-400 text-amber-400 mr-1" />
+                    <span className="font-bold text-slate-800 mr-1">{item.rating}</span>
+                    <span className="text-slate-400 font-normal">({item.reviewsCount})</span>
+                  </div>
+                ) : (
+                  <span className="text-slate-400 text-[10px] flex items-center gap-0.5">
+                    <Star className="w-3 h-3 text-slate-300 mr-0.5" />
+                    Chưa có đánh giá
+                  </span>
+                )}
+                {item.soldCountMonth && (
+                  <>
+                    <span className="text-slate-300 mx-1">|</span>
+                    <span className="text-slate-500 font-medium text-[10px]">{item.soldCountMonth}</span>
+                  </>
+                )}
               </div>
 
               {/* Price Block */}

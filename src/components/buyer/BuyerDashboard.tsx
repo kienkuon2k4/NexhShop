@@ -24,22 +24,31 @@ import {
   X,
   Settings,
   CheckCircle2,
-  Mail
+  Mail,
+  Star,
+  MessageSquarePlus,
+  Send
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import { ShippingAddress, BuyerOrder } from '@/types';
+import { ShippingAddress, BuyerOrder, ProductReview, Product } from '@/types';
 import { formatVND } from '@/utils/format';
 
 interface BuyerDashboardProps {
   initialTab?: 'orders' | 'addresses' | 'profile' | 'settings';
+  onTabChange?: (tab: 'orders' | 'addresses' | 'profile' | 'settings') => void;
   onBackToShopping: () => void;
   onReOrder?: (order: BuyerOrder) => void;
+  onAddReview?: (productId: string, review: ProductReview) => Promise<'published' | 'pending' | 'failed'>;
+  productsList?: Product[];
 }
 
 export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
   initialTab = 'orders',
+  onTabChange,
   onBackToShopping,
-  onReOrder
+  onReOrder,
+  onAddReview,
+  productsList = []
 }) => {
   const { 
     currentUser, 
@@ -58,8 +67,57 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
   const [settingsSubTab, setSettingsSubTab] = useState<'addresses' | 'profile'>(
     initialTab === 'profile' ? 'profile' : 'addresses'
   );
+
+  // Đồng bộ khi initialTab thay đổi
+  useEffect(() => {
+    if (initialTab) {
+      if (initialTab === 'orders') {
+        setActiveTab('orders');
+      } else {
+        setActiveTab('settings');
+        setSettingsSubTab(initialTab === 'profile' ? 'profile' : 'addresses');
+      }
+    }
+  }, [initialTab]);
+
+  // Báo cho cha biết khi đổi tab
+  useEffect(() => {
+    const currentTab = activeTab === 'orders' ? 'orders' : settingsSubTab;
+    onTabChange?.(currentTab);
+  }, [activeTab, settingsSubTab, onTabChange]);
   const [orderSearchQuery, setOrderSearchQuery] = useState('');
   const [orderStatusFilter, setOrderStatusFilter] = useState<'ALL' | 'PENDING' | 'SHIPPED' | 'DELIVERED'>('ALL');
+
+  // Modal đánh giá sản phẩm từ đơn hàng đã nhận
+  const [reviewModalProduct, setReviewModalProduct] = useState<{ id: string; title: string; image?: string } | null>(null);
+  const [reviewModalRating, setReviewModalRating] = useState(5);
+  const [reviewModalComment, setReviewModalComment] = useState('');
+  const [reviewSuccessNotice, setReviewSuccessNotice] = useState<string | null>(null);
+
+  const [checkingReview, setCheckingReview] = useState(false);
+
+  const handleReviewFromOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (checkingReview || !onAddReview || !reviewModalProduct || !reviewModalComment.trim()) return;
+
+    const review: ProductReview = {
+      id: `rev-${Date.now()}`,
+      userName: currentUser?.name || 'Khách Hàng',
+      userEmail: currentUser?.email,
+      rating: reviewModalRating,
+      comment: reviewModalComment.trim(),
+      createdAt: 'Vừa xong',
+      isVerifiedBuyer: true
+    };
+
+    setCheckingReview(true);
+    const result = await onAddReview(reviewModalProduct.id, review).finally(() => setCheckingReview(false));
+    if (result === 'failed') return;
+    setReviewModalProduct(null);
+    setReviewModalComment('');
+    setReviewSuccessNotice(result === 'pending' ? 'Đánh giá đang chờ quản trị viên duyệt.' : 'Đã đăng đánh giá.');
+    setTimeout(() => setReviewSuccessNotice(null), 4000);
+  };
 
   // Quản lý Chỉnh sửa thông tin hồ sơ cá nhân
   const [profileName, setProfileName] = useState(currentUser?.name || '');
@@ -468,6 +526,23 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                           <Eye className="w-3.5 h-3.5 text-slate-500" />
                           <span>Chi tiết</span>
                         </button>
+
+                        {order.status === 'DELIVERED' && (
+                          <button
+                            onClick={() => {
+                              const targetItem = order.items[0];
+                              setReviewModalProduct({
+                                id: targetItem.product.id,
+                                title: targetItem.product.title,
+                                image: targetItem.product.image
+                              });
+                            }}
+                            className="px-3.5 py-1.5 bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-bold rounded-lg text-xs transition cursor-pointer flex items-center gap-1 shadow-xs"
+                          >
+                            <Star className="w-3.5 h-3.5 fill-slate-950 text-slate-950" />
+                            <span>Đánh Giá</span>
+                          </button>
+                        )}
 
                         {onReOrder && (
                           <button 
@@ -1186,6 +1261,105 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
             </div>
 
           </div>
+        </div>
+      )}
+
+      {/* 6. MODAL ĐÁNH GIÁ SẢN PHẨM TỪ ĐƠN HÀNG ĐÃ NHẬN */}
+      {reviewModalProduct && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200">
+            <div className="bg-gradient-to-r from-[#273142] to-[#1f2735] text-white p-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Star className="w-5 h-5 fill-amber-400 text-amber-400" />
+                <h3 className="font-black text-sm">Đánh Giá Sản Phẩm Đã Mua</h3>
+              </div>
+              <button 
+                onClick={() => setReviewModalProduct(null)}
+                className="w-8 h-8 rounded-xl hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleReviewFromOrder} className="p-5 space-y-4">
+              {/* Product brief */}
+              <div className="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200">
+                {reviewModalProduct.image && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={reviewModalProduct.image} alt={reviewModalProduct.title} className="w-12 h-12 rounded-xl object-cover shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <h4 className="font-bold text-xs text-slate-900 truncate">{reviewModalProduct.title}</h4>
+                  <span className="text-[10px] text-emerald-700 bg-emerald-100 font-bold px-1.5 py-0.2 rounded mt-1 inline-block">
+                    ✓ Đơn hàng đã giao thành công
+                  </span>
+                </div>
+              </div>
+
+              {/* Star selector */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Mức độ hài lòng:
+                </label>
+                <div className="flex items-center gap-1.5">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      type="button"
+                      key={star}
+                      onClick={() => setReviewModalRating(star)}
+                      className="cursor-pointer transition transform hover:scale-125 p-1"
+                    >
+                      <Star className={`w-7 h-7 ${star <= reviewModalRating ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
+                    </button>
+                  ))}
+                  <span className="ml-2 font-black text-xs text-amber-700">
+                    {reviewModalRating === 5 ? '5 sao (Rất tốt)' : reviewModalRating === 4 ? '4 sao (Tốt)' : reviewModalRating === 3 ? '3 sao (Bình thường)' : reviewModalRating === 2 ? '2 sao (Kém)' : '1 sao (Rất tệ)'}
+                  </span>
+                </div>
+              </div>
+
+              {/* Comment text */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Nhận xét của bạn:
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  placeholder="Chia sẻ trải nghiệm thực tế về sản phẩm, đóng gói, chất lượng..."
+                  value={reviewModalComment}
+                  onChange={(e) => setReviewModalComment(e.target.value)}
+                  className="w-full p-3 rounded-2xl border border-slate-200 text-xs outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setReviewModalProduct(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 font-bold text-xs cursor-pointer transition"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={checkingReview || !reviewModalComment.trim()}
+                  className="px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black text-xs cursor-pointer transition shadow-xs flex items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Gửi Đánh Giá</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Thông báo đánh giá thành công nổi trên màn hình */}
+      {reviewSuccessNotice && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 bg-slate-950 text-white px-5 py-3 rounded-2xl shadow-2xl border border-slate-800 flex items-center gap-2 animate-in slide-in-from-bottom-5">
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span className="text-xs font-bold text-emerald-300">{reviewSuccessNotice}</span>
         </div>
       )}
 

@@ -48,7 +48,7 @@ export const BuyBox: React.FC<BuyBoxProps> = ({
       {/* Stock Status */}
       <div className="text-sm font-bold text-emerald-700 flex items-center gap-1.5">
         <CheckCircle2 className="w-4 h-4" />
-        <span>{product.inStock ? 'Còn hàng tại kho NextShop' : 'Tạm hết hàng'}</span>
+        <span>{product.inStock && product.stockQuantity !== 0 ? 'Còn hàng tại kho NextShop' : 'Tạm hết hàng'}</span>
       </div>
 
       {/* Quantity Dropdown */}
@@ -71,7 +71,7 @@ export const BuyBox: React.FC<BuyBoxProps> = ({
       <div className="space-y-2 pt-2">
         <button 
           onClick={() => onAddToCart(product, quantity)}
-          disabled={!product.inStock}
+          disabled={!product.inStock || product.stockQuantity === 0}
           className="w-full py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs rounded-xl shadow-xs transition active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
         >
           <ShoppingCart className="w-4 h-4" />
@@ -80,7 +80,7 @@ export const BuyBox: React.FC<BuyBoxProps> = ({
 
         <button 
           onClick={() => onBuyNow(product, quantity)}
-          disabled={!product.inStock}
+          disabled={!product.inStock || product.stockQuantity === 0}
           className="w-full py-2.5 bg-orange-500 hover:bg-orange-400 text-white font-bold text-xs rounded-xl shadow-xs transition active:scale-95 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
         >
           <Zap className="w-4 h-4 fill-white text-white" />

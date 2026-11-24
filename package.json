@@ -6,9 +6,11 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "orders:worker": "node src/server/order-worker.mjs"
   },
   "dependencies": {
+    "amqplib": "^2.4.1",
     "lucide-react": "^1.16.0",
     "next": "16.4.6",
     "react": "19.3.0",

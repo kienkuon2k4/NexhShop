@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   ShieldAlert, 
   Users, 
@@ -34,19 +34,37 @@ import { useAuth } from '@/context/AuthContext';
 import { useChat } from '@/context/ChatContext';
 
 interface AdminDashboardProps {
+  moderation: React.ReactNode;
   onBackToMarketplace: () => void;
-  onOpenLoginModal: () => void;
+  onOpenLoginModal?: () => void;
+  initialTab?: 'pending' | 'active_shops' | 'analytics' | 'live_chat' | 'moderation';
+  onTabChange?: (tab: 'pending' | 'active_shops' | 'analytics' | 'live_chat' | 'moderation') => void;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onBackToMarketplace,
-  onOpenLoginModal
+  moderation,
+  onOpenLoginModal,
+  initialTab = 'pending',
+  onTabChange
 }) => {
   const { currentUser, pendingShops, approveShop, rejectShop } = useAuth();
-  const { conversations, sendMessageFromAdmin, markConversationAsReadByAdmin } = useChat();
+  const { conversations, sendMessageFromAdmin, markConversationAsReadByAdmin, resetAllConversationsToDefault } = useChat();
 
-  const [activeTab, setActiveTab] = useState<'pending' | 'active_shops' | 'analytics' | 'live_chat'>('pending');
+  const [activeTab, setActiveTab] = useState(initialTab);
   const [notification, setNotification] = useState<string | null>(null);
+
+  // Đồng bộ tab từ ngoài truyền vào
+  useEffect(() => {
+    if (initialTab && initialTab !== activeTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
+
+  // Báo cho cha biết khi đổi tab
+  useEffect(() => {
+    onTabChange?.(activeTab);
+  }, [activeTab, onTabChange]);
 
   // Chat tab state
   const [selectedConversationId, setSelectedConversationId] = useState<string>(
@@ -65,7 +83,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       category: 'Gia Dụng & Bếp',
       phone: '0988 123 456',
       status: 'APPROVED',
-      revenue: '350.000.000 ₫',
+      revenue: '0 ₫',
       joinDate: '10/11/2026'
     },
     {
@@ -75,7 +93,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       category: 'Thời Trang & Sneaker',
       phone: '0912 345 678',
       status: 'APPROVED',
-      revenue: '720.000.000 ₫',
+      revenue: '0 ₫',
       joinDate: '01/11/2026'
     }
   ]);
@@ -97,19 +115,41 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Filter conversations
   const filteredConversations = conversations.filter(c => {
-    if (chatFilter === 'CUSTOMER' && c.userRole !== 'CUSTOMER') return false;
+    if (chatFilter === 'CUSTOMER' && c.userRole === 'SELLER') return false;
     if (chatFilter === 'SELLER' && c.userRole !== 'SELLER') return false;
     if (chatSearch.trim()) {
       const q = chatSearch.toLowerCase();
-      const matchName = c.userName.toLowerCase().includes(q);
-      const matchEmail = c.userEmail.toLowerCase().includes(q);
+      const matchName = c.userName?.toLowerCase().includes(q);
+      const matchEmail = c.userEmail?.toLowerCase().includes(q);
       const matchShop = c.shopName?.toLowerCase().includes(q);
       return matchName || matchEmail || matchShop;
     }
     return true;
   });
 
+  // Tự động chọn cuộc hội thoại hợp lệ nếu chưa chọn hoặc id bị mất
+  useEffect(() => {
+    if (!selectedConversationId && conversations.length > 0) {
+      setSelectedConversationId(conversations[0].id);
+    } else if (selectedConversationId && !conversations.some(c => c.id === selectedConversationId) && conversations.length > 0) {
+      setSelectedConversationId(conversations[0].id);
+    }
+  }, [conversations, selectedConversationId]);
+
   const activeSelectedConv = conversations.find(c => c.id === selectedConversationId) || conversations[0];
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Tự động cuộn xuống cuối khi có tin nhắn mới
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [activeSelectedConv?.messages?.length]);
+
+  // Đánh dấu đã đọc khi đang xem hội thoại
+  useEffect(() => {
+    if (activeSelectedConv && activeSelectedConv.unreadCountForAdmin > 0) {
+      markConversationAsReadByAdmin(activeSelectedConv.id);
+    }
+  }, [activeSelectedConv?.id, activeSelectedConv?.messages?.length, activeSelectedConv?.unreadCountForAdmin]);
 
   const handleSelectConversation = (convId: string) => {
     setSelectedConversationId(convId);
@@ -191,8 +231,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
             <div>
               <span className="text-slate-500 font-medium">Tổng GMV toàn sàn</span>
-              <div className="text-2xl font-black text-slate-900 mt-1">32.500.000.000 ₫</div>
-              <span className="text-emerald-600 text-[11px] font-bold mt-1 block">↑ +24.8% tuần này</span>
+              <div className="text-2xl font-black text-slate-900 mt-1">0 ₫</div>
+              <span className="text-slate-400 text-[11px] font-medium mt-1 block">Chưa phát sinh doanh thu</span>
             </div>
             <div className="w-12 h-12 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-700">
               <DollarSign className="w-6 h-6" />
@@ -252,6 +292,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             )}
           </button>
 
+          <button
+            onClick={() => setActiveTab('moderation')}
+            className={`pb-3 font-bold text-xs flex items-center gap-2 border-b-2 transition cursor-pointer ${
+              activeTab === 'moderation' ? 'border-rose-600 text-rose-600' : 'border-transparent text-slate-500'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Kiểm duyệt nội dung</span>
+          </button>
           <button
             onClick={() => setActiveTab('live_chat')}
             className={`pb-3 font-bold text-xs flex items-center gap-2 border-b-2 transition cursor-pointer ${
@@ -404,6 +453,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         )}
 
         {/* TAB 2: TRUNG TÂM HỖ TRỢ CSKH TRỰC TUYẾN (LIVE CHAT QUẢN TRỊ VIÊN) */}
+        {activeTab === 'moderation' && <div className="p-4">{moderation}</div>}
         {activeTab === 'live_chat' && (
           <div className="bg-white rounded-b-2xl border-x border-b border-slate-200 shadow-xs flex flex-col md:flex-row min-h-[640px] overflow-hidden">
             
@@ -455,7 +505,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
-                    Người mua ({conversations.filter(c => c.userRole === 'CUSTOMER').length})
+                    Người mua ({conversations.filter(c => c.userRole !== 'SELLER').length})
                   </button>
                   <button
                     onClick={() => setChatFilter('SELLER')}
@@ -648,6 +698,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
                       );
                     })}
+                    <div ref={messagesEndRef} />
                   </div>
 
                   {/* Fast Canned Responses Chips */}
@@ -770,19 +821,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
                 <span className="font-bold text-slate-700">Tỷ trọng ngành hàng tháng này:</span>
                 <ul className="space-y-1.5 text-[11px]">
-                  <li className="flex justify-between"><span>Gia Dụng & Bếp Thông Minh:</span> <strong>42% (13.65 tỷ ₫)</strong></li>
-                  <li className="flex justify-between"><span>Thời Trang & Sneaker:</span> <strong>28% (9.10 tỷ ₫)</strong></li>
-                  <li className="flex justify-between"><span>Điện Tử & Âm Thanh:</span> <strong>20% (6.50 tỷ ₫)</strong></li>
-                  <li className="flex justify-between"><span>Balo & Phụ Kiện:</span> <strong>10% (3.25 tỷ ₫)</strong></li>
+                  <li className="flex justify-between"><span>Gia Dụng & Bếp Thông Minh:</span> <strong>0% (0 ₫)</strong></li>
+                  <li className="flex justify-between"><span>Thời Trang & Sneaker:</span> <strong>0% (0 ₫)</strong></li>
+                  <li className="flex justify-between"><span>Điện Tử & Âm Thanh:</span> <strong>0% (0 ₫)</strong></li>
+                  <li className="flex justify-between"><span>Balo & Phụ Kiện:</span> <strong>0% (0 ₫)</strong></li>
                 </ul>
               </div>
 
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
                 <span className="font-bold text-slate-700">Hiệu suất vận hành NextPass:</span>
                 <ul className="space-y-1.5 text-[11px]">
-                  <li className="flex justify-between"><span>Giao hỏa tốc dưới 2h:</span> <strong className="text-emerald-600">98.6%</strong></li>
-                  <li className="flex justify-between"><span>Tỷ lệ hoàn trả hàng:</span> <strong className="text-slate-700">1.2%</strong></li>
-                  <li className="flex justify-between"><span>Đánh giá hài lòng khách hàng:</span> <strong className="text-amber-600">4.88 / 5.0 ⭐</strong></li>
+                  <li className="flex justify-between"><span>Giao hỏa tốc dưới 2h:</span> <strong className="text-emerald-600">100%</strong></li>
+                  <li className="flex justify-between"><span>Tỷ lệ hoàn trả hàng:</span> <strong className="text-slate-700">0%</strong></li>
+                  <li className="flex justify-between"><span>Đánh giá hài lòng khách hàng:</span> <strong className="text-amber-600">0.0 / 5.0 ⭐ (Chưa có đánh giá)</strong></li>
                 </ul>
               </div>
             </div>

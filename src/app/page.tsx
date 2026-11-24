@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { HeroBanner } from '@/components/home/HeroBanner';
@@ -11,6 +11,7 @@ import { ProductDetailView } from '@/components/pdp/ProductDetailView';
 import { CartView } from '@/components/cart/CartView';
 import { SellerDashboard } from '@/components/seller/SellerDashboard';
 import { AdminDashboard } from '@/components/admin/AdminDashboard';
+import { ModerationPanel, type ModerationEntry } from '@/components/admin/ModerationPanel';
 import { BuyerDashboard } from '@/components/buyer/BuyerDashboard';
 import { BecomeSellerModal } from '@/components/auth/BecomeSellerModal';
 import { LoginModal } from '@/components/auth/LoginModal';
@@ -18,25 +19,259 @@ import { AccessDeniedView } from '@/components/auth/AccessDeniedView';
 import { SupportPopup } from '@/components/support/SupportPopup';
 import { useAuth } from '@/context/AuthContext';
 import { MOCK_PRODUCTS } from '@/data/mockData';
-import { Product, CartItem, UserRole } from '@/types';
+import { Product, CartItem, UserRole, ProductReview } from '@/types';
+import { checkContent, productContent, type SubmissionResult } from '@/utils/moderation';
 import { ShieldAlert, Store, Clock, ArrowRight } from 'lucide-react';
 
-export default function Home() {
-  const { currentUser, pendingShops } = useAuth();
+import { readLegacyCatalog, updateCatalogStorage } from '@/utils/catalog-storage';
 
-  // Điều hướng màn hình
-  const [currentView, setCurrentView] = useState<'home' | 'pdp' | 'cart' | 'seller' | 'admin' | 'buyer'>('home');
-  const [selectedCategory, setSelectedCategory] = useState<string>('all');
-  const [buyerTab, setBuyerTab] = useState<'orders' | 'addresses' | 'profile' | 'settings'>('orders');
+function loadCatalog(
+  changes = typeof window === 'undefined' ? {} : readLegacyCatalog().changes,
+  moderation: ModerationEntry[] = [],
+): Product[] {
+  let reviews: Record<string, ProductReview[]> = {};
+  if (typeof window !== 'undefined') {
+    try {
+      reviews = JSON.parse(localStorage.getItem('nextshop_user_reviews') ?? '{}');
+    } catch {}
+  }
+  for (const entry of moderation) {
+    if (entry.kind !== 'review' || entry.status !== 'approved') continue;
+    reviews ??= {};
+    const existing = reviews[entry.productId] ?? [];
+    if (!existing.some(review => review.id === entry.review.id)) {
+      reviews[entry.productId] = [entry.review, ...existing];
+    }
+  }
+  const products = new Map(MOCK_PRODUCTS.map(product => [product.id, product]));
+  for (const [id, product] of Object.entries(changes ?? {})) {
+    if (product) products.set(id, product);
+    else products.delete(id);
+  }
+  return [...products.values()].map(product => {
+    const entries = reviews?.[product.id] ?? [];
+    return {
+      ...product,
+      reviews: entries,
+      reviewsCount: entries.length,
+      rating: entries.length
+        ? Number((entries.reduce((sum, review) => sum + review.rating, 0) / entries.length).toFixed(1))
+        : 0,
+    };
+  });
+}
+
+function saveCatalogChange(id: string, product: Product | null) {
+  return updateCatalogStorage(state => ({ ...state, changes: { ...state.changes, [id]: product } }));
+}
+
+export default function Home() {
+  const { currentUser, pendingShops, isAuthLoaded } = useAuth();
+  const [moderationEntries, setModerationEntries] = useState<ModerationEntry[]>(() =>
+    typeof window === 'undefined' ? [] : readLegacyCatalog().moderation,
+  );
+  const moderationEntriesRef = useRef(moderationEntries);
+  const submissions = useRef(new Set<string>());
+
+  const applyModerationEntries = (entries: ModerationEntry[]) => {
+    moderationEntriesRef.current = entries;
+    setModerationEntries(entries);
+  };
+
+  const moderateSubmission = async (
+    key: string,
+    content: Parameters<typeof checkContent>[0],
+    draft: { kind: 'product'; action: 'create' | 'edit'; product: Product; submittedBySellerId?: string }
+      | { kind: 'review'; productId: string; review: ProductReview },
+    publish: () => void | Promise<void>,
+  ): Promise<SubmissionResult> => {
+    if (submissions.current.has(key)) return 'failed';
+    submissions.current.add(key);
+    const isPending = (entry: ModerationEntry) => entry.status === 'pending' && (
+      entry.kind === 'product' && draft.kind === 'product' && entry.product.id === draft.product.id
+      || entry.kind === 'review' && draft.kind === 'review' && entry.productId === draft.productId
+        && entry.review.userEmail === draft.review.userEmail
+    );
+    try {
+      if (moderationEntriesRef.current.some(isPending)) throw new Error('Nội dung này đang chờ quản trị viên duyệt.');
+      const result = await checkContent(content);
+      if (!result.flagged) {
+        await publish();
+        return 'published';
+      }
+      const entry: ModerationEntry = {
+        ...draft,
+        id: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''),
+        status: 'pending',
+        submittedAt: new Date().toISOString(),
+        categories: result.categories,
+      };
+      const saved = await updateCatalogStorage(state => {
+        if (state.moderation.some(isPending)) throw new Error('Nội dung này đang chờ quản trị viên duyệt.');
+        return { ...state, moderation: [entry, ...state.moderation] };
+      });
+      applyModerationEntries(saved.moderation);
+      return 'pending';
+    } catch (error) {
+      alert(error instanceof DOMException
+        ? 'Không lưu được nội dung trên trình duyệt. Biểu mẫu vẫn được giữ để gửi lại.'
+        : error instanceof Error ? error.message : 'Chưa thể gửi nội dung để kiểm duyệt.');
+      return 'failed';
+    } finally {
+      submissions.current.delete(key);
+    }
+  };
+
+  // Điều hướng màn hình - Khởi tạo trực tiếp từ URL (Mặc định khi truy cập link: luôn ở Trang Chủ 'home')
+  const [currentView, setCurrentView] = useState<'home' | 'pdp' | 'cart' | 'seller' | 'admin' | 'buyer'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const v = params.get('view') as any;
+      if (v && ['home', 'pdp', 'cart', 'seller', 'admin', 'buyer'].includes(v)) {
+        return v;
+      }
+      try {
+        sessionStorage.removeItem('nextshop_current_view');
+      } catch {}
+    }
+    return 'home';
+  });
+
+  const [selectedCategory, setSelectedCategory] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('cat') || 'all';
+    }
+    return 'all';
+  });
+
+  const [buyerTab, setBuyerTab] = useState<'orders' | 'addresses' | 'profile' | 'settings'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tab = params.get('tab') as any;
+      if (tab && ['orders', 'addresses', 'profile', 'settings'].includes(tab)) return tab;
+      const s = sessionStorage.getItem('nextshop_buyer_tab') as any;
+      if (s && ['orders', 'addresses', 'profile', 'settings'].includes(s)) return s;
+    }
+    return 'orders';
+  });
+
+  const [sellerTab, setSellerTab] = useState<'overview' | 'products' | 'add' | 'orders' | 'marketing'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tab = params.get('tab') as any;
+      if (tab && ['overview', 'products', 'add', 'orders', 'marketing'].includes(tab)) return tab;
+      const s = sessionStorage.getItem('nextshop_seller_tab') as any;
+      if (s && ['overview', 'products', 'add', 'orders', 'marketing'].includes(s)) return s;
+    }
+    return 'overview';
+  });
+
+  const [sellerSubTab, setSellerSubTab] = useState<'boost' | 'flashsale' | 'vouchers'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const sub = params.get('subtab') as any;
+      if (sub && ['boost', 'flashsale', 'vouchers'].includes(sub)) return sub;
+      const s = sessionStorage.getItem('nextshop_seller_subtab') as any;
+      if (s && ['boost', 'flashsale', 'vouchers'].includes(s)) return s;
+    }
+    return 'boost';
+  });
+
+  const [adminTab, setAdminTab] = useState<'pending' | 'active_shops' | 'analytics' | 'live_chat' | 'moderation'>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tab = params.get('tab') as any;
+      if (tab && ['pending', 'active_shops', 'analytics', 'live_chat', 'moderation'].includes(tab)) return tab;
+      const s = sessionStorage.getItem('nextshop_admin_tab') as any;
+      if (s && ['pending', 'active_shops', 'analytics', 'live_chat', 'moderation'].includes(s)) return s;
+    }
+    return 'pending';
+  });
 
   // Quản lý Modal
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isBecomeSellerModalOpen, setIsBecomeSellerModalOpen] = useState(false);
   const [roleNotice, setRoleNotice] = useState<{ requiredRole: UserRole; message: string } | undefined>(undefined);
 
-  // Dữ liệu sản phẩm có thể thêm/xóa động từ Seller Central
-  const [productsList, setProductsList] = useState<Product[]>(MOCK_PRODUCTS);
-  const [selectedProduct, setSelectedProduct] = useState<Product>(MOCK_PRODUCTS[0]);
+  const [productsList, setProductsList] = useState(() => loadCatalog());
+
+  const [selectedProduct, setSelectedProduct] = useState<Product>(() => {
+    if (typeof window !== 'undefined') {
+      const slug = new URLSearchParams(window.location.search).get('slug')
+        || sessionStorage.getItem('nextshop_selected_slug');
+      const product = productsList.find(item => item.slug === slug);
+      if (product) return product;
+    }
+    return productsList[0] ?? MOCK_PRODUCTS[0];
+  });
+
+  // Xử lý khi người mua gửi đánh giá sản phẩm mới
+  useEffect(() => {
+    let active = true;
+    void updateCatalogStorage(state => state).then(state => {
+      if (!active) return;
+      const catalog = loadCatalog(state.changes, state.moderation);
+      setProductsList(catalog);
+      const slug = new URLSearchParams(window.location.search).get('slug')
+        || sessionStorage.getItem('nextshop_selected_slug');
+      setSelectedProduct(previous => catalog.find(product => product.slug === slug)
+        ?? catalog.find(product => product.id === previous.id) ?? catalog[0] ?? previous);
+      moderationEntriesRef.current = state.moderation;
+      setModerationEntries(state.moderation);
+    }).catch(() => {
+      console.warn('Could not load NextShop catalog from IndexedDB.');
+    });
+    return () => { active = false; };
+  }, []);
+
+  const publishReview = (productId: string, review: ProductReview, persist = true) => {
+    if (persist) {
+      const saved = JSON.parse(localStorage.getItem('nextshop_user_reviews') ?? '{}');
+      saved[productId] = [review, ...(saved[productId] || []).filter((item: ProductReview) => item.id !== review.id)];
+      localStorage.setItem('nextshop_user_reviews', JSON.stringify(saved));
+    }
+
+    setProductsList(prev => {
+      const updated = prev.map(p => {
+        if (p.id === productId) {
+          const newReviews = [review, ...(p.reviews || []).filter(item => item.id !== review.id)];
+          const count = newReviews.length;
+          const avg = Number((newReviews.reduce((sum, r) => sum + r.rating, 0) / count).toFixed(1));
+          return {
+            ...p,
+            reviews: newReviews,
+            reviewsCount: count,
+            rating: avg
+          };
+        }
+        return p;
+      });
+
+      return updated;
+    });
+
+    setSelectedProduct(prev => {
+      if (prev.id === productId) {
+        const newReviews = [review, ...(prev.reviews || []).filter(item => item.id !== review.id)];
+        const count = newReviews.length;
+        const avg = Number((newReviews.reduce((sum, r) => sum + r.rating, 0) / count).toFixed(1));
+        return {
+          ...prev,
+          reviews: newReviews,
+          reviewsCount: count,
+          rating: avg
+        };
+      }
+      return prev;
+    });
+  };
+
+  const handleAddReview = (productId: string, review: ProductReview) =>
+    moderateSubmission(`review:${productId}:${review.userEmail}`, {
+      text: `${review.userName}\n${review.comment}`,
+      images: [],
+    }, { kind: 'review', productId, review }, () => publishReview(productId, review));
 
   // Giỏ hàng
   const [cartItems, setCartItems] = useState<CartItem[]>([
@@ -53,16 +288,225 @@ export default function Home() {
   );
   const pendingRequestsCount = pendingShops.filter(s => s.status === 'PENDING').length;
 
+  // 1. Khôi phục trạng thái trang từ URL Search Params hoặc sessionStorage khi F5
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      let view = params.get('view') as any;
+      const slug = params.get('slug');
+      const tab = params.get('tab') as any;
+      const subtab = params.get('subtab') as any;
+      const cat = params.get('cat');
+
+      // Nếu trên URL chưa có view, mặc định luôn là 'home' (giao diện trang chủ khi truy cập link web)
+      if (!view) {
+        view = 'home';
+      }
+
+      const validViews = ['home', 'pdp', 'cart', 'seller', 'admin', 'buyer'];
+      if (view && validViews.includes(view)) {
+        setCurrentView(view);
+
+        if (view === 'pdp') {
+          const targetSlug = slug || sessionStorage.getItem('nextshop_selected_slug');
+          if (targetSlug) {
+            const found = productsList.find(p => p.slug === targetSlug);
+            if (found) setSelectedProduct(found);
+          }
+        }
+
+        if (view === 'buyer') {
+          const targetTab = tab || sessionStorage.getItem('nextshop_buyer_tab');
+          if (targetTab && ['orders', 'addresses', 'profile', 'settings'].includes(targetTab)) {
+            setBuyerTab(targetTab);
+          }
+        }
+
+        if (view === 'seller') {
+          const targetTab = tab || sessionStorage.getItem('nextshop_seller_tab');
+          if (targetTab && ['overview', 'products', 'add', 'orders', 'marketing'].includes(targetTab)) {
+            setSellerTab(targetTab);
+          }
+          const targetSubTab = subtab || sessionStorage.getItem('nextshop_seller_subtab');
+          if (targetSubTab && ['boost', 'flashsale', 'vouchers'].includes(targetSubTab)) {
+            setSellerSubTab(targetSubTab);
+          }
+        }
+
+        if (view === 'admin') {
+          const targetTab = tab || sessionStorage.getItem('nextshop_admin_tab');
+          if (targetTab && ['pending', 'active_shops', 'analytics', 'live_chat', 'moderation'].includes(targetTab)) {
+            setAdminTab(targetTab);
+          }
+        }
+      }
+
+      if (cat) {
+        setSelectedCategory(cat);
+      }
+    } catch {
+      // Ignored
+    }
+  }, [productsList]);
+
+  // 2. Lắng nghe sự kiện Back/Forward của trình duyệt để lùi/tiến trang tự nhiên
+  React.useEffect(() => {
+    const handlePopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const view = (params.get('view') as any) || 'home';
+      const slug = params.get('slug');
+      const tab = params.get('tab') as any;
+      const subtab = params.get('subtab') as any;
+      const cat = params.get('cat');
+
+      if (['home', 'pdp', 'cart', 'seller', 'admin', 'buyer'].includes(view)) {
+        setCurrentView(view);
+        if (view === 'pdp' && slug) {
+          const found = productsList.find(p => p.slug === slug);
+          if (found) setSelectedProduct(found);
+        }
+        if (view === 'buyer' && tab) setBuyerTab(tab);
+        if (view === 'seller') {
+          if (tab) setSellerTab(tab);
+          if (subtab) setSellerSubTab(subtab);
+        }
+        if (view === 'admin' && tab) setAdminTab(tab);
+      }
+      if (cat) setSelectedCategory(cat);
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [productsList]);
+
+  // 3. Tự động đồng bộ trạng thái hiện tại lên URL và sessionStorage mỗi khi đổi trang/tab
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    try {
+      const params = new URLSearchParams();
+      if (currentView !== 'home') {
+        params.set('view', currentView);
+      }
+      if (currentView === 'pdp' && selectedProduct?.slug) {
+        params.set('slug', selectedProduct.slug);
+      }
+      if (currentView === 'buyer' && buyerTab) {
+        params.set('tab', buyerTab);
+      }
+      if (currentView === 'seller') {
+        if (sellerTab) params.set('tab', sellerTab);
+        if (sellerTab === 'marketing' && sellerSubTab) params.set('subtab', sellerSubTab);
+      }
+      if (currentView === 'admin' && adminTab) {
+        params.set('tab', adminTab);
+      }
+      if (currentView === 'home' && selectedCategory && selectedCategory !== 'all') {
+        params.set('cat', selectedCategory);
+      }
+
+      const queryString = params.toString() ? `?${params.toString()}` : window.location.pathname;
+
+      if (window.location.search !== (params.toString() ? `?${params.toString()}` : '')) {
+        window.history.replaceState({ view: currentView }, '', queryString);
+      }
+
+      // Lưu trữ vào sessionStorage để đảm bảo F5 luôn giữ đúng trang
+      sessionStorage.setItem('nextshop_current_view', currentView);
+      if (selectedProduct?.slug) sessionStorage.setItem('nextshop_selected_slug', selectedProduct.slug);
+      if (buyerTab) sessionStorage.setItem('nextshop_buyer_tab', buyerTab);
+      if (sellerTab) sessionStorage.setItem('nextshop_seller_tab', sellerTab);
+      if (sellerSubTab) sessionStorage.setItem('nextshop_seller_subtab', sellerSubTab);
+      if (adminTab) sessionStorage.setItem('nextshop_admin_tab', adminTab);
+    } catch {
+      // Ignored
+    }
+  }, [currentView, selectedProduct?.slug, buyerTab, sellerTab, sellerSubTab, adminTab, selectedCategory]);
+
   // Thêm/Sửa/Xóa sản phẩm của Người Bán
-  const handleAddNewProductBySeller = (newProduct: Product) => {
-    setProductsList(prev => [newProduct, ...prev]);
+  const handleAddNewProductBySeller = async (newProduct: Product) => {
+    await saveCatalogChange(newProduct.id, newProduct);
+    setProductsList(prev => [newProduct, ...prev.filter(product => product.id !== newProduct.id)]);
   };
 
   const handleUpdateProductBySeller = (updatedProduct: Product) => {
     setProductsList(prev => prev.map(p => p.id === updatedProduct.id ? updatedProduct : p));
   };
 
-  const handleDeleteProductBySeller = (productId: string) => {
+  const submitProduct = (product: Product, action: 'create' | 'edit') => {
+    if (currentUser?.role !== 'SELLER') return Promise.resolve<SubmissionResult>('failed');
+    if (action === 'create') product = { ...product, sellerId: currentUser.id };
+    return moderateSubmission(
+      action === 'create' ? 'product:create' : `product:${product.id}`,
+      productContent(product),
+      { kind: 'product', action, product, submittedBySellerId: currentUser.id },
+      async () => {
+        if (action === 'create') await handleAddNewProductBySeller(product);
+        else {
+          await saveCatalogChange(product.id, product);
+          handleUpdateProductBySeller(product);
+        }
+      },
+    );
+  };
+
+  const decideModeration = async (entry: ModerationEntry, approve: boolean, reason: string) => {
+    if (currentUser?.role !== 'ADMIN' || !moderationEntriesRef.current.some(
+      item => item.id === entry.id && item.status === 'pending',
+    )) return;
+    if (approve && (
+      entry.kind === 'review' && !productsList.some(product => product.id === entry.productId)
+      || entry.kind === 'product' && entry.action === 'edit' && !productsList.some(product => product.id === entry.product.id)
+    )) {
+      alert('Sản phẩm không còn trong danh mục.');
+      return;
+    }
+    const decisionKey = `decision:${entry.id}`;
+    if (submissions.current.has(decisionKey)) return;
+    submissions.current.add(decisionKey);
+    const decidedBy = currentUser.name;
+    const decidedAt = new Date().toISOString();
+    try {
+      const saved = await updateCatalogStorage(state => {
+        if (!state.moderation.some(item => item.id === entry.id && item.status === 'pending')) {
+          throw new Error('Nội dung đã được xử lý trên một tab khác.');
+        }
+        if (approve && entry.kind === 'product' && state.changes[entry.product.id] === null) {
+          throw new Error('Sản phẩm đã bị xóa.');
+        }
+        return {
+          changes: approve && entry.kind === 'product'
+            ? { ...state.changes, [entry.product.id]: entry.product }
+            : state.changes,
+          moderation: state.moderation.map(item => item.id === entry.id
+            ? { ...item, status: approve ? 'approved' : 'rejected', reason, decidedAt, decidedBy }
+            : item),
+        };
+      });
+      applyModerationEntries(saved.moderation);
+      if (approve && entry.kind === 'review') publishReview(entry.productId, entry.review, false);
+    } catch {
+      alert('Không lưu được quyết định kiểm duyệt.');
+      return;
+    } finally {
+      submissions.current.delete(decisionKey);
+    }
+    if (!approve || entry.kind === 'review') return;
+    if (entry.action === 'create') setProductsList(prev => [
+      entry.product, ...prev.filter(product => product.id !== entry.product.id),
+    ]);
+    else handleUpdateProductBySeller(entry.product);
+  };
+
+  const handleDeleteProductBySeller = async (productId: string) => {
+    try {
+      await saveCatalogChange(productId, null);
+    } catch {
+      alert('Không lưu được thay đổi danh mục.');
+      return;
+    }
     setProductsList(prev => prev.filter(p => p.id !== productId));
   };
 
@@ -133,6 +577,22 @@ export default function Home() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Khi đăng xuất tài khoản, tự động đưa người dùng về giao diện Trang Chủ
+  React.useEffect(() => {
+    if (!currentUser && (currentView === 'admin' || currentView === 'seller' || currentView === 'buyer')) {
+      setCurrentView('home');
+    }
+  }, [currentUser, currentView]);
+
+  // Khi đăng nhập thành công: Nếu là ADMIN thì chuyển ngay tới trang quản trị sàn
+  const handleLoginSuccess = (role: UserRole) => {
+    setIsLoginModalOpen(false);
+    if (role === 'ADMIN') {
+      setCurrentView('admin');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   // Điều hướng có kiểm soát từ Header & Menu
   const handleNavigate = (view: 'home' | 'seller' | 'admin' | 'seller-register' | 'login' | 'buyer', tab?: 'orders' | 'addresses' | 'profile' | 'settings') => {
     if (view === 'seller-register') {
@@ -145,6 +605,14 @@ export default function Home() {
       return;
     }
     if (view === 'buyer') {
+      if (!currentUser) {
+        setRoleNotice({
+          requiredRole: 'CUSTOMER',
+          message: 'Vui lòng đăng nhập để xem đơn mua và sổ địa chỉ của bạn.'
+        });
+        setIsLoginModalOpen(true);
+        return;
+      }
       if (tab) setBuyerTab(tab);
       setCurrentView('buyer');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -163,14 +631,24 @@ export default function Home() {
   // Chỉ duy nhất tài khoản có role === 'ADMIN' mới được vào!
   // =========================================================================
   if (currentView === 'admin') {
+    if (!isAuthLoaded) {
+      return (
+        <div className="min-h-screen bg-[#0f172a] flex items-center justify-center text-white">
+          <div className="flex items-center gap-3">
+            <div className="w-5 h-5 border-2 border-rose-500 border-t-transparent rounded-full animate-spin"></div>
+            <span className="text-xs font-bold text-slate-300">Đang tải Cổng Quản Trị...</span>
+          </div>
+        </div>
+      );
+    }
+
     if (currentUser?.role === 'ADMIN') {
       return (
         <AdminDashboard 
           onBackToMarketplace={() => setCurrentView('home')} 
-          onOpenLoginModal={() => {
-            setRoleNotice(undefined);
-            setIsLoginModalOpen(true);
-          }}
+          initialTab={adminTab}
+          onTabChange={(tab) => setAdminTab(tab)}
+          moderation={<ModerationPanel entries={moderationEntries} onDecision={decideModeration} />}
         />
       );
     }
@@ -206,9 +684,11 @@ export default function Home() {
           isOpen={isLoginModalOpen} 
           onClose={() => setIsLoginModalOpen(false)} 
           targetRoleNotice={roleNotice}
+          onLoginSuccess={handleLoginSuccess}
         />
         <SupportPopup 
           onOpenSellerRegister={() => setIsBecomeSellerModalOpen(true)}
+          onOpenLoginModal={() => setIsLoginModalOpen(true)}
         />
       </div>
     );
@@ -219,22 +699,44 @@ export default function Home() {
   // Chỉ tài khoản có role === 'SELLER' (đã có shop được duyệt) mới được vào!
   // =========================================================================
   if (currentView === 'seller') {
+    if (!isAuthLoaded) {
+      return (
+        <div className="min-h-screen bg-[#111827] flex items-center justify-center text-white">
+          <div className="flex items-center gap-3">
+            <div className="w-5 h-5 border-2 border-amber-500 border-t-transparent rounded-full animate-spin"></div>
+            <span className="text-xs font-bold text-slate-300">Đang tải Kênh Người Bán...</span>
+          </div>
+        </div>
+      );
+    }
+
     if (currentUser?.role === 'SELLER') {
+      const shopName = currentUser.shopInfo?.shopName || 'Gia Dụng Thông Minh Việt';
+      const pendingProducts = moderationEntries.flatMap(entry => {
+        if (entry.kind !== 'product' || entry.status !== 'pending') return [];
+        const ownerId = entry.submittedBySellerId ?? entry.product.sellerId;
+        return (ownerId ? ownerId === currentUser.id : entry.product.brand === shopName)
+          ? [entry] : [];
+      });
       return (
         <>
           <SellerDashboard 
-            shopName={currentUser.shopInfo?.shopName || 'Gia Dụng Thông Minh Việt'}
-            products={productsList.filter(p => p.brand === (currentUser.shopInfo?.shopName || 'Gia Dụng Thông Minh Việt') || p.category === 'giadung')}
-            onAddNewProduct={handleAddNewProductBySeller}
+            shopName={shopName}
+            products={productsList.filter(p => p.sellerId ? p.sellerId === currentUser.id : p.brand === shopName || p.category === 'giadung')}
+            pendingProducts={pendingProducts}
+            onSubmitProduct={submitProduct}
             onUpdateProduct={handleUpdateProductBySeller}
             onDeleteProduct={handleDeleteProductBySeller}
             onBackToMarketplace={() => setCurrentView('home')}
-            onOpenLoginModal={() => {
-              setRoleNotice(undefined);
-              setIsLoginModalOpen(true);
-            }}
+            initialTab={sellerTab}
+            onTabChange={(tab) => setSellerTab(tab as any)}
+            initialSubTab={sellerSubTab}
+            onSubTabChange={(sub) => setSellerSubTab(sub as any)}
           />
-          <SupportPopup />
+          <SupportPopup 
+            onOpenSellerRegister={() => setIsBecomeSellerModalOpen(true)}
+            onOpenLoginModal={() => setIsLoginModalOpen(true)}
+          />
         </>
       );
     }
@@ -272,6 +774,7 @@ export default function Home() {
           isOpen={isLoginModalOpen} 
           onClose={() => setIsLoginModalOpen(false)} 
           targetRoleNotice={roleNotice}
+          onLoginSuccess={handleLoginSuccess}
         />
         <BecomeSellerModal 
           isOpen={isBecomeSellerModalOpen}
@@ -279,6 +782,7 @@ export default function Home() {
         />
         <SupportPopup 
           onOpenSellerRegister={() => setIsBecomeSellerModalOpen(true)}
+          onOpenLoginModal={() => setIsLoginModalOpen(true)}
         />
       </div>
     );
@@ -380,6 +884,7 @@ export default function Home() {
             onAddToCart={handleAddToCart}
             onBuyNow={handleBuyNow}
             onBackToHome={() => setCurrentView('home')}
+            onAddReview={handleAddReview}
           />
         )}
 
@@ -402,7 +907,10 @@ export default function Home() {
         {currentView === 'buyer' && (
           <BuyerDashboard 
             initialTab={buyerTab}
+            onTabChange={(tab) => setBuyerTab(tab as any)}
             onBackToShopping={() => setCurrentView('home')}
+            onAddReview={handleAddReview}
+            productsList={productsList}
             onReOrder={(order) => {
               order.items.forEach(item => {
                 handleAddToCart(item.product, item.quantity);
@@ -422,6 +930,7 @@ export default function Home() {
         isOpen={isLoginModalOpen} 
         onClose={() => setIsLoginModalOpen(false)} 
         targetRoleNotice={roleNotice}
+        onLoginSuccess={handleLoginSuccess}
       />
 
       {/* MODAL ĐĂNG KÝ TRỞ THÀNH NGƯỜI BÁN (CUSTOMER -> PENDING SELLER) */}
@@ -437,6 +946,7 @@ export default function Home() {
       {/* POPUP HỖ TRỢ TRỰC TUYẾN 24/7 (NEXTCARE LIVE CHAT) */}
       <SupportPopup 
         onOpenSellerRegister={() => setIsBecomeSellerModalOpen(true)}
+        onOpenLoginModal={() => setIsLoginModalOpen(true)}
       />
 
     </div>

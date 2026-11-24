@@ -47,6 +47,16 @@ export interface User {
   };
 }
 
+export interface ProductReview {
+  id: string;
+  userName: string;
+  userEmail?: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+  isVerifiedBuyer?: boolean;
+}
+
 export interface Product {
   id: string;
   title: string;
@@ -58,6 +68,7 @@ export interface Product {
   originalPrice?: number;
   rating: number;
   reviewsCount: number;
+  reviews?: ProductReview[];
   soldCountMonth?: string;
   isBestSeller?: boolean;
   isNextChoice?: boolean;

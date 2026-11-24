@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import type { ModerationEntry } from '@/components/admin/ModerationPanel';
 import { 
   Store, 
   Package, 
@@ -60,61 +61,93 @@ interface DailyPerformanceStat {
 }
 
 const CAMPAIGN_ANALYTICS_DATA_30DAYS: DailyPerformanceStat[] = [
-  { date: '17/10', dayName: 'Thứ 6', views: 820, clicks: 52, orders: 1, revenue: 1890000, cost: 18700 },
-  { date: '18/10', dayName: 'Thứ 7', views: 1100, clicks: 76, orders: 2, revenue: 3780000, cost: 27400 },
-  { date: '19/10', dayName: 'Chủ nhật', views: 1050, clicks: 71, orders: 2, revenue: 3780000, cost: 25600 },
-  { date: '20/10', dayName: 'Thứ 2', views: 920, clicks: 61, orders: 1, revenue: 1890000, cost: 22000 },
-  { date: '21/10', dayName: 'Thứ 3', views: 890, clicks: 58, orders: 1, revenue: 1890000, cost: 20900 },
-  { date: '22/10', dayName: 'Thứ 4', views: 950, clicks: 64, orders: 2, revenue: 3780000, cost: 23000 },
-  { date: '23/10', dayName: 'Thứ 5', views: 910, clicks: 59, orders: 1, revenue: 1890000, cost: 21200 },
-  { date: '24/10', dayName: 'Thứ 6', views: 1150, clicks: 80, orders: 2, revenue: 3780000, cost: 28800 },
-  { date: '25/10', dayName: 'Thứ 7', views: 1320, clicks: 95, orders: 3, revenue: 5670000, cost: 34200 },
-  { date: '26/10', dayName: 'Chủ nhật', views: 1280, clicks: 90, orders: 2, revenue: 3780000, cost: 32400 },
-  { date: '27/10', dayName: 'Thứ 2', views: 960, clicks: 66, orders: 2, revenue: 3780000, cost: 23800 },
-  { date: '28/10', dayName: 'Thứ 3', views: 990, clicks: 69, orders: 1, revenue: 1890000, cost: 24800 },
-  { date: '29/10', dayName: 'Thứ 4', views: 1040, clicks: 73, orders: 2, revenue: 3780000, cost: 26300 },
-  { date: '30/10', dayName: 'Thứ 5', views: 980, clicks: 67, orders: 1, revenue: 1890000, cost: 24100 },
-  { date: '31/10', dayName: 'Thứ 6', views: 1180, clicks: 84, orders: 2, revenue: 3780000, cost: 30200 },
-  { date: '01/11', dayName: 'Thứ 7', views: 1360, clicks: 99, orders: 3, revenue: 5670000, cost: 35600 },
-  { date: '02/11', dayName: 'Chủ nhật', views: 1290, clicks: 92, orders: 2, revenue: 3780000, cost: 33100 },
-  { date: '03/11', dayName: 'Thứ 2', views: 1010, clicks: 70, orders: 2, revenue: 3780000, cost: 25200 },
-  { date: '04/11', dayName: 'Thứ 3', views: 1060, clicks: 75, orders: 2, revenue: 3780000, cost: 27000 },
-  { date: '05/11', dayName: 'Thứ 4', views: 1120, clicks: 81, orders: 2, revenue: 3780000, cost: 29200 },
-  { date: '06/11', dayName: 'Thứ 5', views: 1030, clicks: 71, orders: 1, revenue: 1890000, cost: 25600 },
-  { date: '07/11', dayName: 'Thứ 6', views: 1250, clicks: 89, orders: 2, revenue: 3780000, cost: 32000 },
-  { date: '08/11', dayName: 'Thứ 7', views: 1420, clicks: 104, orders: 3, revenue: 5670000, cost: 37400 },
-  // 7 ngày gần nhất (Khớp số liệu tổng: 9240 views, 680 clicks, 18 đơn, 34.020.000₫ GMV, 245.000₫ cost)
-  { date: '09/11', dayName: 'Chủ nhật', views: 1120, clicks: 82, orders: 2, revenue: 3780000, cost: 29500 },
-  { date: '10/11', dayName: 'Thứ 2', views: 1250, clicks: 94, orders: 3, revenue: 5670000, cost: 33800 },
-  { date: '11/11', dayName: 'Thứ 3', views: 1480, clicks: 112, orders: 3, revenue: 5670000, cost: 40300 },
-  { date: '12/11', dayName: 'Thứ 4', views: 1190, clicks: 88, orders: 2, revenue: 3780000, cost: 31700 },
-  { date: '13/11', dayName: 'Thứ 5', views: 1340, clicks: 98, orders: 3, revenue: 5670000, cost: 35300 },
-  { date: '14/11', dayName: 'Thứ 6', views: 1620, clicks: 124, orders: 4, revenue: 7560000, cost: 44600 },
-  { date: '15/11', dayName: 'Hôm nay', views: 1240, clicks: 82, orders: 1, revenue: 1890000, cost: 29800 }
+  { date: '17/10', dayName: 'Thứ 6', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '18/10', dayName: 'Thứ 7', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '19/10', dayName: 'Chủ nhật', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '20/10', dayName: 'Thứ 2', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '21/10', dayName: 'Thứ 3', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '22/10', dayName: 'Thứ 4', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '23/10', dayName: 'Thứ 5', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '24/10', dayName: 'Thứ 6', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '25/10', dayName: 'Thứ 7', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '26/10', dayName: 'Chủ nhật', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '27/10', dayName: 'Thứ 2', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '28/10', dayName: 'Thứ 3', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '29/10', dayName: 'Thứ 4', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '30/10', dayName: 'Thứ 5', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '31/10', dayName: 'Thứ 6', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '01/11', dayName: 'Thứ 7', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '02/11', dayName: 'Chủ nhật', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '03/11', dayName: 'Thứ 2', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '04/11', dayName: 'Thứ 3', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '05/11', dayName: 'Thứ 4', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '06/11', dayName: 'Thứ 5', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '07/11', dayName: 'Thứ 6', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '08/11', dayName: 'Thứ 7', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '09/11', dayName: 'Chủ nhật', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '10/11', dayName: 'Thứ 2', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '11/11', dayName: 'Thứ 3', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '12/11', dayName: 'Thứ 4', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '13/11', dayName: 'Thứ 5', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '14/11', dayName: 'Thứ 6', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 },
+  { date: '15/11', dayName: 'Hôm nay', views: 0, clicks: 0, orders: 0, revenue: 0, cost: 0 }
 ];
 
 interface SellerDashboardProps {
   shopName: string;
   products: Product[];
-  onAddNewProduct: (newProduct: Product) => void;
+  pendingProducts: Extract<ModerationEntry, { kind: 'product' }>[];
+  onSubmitProduct: (product: Product, action: 'create' | 'edit') => Promise<'published' | 'pending' | 'failed'>;
   onUpdateProduct: (updatedProduct: Product) => void;
   onDeleteProduct: (productId: string) => void;
   onBackToMarketplace: () => void;
   onOpenLoginModal?: () => void;
   onToggleSponsoredProduct?: (productId: string, isSponsored: boolean, budget?: number) => void;
+  initialTab?: 'overview' | 'products' | 'add' | 'orders' | 'marketing';
+  onTabChange?: (tab: 'overview' | 'products' | 'add' | 'orders' | 'marketing') => void;
+  initialSubTab?: 'boost' | 'flashsale' | 'vouchers';
+  onSubTabChange?: (subTab: 'boost' | 'flashsale' | 'vouchers') => void;
 }
 
 export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   shopName,
   products,
-  onAddNewProduct,
+  pendingProducts,
+  onSubmitProduct,
   onUpdateProduct,
   onDeleteProduct,
   onBackToMarketplace,
-  onOpenLoginModal
+  onOpenLoginModal,
+  initialTab = 'overview',
+  onTabChange,
+  initialSubTab = 'boost',
+  onSubTabChange
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'products' | 'add' | 'orders' | 'marketing'>('overview');
-  const [marketingSubTab, setMarketingSubTab] = useState<'boost' | 'flashsale' | 'vouchers'>('boost');
+  const [activeTab, setActiveTab] = useState<'overview' | 'products' | 'add' | 'orders' | 'marketing'>(initialTab);
+  const [productTab, setProductTab] = useState<'active' | 'pending'>('active');
+  const [marketingSubTab, setMarketingSubTab] = useState<'boost' | 'flashsale' | 'vouchers'>(initialSubTab);
+
+  // Đồng bộ tab từ ngoài truyền vào
+  useEffect(() => {
+    if (initialTab && initialTab !== activeTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (initialSubTab && initialSubTab !== marketingSubTab) {
+      setMarketingSubTab(initialSubTab);
+    }
+  }, [initialSubTab]);
+
+  // Báo cho cha biết khi đổi tab
+  useEffect(() => {
+    onTabChange?.(activeTab);
+  }, [activeTab, onTabChange]);
+
+  useEffect(() => {
+    onSubTabChange?.(marketingSubTab);
+  }, [marketingSubTab, onSubTabChange]);
 
   // Marketing: Đẩy Top tìm kiếm (Sponsored Ads)
   const [boostCampaigns, setBoostCampaigns] = useState<PromotionCampaign[]>([
@@ -125,11 +158,11 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       productImage: products[0]?.image || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80',
       type: 'BOOST_TOP',
       budgetDaily: 50000,
-      spentAmount: 245000,
-      impressionsCount: 9240,
-      clicksCount: 680,
-      ordersCount: 18,
-      revenue: 34020000,
+      spentAmount: 0,
+      impressionsCount: 0,
+      clicksCount: 0,
+      ordersCount: 0,
+      revenue: 0,
       status: 'ACTIVE',
       startDate: '01/11/2026'
     }
@@ -177,7 +210,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       flashPrice: 1590000,
       discountPercent: 16,
       quantityCommitted: 20,
-      soldCount: 14,
+      soldCount: 0,
       status: 'APPROVED' as 'APPROVED' | 'PENDING'
     }
   ]);
@@ -197,7 +230,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       discountValue: 50000,
       minOrderValue: 500000,
       usageLimit: 100,
-      usedCount: 34,
+      usedCount: 0,
       startDate: '01/11/2026',
       endDate: '30/11/2026',
       status: 'ACTIVE'
@@ -211,7 +244,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       minOrderValue: 300000,
       maxDiscountAmount: 100000,
       usageLimit: 200,
-      usedCount: 88,
+      usedCount: 0,
       startDate: '10/11/2026',
       endDate: '30/11/2026',
       status: 'ACTIVE'
@@ -224,7 +257,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       discountValue: 20000,
       minOrderValue: 200000,
       usageLimit: 300,
-      usedCount: 142,
+      usedCount: 0,
       startDate: '05/11/2026',
       endDate: '25/11/2026',
       status: 'ACTIVE'
@@ -265,108 +298,8 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   // State modal xem chi tiết đơn hàng
   const [selectedOrderDetail, setSelectedOrderDetail] = useState<SellerOrder | null>(null);
 
-  // Mẫu đơn hàng của shop kèm đầy đủ thông tin chi tiết
-  const [orders, setOrders] = useState<SellerOrder[]>([
-    {
-      id: 'ord-101',
-      orderNumber: 'NX-ORD-9021',
-      customerName: 'Hoàng Văn Tuấn',
-      customerPhone: '0988 567 890',
-      customerAddress: 'Số 18, Ngõ 86 Cầu Giấy, Phường Quan Hoa, Quận Cầu Giấy, Hà Nội',
-      addressLabel: 'NHÀ RIÊNG',
-      customerNote: 'Giao trong giờ hành chính, gọi điện trước khi giao 10 phút để nhận hàng.',
-      productTitle: 'Nồi Chiên Không Dầu Điện Tử Philips 6.5L HD9280/90 [Chính Hãng]',
-      productImage: 'https://images.unsplash.com/photo-1584269600464-37b1b58a9fe7?auto=format&fit=crop&w=600&q=80',
-      variant: 'Bản Tiêu Chuẩn 6.5L',
-      quantity: 1,
-      unitPrice: 1890000,
-      totalPrice: 1890000,
-      shippingFee: 0,
-      taxFee: 0,
-      finalPrice: 1890000,
-      status: 'PENDING',
-      orderDate: 'Hôm nay, 10:20',
-      paymentMethod: 'COD',
-      paymentStatus: 'UNPAID',
-      shippingCarrier: 'NextPass Hỏa Tốc (2 giờ)',
-      trackingCode: 'NP-VN-902188',
-      items: [
-        {
-          title: 'Nồi Chiên Không Dầu Điện Tử Philips 6.5L HD9280/90 [Chính Hãng]',
-          image: 'https://images.unsplash.com/photo-1584269600464-37b1b58a9fe7?auto=format&fit=crop&w=600&q=80',
-          quantity: 1,
-          price: 1890000,
-          variant: 'Bản Tiêu Chuẩn 6.5L'
-        }
-      ]
-    },
-    {
-      id: 'ord-102',
-      orderNumber: 'NX-ORD-9018',
-      customerName: 'Nguyễn Thị Mai',
-      customerPhone: '0912 345 999',
-      customerAddress: 'Tầng 12, Tòa Nhà Keangnam Landmark 72, Đường Phạm Hùng, Phường Mễ Trì, Quận Nam Từ Liêm, Hà Nội',
-      addressLabel: 'CƠ QUAN',
-      customerNote: 'Gửi lễ tân sảnh B tầng 1 nếu không nghe máy.',
-      productTitle: 'Nồi Chiên Không Dầu Điện Tử Philips 6.5L HD9280/90 [Chính Hãng]',
-      productImage: 'https://images.unsplash.com/photo-1584269600464-37b1b58a9fe7?auto=format&fit=crop&w=600&q=80',
-      variant: 'Bản Tiêu Chuẩn 6.5L',
-      quantity: 2,
-      unitPrice: 1890000,
-      totalPrice: 3780000,
-      shippingFee: 0,
-      taxFee: 0,
-      finalPrice: 3780000,
-      status: 'PACKING',
-      orderDate: 'Hôm nay, 08:45',
-      paymentMethod: 'VIETQR',
-      paymentStatus: 'PAID',
-      shippingCarrier: 'NextPass Hỏa Tốc (2 giờ)',
-      trackingCode: 'NP-VN-901842',
-      items: [
-        {
-          title: 'Nồi Chiên Không Dầu Điện Tử Philips 6.5L HD9280/90 [Chính Hãng]',
-          image: 'https://images.unsplash.com/photo-1584269600464-37b1b58a9fe7?auto=format&fit=crop&w=600&q=80',
-          quantity: 2,
-          price: 1890000,
-          variant: 'Bản Tiêu Chuẩn 6.5L'
-        }
-      ]
-    },
-    {
-      id: 'ord-103',
-      orderNumber: 'NX-ORD-8994',
-      customerName: 'Lê Quốc Bảo',
-      customerPhone: '0977 888 234',
-      customerAddress: 'Số 45, Đường Lê Duẩn, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',
-      addressLabel: 'NHÀ RIÊNG',
-      customerNote: 'Hàng dễ vỡ, xin đóng gói cẩn thận giúp shop.',
-      productTitle: 'Củ Sạc Nhanh Anker GaN 65W 3 Cổng Type-C [Chính Hãng]',
-      productImage: 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?auto=format&fit=crop&w=600&q=80',
-      variant: 'Màu Đen Nhám',
-      quantity: 1,
-      unitPrice: 890000,
-      totalPrice: 890000,
-      shippingFee: 0,
-      taxFee: 0,
-      finalPrice: 890000,
-      status: 'SHIPPED',
-      orderDate: 'Hôm qua, 16:30',
-      paymentMethod: 'CARD',
-      paymentStatus: 'PAID',
-      shippingCarrier: 'NextPass Express Hỏa Tốc',
-      trackingCode: 'NP-VN-899455',
-      items: [
-        {
-          title: 'Củ Sạc Nhanh Anker GaN 65W 3 Cổng Type-C [Chính Hãng]',
-          image: 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?auto=format&fit=crop&w=600&q=80',
-          quantity: 1,
-          price: 890000,
-          variant: 'Màu Đen Nhám'
-        }
-      ]
-    }
-  ]);
+  // Mẫu đơn hàng của shop kèm đầy đủ thông tin chi tiết (Mặc định 0 đơn hàng khi chưa phát sinh)
+  const [orders, setOrders] = useState<SellerOrder[]>([]);
 
   // Các hàm xử lý hình ảnh (Thêm từ file, thêm từ link, xóa ảnh, đổi ảnh bìa)
   const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>, isEdit: boolean) => {
@@ -425,9 +358,12 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     }
   };
 
-  const handleCreateProduct = (e: React.FormEvent) => {
+  const [checkingProduct, setCheckingProduct] = useState(false);
+
+  const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newProdTitle || !newProdPrice) return;
+    if (checkingProduct || !newProdTitle || !newProdPrice) return;
+    if (!newProdStock.trim() || !Number.isSafeInteger(Number(newProdStock)) || Number(newProdStock) < 0) return;
 
     const categoryNames: Record<string, string> = {
       giadung: 'Gia Dụng & Bếp',
@@ -456,23 +392,27 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       categoryName: categoryNames[newProdCategory],
       price: parseFloat(newProdPrice),
       originalPrice: parseFloat(newProdPrice) * 1.25,
-      rating: 5.0,
-      reviewsCount: 1,
-      soldCountMonth: 'Mới ra mắt',
+      rating: 0,
+      reviewsCount: 0,
+      reviews: [],
+      soldCountMonth: 'Đã bán 0',
       isBestSeller: false,
       isNextChoice: false,
       icon: iconsMap[newProdCategory],
       image: primaryImg,
       gallery: newProdImages.length > 0 ? newProdImages : [primaryImg],
       shopeeMall: true,
-      inStock: true,
-      stockQuantity: parseInt(newProdStock, 10) || 50,
+      inStock: Number(newProdStock) > 0,
+      stockQuantity: Number(newProdStock),
       deliveryTime: 'Giao hỏa tốc 2 giờ',
       bulletPoints: newProdBullets.split('\n').filter(b => b.trim() !== '')
     };
 
-    onAddNewProduct(newProd);
-    alert(`Đã đăng thành công sản phẩm "${newProdTitle}" lên sàn NextShop!`);
+    setCheckingProduct(true);
+    const result = await onSubmitProduct(newProd, 'create').finally(() => setCheckingProduct(false));
+    if (result === 'failed') return;
+    alert(result === 'pending' ? 'Sản phẩm đang chờ quản trị viên duyệt.' : 'Đã đăng sản phẩm.');
+    setProductTab(result === 'pending' ? 'pending' : 'active');
     setNewProdTitle('');
     setNewProdPrice('');
     setNewProdImages(['https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=800&q=80']);
@@ -485,7 +425,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     setEditCategory((p.category as any) || 'giadung');
     setEditPrice(p.price.toString());
     setEditOriginalPrice(p.originalPrice ? p.originalPrice.toString() : '');
-    setEditStock(p.stockQuantity ? p.stockQuantity.toString() : '50');
+    setEditStock(String(p.stockQuantity ?? (p.inStock ? 50 : 0)));
     setEditBullets(p.bulletPoints ? p.bulletPoints.join('\n') : '');
     setEditShopeeMall(p.shopeeMall ?? true);
     
@@ -499,9 +439,10 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     setIsEditModalOpen(true);
   };
 
-  const handleSaveEdit = (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingProductId || !editTitle.trim() || !editPrice) return;
+    if (checkingProduct || !editingProductId || !editTitle.trim() || !editPrice) return;
+    if (!editStock.trim() || !Number.isSafeInteger(Number(editStock)) || Number(editStock) < 0) return;
 
     const existing = products.find(p => p.id === editingProductId);
     if (!existing) return;
@@ -524,17 +465,21 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       categoryName: categoryNames[editCategory] || existing.categoryName,
       price: parseFloat(editPrice),
       originalPrice: editOriginalPrice ? parseFloat(editOriginalPrice) : undefined,
-      stockQuantity: parseInt(editStock, 10) || 50,
+      inStock: Number(editStock) > 0,
+      stockQuantity: Number(editStock),
       shopeeMall: editShopeeMall,
       bulletPoints: editBullets.split('\n').filter(b => b.trim() !== ''),
       image: primaryImg,
       gallery: editImages.length > 0 ? editImages : [primaryImg]
     };
 
-    onUpdateProduct(updated);
+    setCheckingProduct(true);
+    const result = await onSubmitProduct(updated, 'edit').finally(() => setCheckingProduct(false));
+    if (result === 'failed') return;
     setIsEditModalOpen(false);
     setEditingProductId(null);
-    alert(`Đã lưu thay đổi thông tin sản phẩm thành công!`);
+    if (result === 'pending') setProductTab('pending');
+    alert(result === 'pending' ? 'Bản chỉnh sửa đang chờ quản trị viên duyệt.' : 'Đã lưu thay đổi sản phẩm.');
   };
 
   const handleUpdateOrderStatus = (orderId: string, newStatus: SellerOrder['status']) => {
@@ -696,7 +641,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="text-slate-400 hidden md:inline">Đánh giá gian hàng: <strong className="text-amber-400 font-bold">4.9/5.0 ★</strong></span>
+          <span className="text-slate-400 hidden md:inline">Đánh giá gian hàng: <strong className="text-amber-400 font-bold">0.0/5.0 ★ (Chưa có đánh giá)</strong></span>
           <div className="w-8 h-8 rounded-full bg-slate-700 flex items-center justify-center text-amber-400 font-bold border border-slate-600">
             S
           </div>
@@ -711,8 +656,8 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs flex items-center justify-between">
             <div>
               <span className="text-slate-500 font-medium">Doanh số tháng này</span>
-              <div className="text-2xl font-black text-slate-900 mt-1">48.950.000 ₫</div>
-              <span className="text-emerald-600 text-[11px] font-bold mt-1 block">↑ +18.4% so với tháng trước</span>
+              <div className="text-2xl font-black text-slate-900 mt-1">0 ₫</div>
+              <span className="text-slate-400 text-[11px] font-medium mt-1 block">Chưa phát sinh doanh thu</span>
             </div>
             <div className="w-12 h-12 rounded-xl bg-amber-100 flex items-center justify-center text-amber-700">
               <DollarSign className="w-6 h-6" />
@@ -778,7 +723,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
             }`}
           >
             <Package className="w-4 h-4" />
-            <span>Danh Sách Sản Phẩm ({products.length})</span>
+            <span>Danh Sách Sản Phẩm</span>
           </button>
 
           <button
@@ -865,8 +810,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
           <div className="bg-white p-6 rounded-b-2xl border-x border-b border-slate-200 shadow-xs space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="font-bold text-base text-slate-900">Danh Mục Sản Phẩm Đang Bán</h2>
-                <p className="text-slate-500 text-[11px]">Quản lý kho hàng, cập nhật giá bán, hình ảnh và kiểm tra đánh giá khách hàng</p>
+                <h2 className="font-bold text-base text-slate-900">Danh sách sản phẩm</h2>
               </div>
 
               <button
@@ -878,6 +822,50 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
               </button>
             </div>
 
+            <div className="flex flex-wrap gap-2" aria-label="Trạng thái sản phẩm" role="group">
+              <button
+                type="button"
+                aria-pressed={productTab === 'active'}
+                onClick={() => setProductTab('active')}
+                className={`rounded-lg px-3 py-2 text-xs font-bold ${productTab === 'active' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-600'}`}
+              >
+                Đang hoạt động ({products.length})
+              </button>
+              <button
+                type="button"
+                aria-pressed={productTab === 'pending'}
+                onClick={() => setProductTab('pending')}
+                className={`rounded-lg px-3 py-2 text-xs font-bold ${productTab === 'pending' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-600'}`}
+              >
+                Đang chờ duyệt ({pendingProducts.length})
+              </button>
+            </div>
+
+            {productTab === 'pending' ? (
+              pendingProducts.length ? (
+                <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200">
+                  {pendingProducts.map(({ id, action, product, submittedAt }) => (
+                    <li key={id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        {product.image && (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img src={product.image} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="break-words font-bold text-slate-900">{product.title}</p>
+                          <p className="text-xs text-slate-600">
+                            {action === 'edit' ? 'Bản chỉnh sửa' : 'Sản phẩm mới'} · {formatVND(product.price)}
+                          </p>
+                        </div>
+                      </div>
+                      <time dateTime={submittedAt} className="text-xs text-slate-500">
+                        {new Date(submittedAt).toLocaleString('vi-VN')}
+                      </time>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="py-5 text-sm text-slate-500">Chưa có sản phẩm đang chờ duyệt.</p>
+            ) : products.length ? (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -911,7 +899,13 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                       </td>
                       <td className="py-3 px-3 text-slate-600">{p.categoryName}</td>
                       <td className="py-3 px-3 font-bold text-slate-900">{formatVND(p.price)}</td>
-                      <td className="py-3 px-3 text-amber-500 font-bold">★ {p.rating} ({p.reviewsCount})</td>
+                      <td className="py-3 px-3 text-amber-500 font-bold">
+                        {p.reviewsCount > 0 ? (
+                          <span>★ {p.rating} ({p.reviewsCount})</span>
+                        ) : (
+                          <span className="text-slate-400 font-normal text-xs">Chưa có đánh giá</span>
+                        )}
+                      </td>
                       <td className="py-3 px-3">
                         <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-bold text-[10px]">
                           Đang bán
@@ -946,6 +940,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                 </tbody>
               </table>
             </div>
+            ) : <p className="py-5 text-sm text-slate-500">Chưa có sản phẩm đang hoạt động.</p>}
           </div>
         )}
 
@@ -954,7 +949,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-xs max-w-2xl mx-auto space-y-5">
             <div className="border-b border-slate-100 pb-3">
               <h2 className="font-bold text-base text-slate-900">Đăng sản phẩm mới lên sàn NextShop</h2>
-              <p className="text-slate-500 text-[11px] mt-0.5">Sản phẩm sau khi đăng sẽ xuất hiện ngay trên trang chủ và bộ tìm kiếm của khách hàng</p>
+              <p className="text-slate-500 text-[11px] mt-0.5">Sản phẩm sẽ xuất hiện trên sàn sau khi qua kiểm duyệt.</p>
             </div>
 
             <form onSubmit={handleCreateProduct} className="space-y-4">
@@ -1101,6 +1096,9 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                 <input 
                   type="number" 
                   value={newProdStock}
+                  min={0}
+                  max={Number.MAX_SAFE_INTEGER}
+                  required
                   onChange={(e) => setNewProdStock(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-amber-400 outline-none font-medium bg-slate-50 focus:bg-white"
                 />
@@ -1126,9 +1124,10 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                 </button>
                 <button 
                   type="submit"
+                  disabled={checkingProduct}
                   className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black shadow-md transition cursor-pointer"
                 >
-                  Đăng Sản Phẩm Lên Sàn
+                  {checkingProduct ? 'Đang kiểm duyệt…' : 'Đăng Sản Phẩm Lên Sàn'}
                 </button>
               </div>
             </form>
@@ -1140,69 +1139,79 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
           <div className="bg-white p-6 rounded-b-2xl border-x border-b border-slate-200 shadow-xs space-y-4">
             <h2 className="font-bold text-base text-slate-900">Đơn hàng cần xử lý</h2>
 
-            <div className="space-y-3">
-              {orders.map(o => (
-                <div key={o.id} className="p-4 rounded-xl border border-slate-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-slate-300 transition">
-                  <div className="space-y-1">
+            {orders.length === 0 ? (
+              <div className="p-12 text-center text-slate-400 bg-slate-50 rounded-2xl border border-dashed border-slate-200 space-y-2">
+                <ShoppingBag className="w-10 h-10 text-slate-300 mx-auto" />
+                <p className="font-bold text-slate-700 text-sm">Chưa có đơn hàng nào phát sinh</p>
+                <p className="text-xs text-slate-500 max-w-md mx-auto">
+                  Tổng lượt bán hiện tại: <strong>0 đơn</strong> (Doanh thu: <strong>0 ₫</strong>). Khi có người mua đặt hàng, đơn mới sẽ hiển thị tại đây để bạn xử lý.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {orders.map(o => (
+                  <div key={o.id} className="p-4 rounded-xl border border-slate-200 flex flex-col md:flex-row items-start md:items-center justify-between gap-4 hover:border-slate-300 transition">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <strong className="text-slate-900 font-bold">{o.orderNumber}</strong>
+                        <span className="text-slate-400 text-[11px]">&bull; {o.orderDate}</span>
+                        <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                          o.status === 'PENDING' ? 'bg-amber-100 text-amber-800' :
+                          o.status === 'PACKING' ? 'bg-blue-100 text-blue-800' :
+                          'bg-emerald-100 text-emerald-800'
+                        }`}>
+                          {o.status === 'PENDING' && 'Chờ đóng gói'}
+                          {o.status === 'PACKING' && 'Đang chuẩn bị hàng'}
+                          {o.status === 'SHIPPED' && 'Đã bàn giao NextPass'}
+                        </span>
+                      </div>
+
+                      <p className="text-slate-700 font-semibold text-xs">
+                        {o.productTitle} <span className="text-slate-400 font-normal">x{o.quantity}</span>
+                      </p>
+
+                      <div className="text-[11px] text-slate-500">
+                        Khách hàng: <strong className="text-slate-700">{o.customerName}</strong> &bull; Tổng tiền: <strong className="text-rose-700 font-bold">{formatVND(o.totalPrice)}</strong>
+                      </div>
+                    </div>
+
                     <div className="flex items-center gap-2">
-                      <strong className="text-slate-900 font-bold">{o.orderNumber}</strong>
-                      <span className="text-slate-400 text-[11px]">&bull; {o.orderDate}</span>
-                      <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
-                        o.status === 'PENDING' ? 'bg-amber-100 text-amber-800' :
-                        o.status === 'PACKING' ? 'bg-blue-100 text-blue-800' :
-                        'bg-emerald-100 text-emerald-800'
-                      }`}>
-                        {o.status === 'PENDING' && 'Chờ đóng gói'}
-                        {o.status === 'PACKING' && 'Đang chuẩn bị hàng'}
-                        {o.status === 'SHIPPED' && 'Đã bàn giao NextPass'}
-                      </span>
-                    </div>
+                      <button 
+                        onClick={() => setSelectedOrderDetail(o)}
+                        className="px-3 py-1.5 border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-lg transition cursor-pointer flex items-center gap-1.5 text-xs shadow-2xs"
+                      >
+                        <Eye className="w-3.5 h-3.5 text-slate-500" />
+                        <span>Xem Chi Tiết</span>
+                      </button>
 
-                    <p className="text-slate-700 font-semibold text-xs">
-                      {o.productTitle} <span className="text-slate-400 font-normal">x{o.quantity}</span>
-                    </p>
+                      {o.status === 'PENDING' && (
+                        <button 
+                          onClick={() => handleUpdateOrderStatus(o.id, 'PACKING')}
+                          className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-lg transition cursor-pointer"
+                        >
+                          Xác Nhận & Đóng Gói
+                        </button>
+                      )}
 
-                    <div className="text-[11px] text-slate-500">
-                      Khách hàng: <strong className="text-slate-700">{o.customerName}</strong> &bull; Tổng tiền: <strong className="text-rose-700 font-bold">{formatVND(o.totalPrice)}</strong>
+                      {o.status === 'PACKING' && (
+                        <button 
+                          onClick={() => handleUpdateOrderStatus(o.id, 'SHIPPED')}
+                          className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg transition cursor-pointer"
+                        >
+                          Bàn Giao Shipper 2H
+                        </button>
+                      )}
+
+                      {o.status === 'SHIPPED' && (
+                        <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 font-bold text-[11px] flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" /> Đang giao hỏa tốc
+                        </span>
+                      )}
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <button 
-                      onClick={() => setSelectedOrderDetail(o)}
-                      className="px-3 py-1.5 border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-lg transition cursor-pointer flex items-center gap-1.5 text-xs shadow-2xs"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-slate-500" />
-                      <span>Xem Chi Tiết</span>
-                    </button>
-
-                    {o.status === 'PENDING' && (
-                      <button 
-                        onClick={() => handleUpdateOrderStatus(o.id, 'PACKING')}
-                        className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-lg transition cursor-pointer"
-                      >
-                        Xác Nhận & Đóng Gói
-                      </button>
-                    )}
-
-                    {o.status === 'PACKING' && (
-                      <button 
-                        onClick={() => handleUpdateOrderStatus(o.id, 'SHIPPED')}
-                        className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-lg transition cursor-pointer"
-                      >
-                        Bàn Giao Shipper 2H
-                      </button>
-                    )}
-
-                    {o.status === 'SHIPPED' && (
-                      <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-700 font-bold text-[11px] flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" /> Đang giao hỏa tốc
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -1276,23 +1285,23 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 text-xs">
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
                 <span className="text-slate-500 font-medium block">Lượt hiển thị tài trợ</span>
-                <div className="text-xl font-black text-slate-900 mt-1">18.450</div>
-                <span className="text-emerald-600 text-[10px] font-bold mt-0.5 block">↑ +24.5% so với tuần trước</span>
+                <div className="text-xl font-black text-slate-900 mt-1">0</div>
+                <span className="text-slate-400 text-[10px] font-medium mt-0.5 block">Chưa phát sinh lượt xem</span>
               </div>
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
                 <span className="text-slate-500 font-medium block">Lượt click sản phẩm</span>
-                <div className="text-xl font-black text-slate-900 mt-1">1.280</div>
-                <span className="text-slate-500 text-[10px] font-semibold mt-0.5 block">CTR trung bình: <strong>6.94%</strong></span>
+                <div className="text-xl font-black text-slate-900 mt-1">0</div>
+                <span className="text-slate-400 text-[10px] font-medium mt-0.5 block">CTR trung bình: <strong>0.00%</strong></span>
               </div>
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
                 <span className="text-slate-500 font-medium block">Doanh thu từ Marketing</span>
-                <div className="text-xl font-black text-rose-700 mt-1">18.900.000 ₫</div>
-                <span className="text-emerald-600 text-[10px] font-bold mt-0.5 block">Tỷ suất ROI: 29.1x</span>
+                <div className="text-xl font-black text-slate-900 mt-1">0 ₫</div>
+                <span className="text-slate-400 text-[10px] font-medium mt-0.5 block">Tỷ suất ROI: 0x</span>
               </div>
               <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
                 <span className="text-slate-500 font-medium block">Chi phí Ads đã tiêu</span>
-                <div className="text-xl font-black text-amber-600 mt-1">650.000 ₫</div>
-                <span className="text-slate-400 text-[10px] mt-0.5 block">Ngân sách tối ưu thông minh</span>
+                <div className="text-xl font-black text-slate-900 mt-1">0 ₫</div>
+                <span className="text-slate-400 text-[10px] font-medium mt-0.5 block">Chưa trừ ngân sách</span>
               </div>
             </div>
 
@@ -2052,6 +2061,9 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   <input 
                     type="number" 
                     value={editStock}
+                    min={0}
+                    max={Number.MAX_SAFE_INTEGER}
+                    required
                     onChange={(e) => setEditStock(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-amber-400 outline-none font-medium bg-slate-50 focus:bg-white"
                   />
@@ -2118,10 +2130,11 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                 </button>
                 <button 
                   type="submit"
+                  disabled={checkingProduct}
                   className="px-5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black shadow-md transition cursor-pointer flex items-center gap-1.5"
                 >
                   <Check className="w-4 h-4 stroke-[3]" />
-                  <span>Lưu Thay Đổi</span>
+                  <span>{checkingProduct ? 'Đang kiểm duyệt…' : 'Lưu Thay Đổi'}</span>
                 </button>
               </div>
             </form>

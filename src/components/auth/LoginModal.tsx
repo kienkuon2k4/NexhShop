@@ -24,12 +24,14 @@ interface LoginModalProps {
     requiredRole: UserRole;
     message: string;
   };
+  onLoginSuccess?: (role: UserRole) => void;
 }
 
 export const LoginModal: React.FC<LoginModalProps> = ({
   isOpen,
   onClose,
-  targetRoleNotice
+  targetRoleNotice,
+  onLoginSuccess
 }) => {
   const { login } = useAuth();
   const [isRegisterMode, setIsRegisterMode] = useState(false);
@@ -74,7 +76,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setTimeout(() => {
         setSuccessNotice(null);
         onClose();
-      }, 1000);
+        onLoginSuccess?.('CUSTOMER');
+      }, 800);
       return;
     }
 
@@ -98,7 +101,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     setTimeout(() => {
       setSuccessNotice(null);
       onClose();
-    }, 1000);
+      onLoginSuccess?.(roleAssigned);
+    }, 600);
   };
 
   return (

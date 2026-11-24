@@ -23,6 +23,36 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Learn More
 
+### Kiểm duyệt nội dung
+
+Thêm `OPENAI_API_KEY` vào `.env.local` và khởi động lại Next.js. API phía máy
+chủ dùng `omni-moderation-latest` để kiểm tra tên, mô tả, ảnh sản phẩm và đánh
+giá. Ảnh tải lên hỗ trợ JPEG, PNG, WebP và GIF. Với ảnh qua URL, dùng liên kết
+HTTPS mà dịch vụ kiểm duyệt có thể truy cập.
+
+Nội dung được AI gắn cờ xuất hiện trong **Quản trị → Kiểm duyệt nội dung**.
+Khi sửa sản phẩm, phiên bản đang hiển thị tiếp tục được dùng trong lúc chờ
+duyệt. Khi thiếu khóa hoặc dịch vụ lỗi, biểu mẫu giữ nội dung để gửi lại.
+
+Ở bản demo, danh mục đã đăng và lịch sử duyệt lưu trong trình duyệt. Dùng
+cùng một hồ sơ trình duyệt để gửi nội dung rồi đăng nhập tài khoản quản trị
+để duyệt. Triển khai nhiều thiết bị cần cơ sở dữ liệu và phân quyền phía máy
+chủ. Các chính sách riêng của sàn như danh mục hàng cấm cần quy tắc bổ sung.
+
+### Worker đặt hàng
+
+Worker cần Node.js 22.13 trở lên và một broker RabbitMQ. Mặc định worker dùng
+`amqp://localhost` và lưu dữ liệu trong `.nextshop.sqlite` ở thư mục dự án.
+Có thể cấu hình bằng `RABBITMQ_URL` và `NEXTSHOP_DB_PATH`.
+
+```sh
+npm run orders:worker
+node --test src/server/order-store.test.mjs
+```
+
+Worker đọc yêu cầu đã lưu từ `OrderStore.enqueue()` và gửi mã yêu cầu vào
+hàng đợi RabbitMQ. Giao diện checkout hiện vẫn dùng luồng cũ.
+
 To learn more about Next.js, take a look at the following resources:
 
 - [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.

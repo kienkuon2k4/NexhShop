@@ -17,7 +17,8 @@ import {
   CheckCheck,
   User,
   ShieldAlert,
-  Radio
+  Radio,
+  Lock
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { useChat } from '@/context/ChatContext';
@@ -25,11 +26,13 @@ import { useChat } from '@/context/ChatContext';
 interface SupportPopupProps {
   onOpenSellerRegister?: () => void;
   onOpenOrders?: () => void;
+  onOpenLoginModal?: () => void;
 }
 
 export const SupportPopup: React.FC<SupportPopupProps> = ({
   onOpenSellerRegister,
-  onOpenOrders
+  onOpenOrders,
+  onOpenLoginModal
 }) => {
   const { currentUser } = useAuth();
   const { 
@@ -56,6 +59,10 @@ export const SupportPopup: React.FC<SupportPopupProps> = ({
   }, [isOpen, activeConversation.messages]);
 
   const handleSend = (textToSend?: string) => {
+    if (!currentUser) {
+      onOpenLoginModal?.();
+      return;
+    }
     const text = textToSend || inputText;
     if (!text.trim()) return;
 
@@ -64,7 +71,11 @@ export const SupportPopup: React.FC<SupportPopupProps> = ({
   };
 
   const handleActionClick = (action: string) => {
-    if (action === 'CONNECT_AGENT') {
+    if (action === 'LOGIN_REQUIRED' || action === 'CONNECT_AGENT') {
+      if (!currentUser) {
+        onOpenLoginModal?.();
+        return;
+      }
       requestLiveAgent();
     } else if (action === 'call_hotline') {
       window.open('tel:19008888');
@@ -174,7 +185,13 @@ export const SupportPopup: React.FC<SupportPopupProps> = ({
             </button>
 
             <button
-              onClick={requestLiveAgent}
+              onClick={() => {
+                if (!currentUser) {
+                  onOpenLoginModal?.();
+                  return;
+                }
+                requestLiveAgent();
+              }}
               className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                 isLiveAgent
                   ? 'bg-rose-600 text-white shadow-xs'
@@ -187,8 +204,22 @@ export const SupportPopup: React.FC<SupportPopupProps> = ({
             </button>
           </div>
 
-          {/* Live Agent Banner info */}
-          {isLiveAgent ? (
+          {/* Banner trạng thái / yêu cầu đăng nhập */}
+          {!currentUser ? (
+            <div className="bg-amber-50 border-b border-amber-200 px-3.5 py-2 flex items-center justify-between text-[11px] text-amber-950">
+              <div className="flex items-center gap-1.5 font-bold">
+                <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <span>Đăng nhập để chat riêng với QTV</span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenLoginModal}
+                className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-500 text-slate-950 font-black text-[10px] transition cursor-pointer shadow-xs"
+              >
+                Đăng nhập
+              </button>
+            </div>
+          ) : isLiveAgent ? (
             <div className="bg-emerald-50 border-b border-emerald-200 px-3.5 py-1.5 flex items-center justify-between text-[11px] text-emerald-900">
               <span className="flex items-center gap-1.5 font-bold">
                 <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
@@ -307,7 +338,13 @@ export const SupportPopup: React.FC<SupportPopupProps> = ({
             </button>
             {!isLiveAgent && (
               <button 
-                onClick={requestLiveAgent}
+                onClick={() => {
+                  if (!currentUser) {
+                    onOpenLoginModal?.();
+                    return;
+                  }
+                  requestLiveAgent();
+                }}
                 className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold transition cursor-pointer border border-rose-200"
               >
                 💬 Gặp QTV Sàn
@@ -315,36 +352,52 @@ export const SupportPopup: React.FC<SupportPopupProps> = ({
             )}
           </div>
 
-          {/* Input Chat Box */}
-          <form 
-            onSubmit={(e) => { e.preventDefault(); handleSend(); }}
-            className="p-3 bg-white border-t border-slate-200 flex items-center gap-2"
-          >
-            <input 
-              type="text" 
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              placeholder={
-                isLiveAgent 
-                  ? "Nhập tin nhắn gửi tới Quản Trị Viên sàn..." 
-                  : "Nhập câu hỏi (ví dụ: giao hàng, mở shop, bảo hành...)"
-              }
-              className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 outline-none text-xs text-slate-900 font-medium bg-slate-50 focus:bg-white transition"
-            />
-
-            <button
-              type="submit"
-              disabled={!inputText.trim()}
-              className={`w-9 h-9 rounded-xl flex items-center justify-center transition shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 ${
-                isLiveAgent
-                  ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                  : 'bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950'
-              }`}
-              title="Gửi tin nhắn"
+          {/* Input Chat Box or Login Prompt */}
+          {!currentUser ? (
+            <div className="p-3 bg-white border-t border-slate-200 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-slate-500 text-[11px] font-medium">
+                <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                <span>Vui lòng đăng nhập để gửi tin nhắn hỗ trợ</span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenLoginModal}
+                className="px-3.5 py-2 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-extrabold text-xs transition shadow-sm cursor-pointer shrink-0"
+              >
+                Đăng nhập ngay
+              </button>
+            </div>
+          ) : (
+            <form 
+              onSubmit={(e) => { e.preventDefault(); handleSend(); }}
+              className="p-3 bg-white border-t border-slate-200 flex items-center gap-2"
             >
-              <Send className="w-4 h-4 stroke-[2.5]" />
-            </button>
-          </form>
+              <input 
+                type="text" 
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder={
+                  isLiveAgent 
+                    ? "Nhập tin nhắn gửi tới Quản Trị Viên sàn..." 
+                    : "Nhập câu hỏi (ví dụ: giao hàng, mở shop, bảo hành...)"
+                }
+                className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20 outline-none text-xs text-slate-900 font-medium bg-slate-50 focus:bg-white transition"
+              />
+
+              <button
+                type="submit"
+                disabled={!inputText.trim()}
+                className={`w-9 h-9 rounded-xl flex items-center justify-center transition shadow-sm cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0 ${
+                  isLiveAgent
+                    ? 'bg-rose-600 hover:bg-rose-500 text-white'
+                    : 'bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950'
+                }`}
+                title="Gửi tin nhắn"
+              >
+                <Send className="w-4 h-4 stroke-[2.5]" />
+              </button>
+            </form>
+          )}
 
         </div>
       )}

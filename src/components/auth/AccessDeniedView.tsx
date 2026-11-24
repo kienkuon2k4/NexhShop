@@ -9,7 +9,6 @@ import {
   CheckCircle2, 
   Clock, 
   Sparkles,
-  UserCheck,
   Building2,
   FileText
 } from 'lucide-react';
@@ -120,13 +119,6 @@ export const AccessDeniedView: React.FC<AccessDeniedViewProps> = ({
               <div className="col-span-2"><span className="text-slate-500">Kho lấy hàng:</span> <strong>{myPendingShop.address}</strong></div>
             </div>
 
-            <button
-              onClick={onOpenLogin}
-              className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs shadow-md transition cursor-pointer flex items-center justify-center gap-2"
-            >
-              <UserCheck className="w-4 h-4" />
-              <span>Đăng Nhập Tài Khoản Quản Trị</span>
-            </button>
             <button
               onClick={onBackToMarketplace}
               className="px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs transition cursor-pointer flex items-center justify-center gap-2"
