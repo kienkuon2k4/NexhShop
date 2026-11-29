@@ -435,6 +435,21 @@ export default function Home() {
     setProductsList(prev => prev.map(p => p.id === updatedProduct.id ? updatedProduct : p));
   };
 
+  // Cộng/trừ tồn kho (nhập kho, hoàn kho khi duyệt trả hàng) và lưu lại vào danh mục
+  const handleAdjustStock = (productId: string, delta: number): boolean => {
+    const product = productsList.find(p => p.id === productId);
+    if (!product || !Number.isSafeInteger(delta)) return false;
+    // Sản phẩm cũ chưa có số tồn: dùng cùng mặc định với form sửa sản phẩm (50 nếu còn hàng)
+    const base = product.stockQuantity ?? (product.inStock ? 50 : 0);
+    const stockQuantity = Math.max(0, base + delta);
+    const updated: Product = { ...product, stockQuantity, inStock: stockQuantity > 0 };
+    handleUpdateProductBySeller(updated);
+    void saveCatalogChange(productId, updated).catch(() => {
+      console.warn('Could not persist stock change.');
+    });
+    return true;
+  };
+
   const submitProduct = (product: Product, action: 'create' | 'edit') => {
     if (currentUser?.role !== 'SELLER') return Promise.resolve<SubmissionResult>('failed');
     if (action === 'create') product = { ...product, sellerId: currentUser.id };
@@ -726,6 +741,7 @@ export default function Home() {
             pendingProducts={pendingProducts}
             onSubmitProduct={submitProduct}
             onUpdateProduct={handleUpdateProductBySeller}
+            onAdjustStock={handleAdjustStock}
             onDeleteProduct={handleDeleteProductBySeller}
             onBackToMarketplace={() => setCurrentView('home')}
             initialTab={sellerTab}

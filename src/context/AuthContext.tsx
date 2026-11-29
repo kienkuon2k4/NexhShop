@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { User, UserRole, ShopRegistrationRequest, ShippingAddress, BuyerOrder, CartItem } from '@/types';
 
 import { DEFAULT_SHIPPING_ADDRESSES, DEMO_BUYER_ORDERS, DEMO_SHOP_APPLICATIONS, INITIAL_USERS } from '@/data/demo-accounts';
+import { recordOrderEvent } from '@/utils/order-ops';
 export { INITIAL_USERS } from '@/data/demo-accounts';
 
 interface AuthContextType {
@@ -197,6 +198,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       createdAt: 'Vừa xong',
       deliveryEstimate: 'NextPass Hỏa Tốc: Dự kiến giao trong 2 giờ'
     };
+
+    recordOrderEvent(newOrder.id, 'CREATED', 'Đặt hàng thành công', 'BUYER');
 
     const updatedOrders = [newOrder, ...buyerOrders];
     setBuyerOrders(updatedOrders);

@@ -49,6 +49,10 @@ import {
 } from 'lucide-react';
 import { Product, SellerOrder, ShopVoucher, PromotionCampaign } from '@/types';
 import { formatVND } from '@/utils/format';
+import { recordOrderEvent } from '@/utils/order-ops';
+import { OrderTimeline } from '@/components/orders/OrderTimeline';
+import { ReturnRequestsPanel } from './ReturnRequestsPanel';
+import { LowStockPanel } from './LowStockPanel';
 
 interface DailyPerformanceStat {
   date: string;
@@ -99,6 +103,7 @@ interface SellerDashboardProps {
   pendingProducts: Extract<ModerationEntry, { kind: 'product' }>[];
   onSubmitProduct: (product: Product, action: 'create' | 'edit') => Promise<'published' | 'pending' | 'failed'>;
   onUpdateProduct: (updatedProduct: Product) => void;
+  onAdjustStock?: (productId: string, delta: number) => boolean;
   onDeleteProduct: (productId: string) => void;
   onBackToMarketplace: () => void;
   onOpenLoginModal?: () => void;
@@ -115,6 +120,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   pendingProducts,
   onSubmitProduct,
   onUpdateProduct,
+  onAdjustStock,
   onDeleteProduct,
   onBackToMarketplace,
   onOpenLoginModal,
@@ -484,7 +490,23 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
 
   const handleUpdateOrderStatus = (orderId: string, newStatus: SellerOrder['status']) => {
     setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o));
+    const labels: Record<SellerOrder['status'], string> = {
+      PENDING: 'Chờ đóng gói',
+      PACKING: 'Shop bắt đầu đóng gói',
+      SHIPPED: 'Shop bàn giao đơn vị vận chuyển',
+      DELIVERED: 'Giao hàng thành công',
+    };
+    recordOrderEvent(orderId, 'STATUS_CHANGED', labels[newStatus], 'SELLER', newStatus);
   };
+
+  // Tồn kho: ưu tiên hàm lưu bền từ trang cha, nếu không có thì cập nhật trong phiên
+  const adjustStock = onAdjustStock ?? ((productId: string, delta: number) => {
+    const product = products.find(p => p.id === productId);
+    if (!product) return false;
+    const stockQuantity = Math.max(0, (product.stockQuantity ?? (product.inStock ? 50 : 0)) + delta);
+    onUpdateProduct({ ...product, stockQuantity, inStock: stockQuantity > 0 });
+    return true;
+  });
 
   // Handlers cho chức năng Marketing & Quảng Bá
   const handleToggleBoostStatus = (campaignId: string) => {
@@ -808,6 +830,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
         {/* TAB 2: DANH SÁCH SẢN PHẨM (PRODUCTS LISTING) */}
         {activeTab === 'products' && (
           <div className="bg-white p-6 rounded-b-2xl border-x border-b border-slate-200 shadow-xs space-y-4">
+            <LowStockPanel products={products} onAdjustStock={adjustStock} />
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="font-bold text-base text-slate-900">Danh sách sản phẩm</h2>
@@ -1137,6 +1160,8 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
         {/* TAB 4: QUẢN LÝ ĐƠN HÀNG (ORDERS) */}
         {activeTab === 'orders' && (
           <div className="bg-white p-6 rounded-b-2xl border-x border-b border-slate-200 shadow-xs space-y-4">
+            <ReturnRequestsPanel products={products} onAdjustStock={adjustStock} />
+
             <h2 className="font-bold text-base text-slate-900">Đơn hàng cần xử lý</h2>
 
             {orders.length === 0 ? (
@@ -1740,6 +1765,8 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   </div>
                 </div>
               </div>
+
+              <OrderTimeline order={{ id: selectedOrderDetail.id, status: selectedOrderDetail.status, createdAt: selectedOrderDetail.orderDate }} />
 
               {/* 2. Thông Tin Khách Hàng & Địa Chỉ Nhận Hàng */}
               <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">

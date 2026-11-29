@@ -32,6 +32,9 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { ShippingAddress, BuyerOrder, ProductReview, Product } from '@/types';
 import { formatVND } from '@/utils/format';
+import { canRequestReturn, latestReturnFor, useOrderOps } from '@/utils/order-ops';
+import { OrderTimeline } from '@/components/orders/OrderTimeline';
+import { ReturnRequestModal } from '@/components/orders/ReturnRequestModal';
 
 interface BuyerDashboardProps {
   initialTab?: 'orders' | 'addresses' | 'profile' | 'settings';
@@ -177,6 +180,15 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
 
   // State cho Modal Xem chi tiết đơn hàng
   const [selectedBuyerOrderDetail, setSelectedBuyerOrderDetail] = useState<BuyerOrder | null>(null);
+
+  // Đổi trả & dòng thời gian đơn hàng
+  const orderOps = useOrderOps();
+  const [returnOrder, setReturnOrder] = useState<BuyerOrder | null>(null);
+  const RETURN_BADGE = {
+    REQUESTED: { label: '↩ Đang chờ shop duyệt trả hàng', cls: 'bg-amber-100 text-amber-900' },
+    APPROVED: { label: '↩ Đã chấp nhận trả hàng & hoàn tiền', cls: 'bg-violet-100 text-violet-800' },
+    REJECTED: { label: '↩ Yêu cầu trả hàng bị từ chối', cls: 'bg-rose-100 text-rose-800' },
+  } as const;
 
   // State cho Modal Thêm / Chỉnh sửa địa chỉ
   const [isAddressModalOpen, setIsAddressModalOpen] = useState(false);
@@ -444,6 +456,14 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                         {order.status === 'PENDING' && '⏳ Chờ shop xác nhận & đóng gói'}
                         {order.status === 'PACKING' && '📦 Shop đang đóng hàng'}
                       </span>
+                      {(() => {
+                        const ret = latestReturnFor(order.id, orderOps);
+                        return ret ? (
+                          <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${RETURN_BADGE[ret.status].cls}`}>
+                            {RETURN_BADGE[ret.status].label}
+                          </span>
+                        ) : null;
+                      })()}
                     </div>
                   </div>
 
@@ -541,6 +561,16 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                           >
                             <Star className="w-3.5 h-3.5 fill-slate-950 text-slate-950" />
                             <span>Đánh Giá</span>
+                          </button>
+                        )}
+
+                        {canRequestReturn(order, orderOps) && (
+                          <button
+                            onClick={() => setReturnOrder(order)}
+                            className="px-3 py-1.5 border border-rose-300 hover:bg-rose-50 text-rose-700 font-bold rounded-lg text-xs transition cursor-pointer flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>Trả hàng</span>
                           </button>
                         )}
 
@@ -1189,6 +1219,8 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                 </div>
               </div>
 
+              <OrderTimeline order={selectedBuyerOrderDetail} />
+
               {/* Danh sách món hàng */}
               <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
                 <div className="font-bold text-slate-900 border-b border-slate-100 pb-2">
@@ -1265,6 +1297,10 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
       )}
 
       {/* 6. MODAL ĐÁNH GIÁ SẢN PHẨM TỪ ĐƠN HÀNG ĐÃ NHẬN */}
+      {returnOrder && (
+        <ReturnRequestModal order={returnOrder} onClose={() => setReturnOrder(null)} />
+      )}
+
       {reviewModalProduct && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
           <div className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200">
