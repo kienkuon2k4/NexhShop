@@ -41,4 +41,6 @@ yarn-error.log*
 next-env.d.ts
 /.nextshop.sqlite*
 /.chat_data.json
+/.orders_data.json
+/.products_data.json
 *.backup

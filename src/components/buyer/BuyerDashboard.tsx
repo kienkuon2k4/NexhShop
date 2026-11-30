@@ -33,6 +33,7 @@ import { useAuth } from '@/context/AuthContext';
 import { ShippingAddress, BuyerOrder, ProductReview, Product } from '@/types';
 import { formatVND } from '@/utils/format';
 import { canRequestReturn, latestReturnFor, useOrderOps } from '@/utils/order-ops';
+import { validateFullName, validatePhone, validateEmail, validateAddressLine, validateAdministrativeArea } from '@/utils/validators';
 import { OrderTimeline } from '@/components/orders/OrderTimeline';
 import { ReturnRequestModal } from '@/components/orders/ReturnRequestModal';
 
@@ -124,7 +125,7 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
 
   // Quản lý Chỉnh sửa thông tin hồ sơ cá nhân
   const [profileName, setProfileName] = useState(currentUser?.name || '');
-  const [profilePhone, setProfilePhone] = useState(currentUser?.phone || '0988 123 456');
+  const [profilePhone, setProfilePhone] = useState(currentUser?.phone || '');
   const [profileEmail, setProfileEmail] = useState(currentUser?.email || '');
   const [profileNotice, setProfileNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
@@ -132,7 +133,7 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
   useEffect(() => {
     if (currentUser) {
       setProfileName(currentUser.name || '');
-      setProfilePhone(currentUser.phone || '0988 123 456');
+      setProfilePhone(currentUser.phone || '');
       setProfileEmail(currentUser.email || '');
     }
   }, [currentUser]);
@@ -141,26 +142,31 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
     e.preventDefault();
     setProfileNotice(null);
 
-    if (!profileName.trim()) {
-      setProfileNotice({ type: 'error', text: 'Họ và tên không được để trống!' });
+    // 1. Kiểm tra họ và tên
+    const nameCheck = validateFullName(profileName);
+    if (!nameCheck.isValid) {
+      setProfileNotice({ type: 'error', text: nameCheck.message || 'Họ và tên không hợp lệ!' });
       return;
     }
 
-    if (!profilePhone.trim()) {
-      setProfileNotice({ type: 'error', text: 'Số điện thoại không được để trống!' });
+    // 2. Kiểm tra số điện thoại
+    const phoneCheck = validatePhone(profilePhone);
+    if (!phoneCheck.isValid) {
+      setProfileNotice({ type: 'error', text: phoneCheck.message || 'Số điện thoại không hợp lệ!' });
       return;
     }
 
-    const cleanPhone = profilePhone.replace(/\s/g, '');
-    if (cleanPhone.length < 9) {
-      setProfileNotice({ type: 'error', text: 'Số điện thoại không hợp lệ (tối thiểu 9-10 chữ số)!' });
+    // 3. Kiểm tra địa chỉ email
+    const emailCheck = validateEmail(profileEmail);
+    if (!emailCheck.isValid) {
+      setProfileNotice({ type: 'error', text: emailCheck.message || 'Địa chỉ email không đúng định dạng!' });
       return;
     }
 
     updateUserProfile({
       name: profileName.trim(),
       phone: profilePhone.trim(),
-      email: profileEmail.trim()
+      email: profileEmail.trim().toLowerCase()
     });
 
     setProfileNotice({ type: 'success', text: 'Đã lưu thay đổi thông tin cá nhân thành công!' });
@@ -197,9 +203,9 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
   // Form state
   const [formReceiverName, setFormReceiverName] = useState('');
   const [formPhone, setFormPhone] = useState('');
-  const [formCity, setFormCity] = useState('Hà Nội');
-  const [formDistrict, setFormDistrict] = useState('Quận Cầu Giấy');
-  const [formWard, setFormWard] = useState('Phường Quan Hoa');
+  const [formCity, setFormCity] = useState('');
+  const [formDistrict, setFormDistrict] = useState('');
+  const [formWard, setFormWard] = useState('');
   const [formAddressLine, setFormAddressLine] = useState('');
   const [formLabel, setFormLabel] = useState<'NHÀ RIÊNG' | 'CƠ QUAN' | 'KHÁC'>('NHÀ RIÊNG');
   const [formIsDefault, setFormIsDefault] = useState(false);
@@ -208,9 +214,9 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
   // Mở modal thêm mới
   const handleOpenAddAddress = () => {
     setEditingAddress(null);
-    setFormReceiverName(currentUser?.name || 'Nguyễn Văn Mua');
-    setFormPhone(currentUser?.phone || '0988 123 456');
-    setFormCity('Hà Nội');
+    setFormReceiverName(currentUser?.name || '');
+    setFormPhone(currentUser?.phone || '');
+    setFormCity('');
     setFormDistrict('');
     setFormWard('');
     setFormAddressLine('');
@@ -238,20 +244,45 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
   // Lưu địa chỉ
   const handleSaveAddress = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formReceiverName.trim()) {
-      setFormError('Vui lòng nhập họ và tên người nhận hàng');
+    setFormError('');
+
+    // 1. Kiểm tra họ và tên người nhận
+    const nameCheck = validateFullName(formReceiverName);
+    if (!nameCheck.isValid) {
+      setFormError(nameCheck.message || 'Vui lòng nhập họ và tên người nhận hợp lệ.');
       return;
     }
-    if (!formPhone.trim() || formPhone.trim().length < 9) {
-      setFormError('Vui lòng nhập số điện thoại hợp lệ (tối thiểu 9 số)');
+
+    // 2. Kiểm tra số điện thoại
+    const phoneCheck = validatePhone(formPhone);
+    if (!phoneCheck.isValid) {
+      setFormError(phoneCheck.message || 'Vui lòng nhập số điện thoại hợp lệ.');
       return;
     }
-    if (!formCity.trim() || !formDistrict.trim() || !formWard.trim()) {
-      setFormError('Vui lòng điền đầy đủ Tỉnh/Thành phố, Quận/Huyện, Phường/Xã');
+
+    // 3. Kiểm tra Tỉnh / Quận / Phường
+    const cityCheck = validateAdministrativeArea(formCity, 'Tỉnh/Thành phố');
+    if (!cityCheck.isValid) {
+      setFormError(cityCheck.message || 'Vui lòng chọn Tỉnh/Thành phố.');
       return;
     }
-    if (!formAddressLine.trim()) {
-      setFormError('Vui lòng nhập số nhà, tên đường chi tiết');
+
+    const districtCheck = validateAdministrativeArea(formDistrict, 'Quận/Huyện');
+    if (!districtCheck.isValid) {
+      setFormError(districtCheck.message || 'Vui lòng nhập Quận/Huyện hợp lệ.');
+      return;
+    }
+
+    const wardCheck = validateAdministrativeArea(formWard, 'Phường/Xã');
+    if (!wardCheck.isValid) {
+      setFormError(wardCheck.message || 'Vui lòng nhập Phường/Xã hợp lệ.');
+      return;
+    }
+
+    // 4. Kiểm tra địa chỉ chi tiết
+    const addressCheck = validateAddressLine(formAddressLine);
+    if (!addressCheck.isValid) {
+      setFormError(addressCheck.message || 'Vui lòng nhập số nhà, tên đường chi tiết.');
       return;
     }
 

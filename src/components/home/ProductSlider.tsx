@@ -10,7 +10,9 @@ import {
   Headphones, 
   Briefcase,
   BadgeCheck,
-  Sparkles
+  Sparkles,
+  Store,
+  Flame
 } from 'lucide-react';
 import { Product } from '@/types';
 import { formatVND } from '@/utils/format';
@@ -54,6 +56,13 @@ export const ProductSlider: React.FC<ProductSliderProps> = ({
     }
   };
 
+  // Ưu tiên sản phẩm được tài trợ (Sponsored Ads) hiển thị lên hàng đầu
+  const sortedProducts = [...products].sort((a, b) => {
+    if (a.isSponsored && !b.isSponsored) return -1;
+    if (!a.isSponsored && b.isSponsored) return 1;
+    return 0;
+  });
+
   return (
     <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
       
@@ -90,7 +99,7 @@ export const ProductSlider: React.FC<ProductSliderProps> = ({
         ref={scrollRef}
         className="flex gap-4 overflow-x-auto pb-3 custom-scroll text-xs"
       >
-        {products.map((item) => (
+        {sortedProducts.map((item) => (
           <div 
             key={item.id}
             className="min-w-[210px] max-w-[210px] border border-slate-200/80 p-3 rounded-2xl hover:shadow-lg transition-all duration-200 flex flex-col justify-between bg-white group"
@@ -119,9 +128,21 @@ export const ProductSlider: React.FC<ProductSliderProps> = ({
                   </span>
                 )}
 
-                {item.originalPrice && (
+                {item.isFlashSale && item.flashSalePrice ? (
+                  <span className="absolute top-1.5 right-1.5 bg-rose-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded shadow-xs flex items-center gap-0.5 animate-pulse">
+                    <Flame className="w-2.5 h-2.5 fill-white" />
+                    <span>-{Math.round(((item.price - item.flashSalePrice) / item.price) * 100)}%</span>
+                  </span>
+                ) : item.originalPrice ? (
                   <span className="absolute top-1.5 right-1.5 bg-rose-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded">
                     -{Math.round((1 - item.price / item.originalPrice) * 100)}%
+                  </span>
+                ) : null}
+
+                {item.isFlashSale && (
+                  <span className="absolute bottom-1.5 right-1.5 bg-rose-600 text-white text-[8px] font-black px-1.5 py-0.5 rounded shadow-xs flex items-center gap-0.5">
+                    <Flame className="w-2.5 h-2.5 fill-white" />
+                    FLASH SALE
                   </span>
                 )}
 
@@ -133,9 +154,10 @@ export const ProductSlider: React.FC<ProductSliderProps> = ({
                 )}
               </div>
 
-              {/* Brand */}
-              <div className="text-[10px] text-slate-400 font-bold uppercase truncate">
-                {item.brand}
+              {/* Brand & Shop */}
+              <div className="flex items-center gap-1 text-[10px] text-slate-500 font-bold truncate">
+                <Store className="w-3 h-3 text-amber-500 shrink-0" />
+                <span className="truncate">{item.shopName || item.brand}</span>
               </div>
 
               {/* Title */}
@@ -167,9 +189,18 @@ export const ProductSlider: React.FC<ProductSliderProps> = ({
 
               {/* Price Block */}
               <div className="flex items-baseline gap-1.5">
-                <span className="text-rose-700 font-black text-sm">{formatVND(item.price)}</span>
-                {item.originalPrice && (
-                  <span className="text-[10px] text-slate-400 line-through">{formatVND(item.originalPrice)}</span>
+                {item.isFlashSale && item.flashSalePrice ? (
+                  <>
+                    <span className="text-rose-700 font-black text-sm">{formatVND(item.flashSalePrice)}</span>
+                    <span className="text-[10px] text-slate-400 line-through">{formatVND(item.price)}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-rose-700 font-black text-sm">{formatVND(item.price)}</span>
+                    {item.originalPrice && (
+                      <span className="text-[10px] text-slate-400 line-through">{formatVND(item.originalPrice)}</span>
+                    )}
+                  </>
                 )}
               </div>
               

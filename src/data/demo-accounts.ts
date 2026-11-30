@@ -51,6 +51,96 @@ export const INITIAL_USERS: Record<string, User> = {
       joinedDate: '10/11/2026'
     }
   },
+  'fashion@nextshop.vn': {
+    id: 'usr-seller-02',
+    name: 'NextStreet Fashion Store',
+    email: 'fashion@nextshop.vn',
+    password: '123456',
+    role: 'SELLER',
+    phone: '0933 666 888',
+    shopInfo: {
+      shopName: 'NextStreet Fashion Official',
+      category: 'Thời Trang & Sneaker',
+      isApproved: true,
+      rating: 4.95,
+      joinedDate: '12/11/2026'
+    }
+  },
+  'thoitrang@nextshop.vn': {
+    id: 'usr-seller-02',
+    name: 'NextStreet Fashion Store',
+    email: 'thoitrang@nextshop.vn',
+    password: '123456',
+    role: 'SELLER',
+    phone: '0933 666 888',
+    shopInfo: {
+      shopName: 'NextStreet Fashion Official',
+      category: 'Thời Trang & Sneaker',
+      isApproved: true,
+      rating: 4.95,
+      joinedDate: '12/11/2026'
+    }
+  },
+  'tech@nextshop.vn': {
+    id: 'usr-seller-03',
+    name: 'TechZone Phụ Kiện Store',
+    email: 'tech@nextshop.vn',
+    password: '123456',
+    role: 'SELLER',
+    phone: '0977 111 222',
+    shopInfo: {
+      shopName: 'TechZone Phụ Kiện & Điện Tử',
+      category: 'Điện Tử & Thiết Bị Số',
+      isApproved: true,
+      rating: 5.0,
+      joinedDate: '15/11/2026'
+    }
+  },
+  'dientu@nextshop.vn': {
+    id: 'usr-seller-03',
+    name: 'TechZone Phụ Kiện Store',
+    email: 'dientu@nextshop.vn',
+    password: '123456',
+    role: 'SELLER',
+    phone: '0977 111 222',
+    shopInfo: {
+      shopName: 'TechZone Phụ Kiện & Điện Tử',
+      category: 'Điện Tử & Thiết Bị Số',
+      isApproved: true,
+      rating: 5.0,
+      joinedDate: '15/11/2026'
+    }
+  },
+  'travel@nextshop.vn': {
+    id: 'usr-seller-04',
+    name: 'NextTravel Balo Store',
+    email: 'travel@nextshop.vn',
+    password: '123456',
+    role: 'SELLER',
+    phone: '0944 555 333',
+    shopInfo: {
+      shopName: 'NextTravel Balo & Tiện Ích',
+      category: 'Balo, Túi Xách & Phụ Kiện',
+      isApproved: true,
+      rating: 4.85,
+      joinedDate: '18/11/2026'
+    }
+  },
+  'phukien@nextshop.vn': {
+    id: 'usr-seller-04',
+    name: 'NextTravel Balo Store',
+    email: 'phukien@nextshop.vn',
+    password: '123456',
+    role: 'SELLER',
+    phone: '0944 555 333',
+    shopInfo: {
+      shopName: 'NextTravel Balo & Tiện Ích',
+      category: 'Balo, Túi Xách & Phụ Kiện',
+      isApproved: true,
+      rating: 4.85,
+      joinedDate: '18/11/2026'
+    }
+  },
   'customer@nextshop.vn': {
     id: 'usr-cust-01',
     name: 'Nguyễn Văn Mua',
@@ -107,10 +197,13 @@ export const DEMO_SHOP_APPLICATIONS: Array<ShopRegistrationRequest & { id: strin
     id: 'req-01',
     userEmail: 'customer@nextshop.vn',
     shopName: 'Thời Trang NextStreet Hub',
+    description: 'Chuyên cung cấp quần áo streetwear, áo thun unisex và phụ kiện thời trang giới trẻ chất lượng cao.',
     category: 'thoitrang',
     phone: '0988 777 666',
     taxOrId: '0109988776',
     address: 'Số 25, Phố Huế, Hoàn Kiếm, Hà Nội',
+    openTime: '08:30',
+    closeTime: '21:30',
     status: 'PENDING',
     createdAt: 'Hôm nay, 11:30'
   }

@@ -15,7 +15,9 @@ import {
   BadgeCheck,
   Send,
   MessageSquarePlus,
-  ShieldAlert
+  ShieldAlert,
+  Sparkles,
+  Flame
 } from 'lucide-react';
 import { Product, ProductReview } from '@/types';
 import { useAuth } from '@/context/AuthContext';
@@ -78,7 +80,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
     setSelectedVariantIndex(0);
   }, [product]);
 
-  const selectedPrice = product.variants?.options[selectedVariantIndex]?.price || product.price;
+  const regularPrice = product.variants?.options[selectedVariantIndex]?.price || product.price;
+  const isFlashActive = !!(product.isFlashSale && product.flashSalePrice);
+  const selectedPrice = isFlashActive ? (product.flashSalePrice as number) : regularPrice;
 
   const comboData = FREQUENTLY_BOUGHT_TOGETHER[0];
 
@@ -164,14 +168,25 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 
         {/* CỘT 2: Thông tin chi tiết & Bullet points & Bảng thông số (4 cột) */}
         <div className="lg:col-span-4 space-y-3.5">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {product.shopeeMall && (
               <span className="bg-rose-600 text-white px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wide">
                 Chính Hãng
               </span>
             )}
+            {product.isSponsored && (
+              <span className="bg-amber-400 text-slate-950 px-2 py-0.5 rounded text-[10px] font-black uppercase tracking-wide flex items-center gap-1 border border-amber-300 shadow-2xs">
+                <Sparkles className="w-3 h-3 fill-slate-950" />
+                Tài Trợ
+              </span>
+            )}
             <span className="text-[#007185] hover:underline font-bold cursor-pointer">
               Thương hiệu: {product.brand}
+            </span>
+            <span className="text-slate-300">•</span>
+            <span className="text-amber-900 font-bold flex items-center gap-1 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200 text-[11px]">
+              <Store className="w-3.5 h-3.5 text-amber-600" />
+              Shop: {product.shopName || product.brand}
             </span>
           </div>
           
@@ -201,23 +216,48 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           </div>
 
           {/* Pricing Block */}
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
-            <div className="flex items-baseline gap-2.5">
-              {product.originalPrice && (
-                <span className="text-xl text-rose-700 font-black">
-                  -{Math.round((1 - product.price / product.originalPrice) * 100)}%
+          {isFlashActive ? (
+            <div className="rounded-2xl bg-gradient-to-r from-rose-600 to-orange-500 text-white overflow-hidden shadow-sm">
+              <div className="px-4 py-2 bg-black/15 flex items-center justify-between text-xs font-bold">
+                <div className="flex items-center gap-1.5">
+                  <Flame className="w-4 h-4 fill-white text-white animate-pulse" />
+                  <span className="tracking-wide uppercase">⚡ FLASH SALE GIỜ VÀNG</span>
+                </div>
+                <span className="text-[11px] text-amber-200">
+                  {product.flashSaleSlot || 'Đang diễn ra'}
                 </span>
-              )}
-              <span className="text-2xl font-black text-rose-700">
-                {formatVND(selectedPrice)}
-              </span>
-              {product.originalPrice && (
-                <span className="text-xs text-slate-400 line-through">
-                  {formatVND(product.originalPrice)}
+              </div>
+              <div className="p-3.5 flex items-baseline gap-3">
+                <span className="text-2xl font-black text-white">
+                  {formatVND(selectedPrice)}
                 </span>
-              )}
+                <span className="text-xs text-white/70 line-through">
+                  {formatVND(regularPrice)}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-white text-rose-700 text-xs font-black">
+                  -{Math.round(((regularPrice - selectedPrice) / regularPrice) * 100)}%
+                </span>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="flex items-baseline gap-2.5">
+                {product.originalPrice && (
+                  <span className="text-xl text-rose-700 font-black">
+                    -{Math.round((1 - product.price / product.originalPrice) * 100)}%
+                  </span>
+                )}
+                <span className="text-2xl font-black text-rose-700">
+                  {formatVND(selectedPrice)}
+                </span>
+                {product.originalPrice && (
+                  <span className="text-xs text-slate-400 line-through">
+                    {formatVND(product.originalPrice)}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Biến thể (Variants - Color/Size/Capacity) */}
           {product.variants && (
@@ -629,8 +669,11 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 <Store className="w-5 h-5" />
               </div>
               <div>
-                <div className="font-extrabold text-slate-900">{product.brand}</div>
-                <div className="text-[10px] text-emerald-600 font-bold">✓ Gian hàng phân phối chính hãng 100%</div>
+                <div className="font-extrabold text-slate-900 text-sm">{product.shopName || product.brand}</div>
+                <div className="text-[10px] text-emerald-600 font-bold">✓ Gian hàng đối tác chính hãng NextShop</div>
+                {product.shopName && product.brand !== product.shopName && (
+                  <div className="text-[10px] text-slate-400">Phân phối chính hãng: {product.brand}</div>
+                )}
               </div>
             </div>
 

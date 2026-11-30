@@ -1,6 +1,6 @@
 import type { Product } from '@/types';
 
-export const MOCK_PRODUCTS: Product[] = [
+const RAW_MOCK_PRODUCTS: Product[] = [
   // =========================================================================
   // PHÂN LOẠI 1: GIA DỤNG & ĐỜI SỐNG (10 SẢN PHẨM CHÍNH HÃNG)
   // =========================================================================
@@ -1301,6 +1301,44 @@ export const MOCK_PRODUCTS: Product[] = [
     ]
   }
 ];
+
+export const MOCK_PRODUCTS: Product[] = RAW_MOCK_PRODUCTS.map(p => {
+  if (p.sellerId && p.shopName) return p;
+  
+  if (p.category === 'giadung') {
+    return {
+      ...p,
+      sellerId: p.sellerId || 'usr-seller-01',
+      shopName: p.shopName || 'Gia Dụng Thông Minh Việt'
+    };
+  }
+  if (p.category === 'thoitrang') {
+    return {
+      ...p,
+      sellerId: p.sellerId || 'usr-seller-02',
+      shopName: p.shopName || 'NextStreet Fashion Official'
+    };
+  }
+  if (p.category === 'dientu') {
+    return {
+      ...p,
+      sellerId: p.sellerId || 'usr-seller-03',
+      shopName: p.shopName || 'TechZone Phụ Kiện & Điện Tử'
+    };
+  }
+  if (p.category === 'phukien') {
+    return {
+      ...p,
+      sellerId: p.sellerId || 'usr-seller-04',
+      shopName: p.shopName || 'NextTravel Balo & Tiện Ích'
+    };
+  }
+  return {
+    ...p,
+    sellerId: p.sellerId || 'usr-seller-01',
+    shopName: p.shopName || 'Gia Dụng Thông Minh Việt'
+  };
+});
 
 export const FREQUENTLY_BOUGHT_TOGETHER = [
   {

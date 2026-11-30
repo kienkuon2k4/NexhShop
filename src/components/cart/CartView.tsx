@@ -29,6 +29,7 @@ import {
 import { CartItem, BuyerOrder, ShopVoucher } from '@/types';
 import { formatVND } from '@/utils/format';
 import { useAuth } from '@/context/AuthContext';
+import { validateFullName, validatePhone, validateAdministrativeArea, validateAddressLine } from '@/utils/validators';
 
 interface CartViewProps {
   items: CartItem[];
@@ -38,6 +39,7 @@ interface CartViewProps {
   onClearCart?: () => void;
   onViewBuyerDashboard?: (tab?: 'orders' | 'addresses' | 'profile') => void;
   availableVouchers?: ShopVoucher[];
+  onOpenLoginModal?: () => void;
 }
 
 const DEFAULT_VOUCHERS: ShopVoucher[] = [
@@ -51,7 +53,7 @@ const DEFAULT_VOUCHERS: ShopVoucher[] = [
     usageLimit: 100,
     usedCount: 34,
     startDate: '01/11/2026',
-    endDate: '30/11/2026',
+    endDate: '31/12/2026',
     status: 'ACTIVE'
   },
   {
@@ -65,16 +67,17 @@ const DEFAULT_VOUCHERS: ShopVoucher[] = [
     usageLimit: 200,
     usedCount: 88,
     startDate: '10/11/2026',
-    endDate: '30/11/2026',
+    endDate: '31/12/2026',
     status: 'ACTIVE'
   },
   {
     id: 'vch-3',
-    code: 'FREESHIP',
-    title: 'Miễn phí vận chuyển toàn quốc',
-    discountType: 'FIXED',
+    code: 'FREESHIP30K',
+    title: 'Freeship hỗ trợ 30.000₫ phí ship cho đơn từ 150k',
+    discountType: 'FREESHIP',
     discountValue: 30000,
-    minOrderValue: 200000,
+    minOrderValue: 150000,
+    freeshipMaxAmount: 30000,
     usageLimit: 500,
     usedCount: 312,
     startDate: '01/11/2026',
@@ -90,7 +93,8 @@ export const CartView: React.FC<CartViewProps> = ({
   onBackToShopping,
   onClearCart,
   onViewBuyerDashboard,
-  availableVouchers
+  availableVouchers,
+  onOpenLoginModal
 }) => {
   const { 
     currentUser, 
@@ -108,7 +112,7 @@ export const CartView: React.FC<CartViewProps> = ({
   // Form thêm địa chỉ mới trong khi checkout
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
-  const [newCity, setNewCity] = useState('Hà Nội');
+  const [newCity, setNewCity] = useState('');
   const [newDistrict, setNewDistrict] = useState('');
   const [newWard, setNewWard] = useState('');
   const [newAddressLine, setNewAddressLine] = useState('');
@@ -131,8 +135,27 @@ export const CartView: React.FC<CartViewProps> = ({
   // Đơn hàng vừa tạo thành công
   const [placedOrder, setPlacedOrder] = useState<BuyerOrder | null>(null);
 
-  // Danh sách voucher hợp lệ
-  const allVouchers = availableVouchers && availableVouchers.length > 0 ? availableVouchers : DEFAULT_VOUCHERS;
+  // Danh sách voucher hợp lệ: tự động đồng bộ mã từ Shop và voucher toàn sàn
+  const allVouchers = React.useMemo(() => {
+    let shopVouchers: ShopVoucher[] = [];
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('nextshop_all_vouchers');
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) shopVouchers = parsed;
+        }
+      } catch {}
+    }
+
+    const mergedMap = new Map<string, ShopVoucher>();
+    DEFAULT_VOUCHERS.forEach(v => mergedMap.set(v.code.toUpperCase(), v));
+    if (availableVouchers && availableVouchers.length > 0) {
+      availableVouchers.forEach(v => mergedMap.set(v.code.toUpperCase(), v));
+    }
+    shopVouchers.forEach(v => mergedMap.set(v.code.toUpperCase(), v));
+    return Array.from(mergedMap.values());
+  }, [availableVouchers]);
 
   // Tự động chọn địa chỉ mặc định khi load danh sách
   useEffect(() => {
@@ -144,23 +167,31 @@ export const CartView: React.FC<CartViewProps> = ({
 
   const subtotal = items.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
 
-  // Tính toán giảm giá từ Voucher
+  // Phí vận chuyển tiêu chuẩn
+  const baseShippingFee = 30000;
+
+  // Tính toán giảm giá từ Voucher (Giảm tiền hàng hoặc giảm phí ship Freeship)
   let discountAmount = 0;
+  let freeshipDiscount = 0;
+
   if (appliedVoucher) {
-    if (appliedVoucher.discountType === 'FIXED') {
-      discountAmount = appliedVoucher.discountValue;
+    if (appliedVoucher.discountType === 'FREESHIP') {
+      const maxFreeship = appliedVoucher.freeshipMaxAmount || appliedVoucher.discountValue || baseShippingFee;
+      freeshipDiscount = Math.min(baseShippingFee, maxFreeship);
+    } else if (appliedVoucher.discountType === 'FIXED') {
+      discountAmount = Math.min(appliedVoucher.discountValue, subtotal);
     } else if (appliedVoucher.discountType === 'PERCENT') {
       const calculated = Math.round((subtotal * appliedVoucher.discountValue) / 100);
       discountAmount = appliedVoucher.maxDiscountAmount 
         ? Math.min(calculated, appliedVoucher.maxDiscountAmount) 
         : calculated;
+      discountAmount = Math.min(discountAmount, subtotal);
     }
-    discountAmount = Math.min(discountAmount, subtotal);
   }
 
+  const shippingFee = Math.max(0, baseShippingFee - freeshipDiscount);
   const payableAmount = Math.max(0, subtotal - discountAmount);
   const taxFee = 0; // Đã bỏ phần thuế VAT theo yêu cầu
-  const shippingFee = 0; // NextPass Miễn phí hỏa tốc 2h
   const finalTotal = payableAmount + shippingFee;
 
   const currentSelectedAddress = addresses.find(a => a.id === selectedAddressId) || addresses[0];
@@ -182,13 +213,17 @@ export const CartView: React.FC<CartViewProps> = ({
     }
 
     if (subtotal < matched.minOrderValue) {
-      setVoucherError(`Đơn hàng cần tối thiểu ${formatVND(matched.minOrderValue)} để áp dụng mã này.`);
+      setVoucherError(`Đơn hàng cần đạt tối thiểu ${formatVND(matched.minOrderValue)} để áp dụng mã này (hiện tại: ${formatVND(subtotal)}).`);
       return;
     }
 
     setAppliedVoucher(matched);
     setVoucherCodeInput(matched.code);
-    setVoucherSuccess(`Đã áp dụng mã ${matched.code} thành công!`);
+    if (matched.discountType === 'FREESHIP') {
+      setVoucherSuccess(`Đã áp dụng mã Freeship ${matched.code} thành công! Được giảm tối đa ${formatVND(matched.discountValue)} phí vận chuyển.`);
+    } else {
+      setVoucherSuccess(`Đã áp dụng mã ${matched.code} thành công!`);
+    }
   };
 
   const handleRemoveVoucher = () => {
@@ -231,20 +266,45 @@ export const CartView: React.FC<CartViewProps> = ({
   // Lưu địa chỉ mới và tự động chọn nó
   const handleSaveAndUseNewAddress = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim()) {
-      setAddressError('Vui lòng nhập họ và tên người nhận');
+    setAddressError('');
+
+    // 1. Kiểm tra họ tên
+    const nameCheck = validateFullName(newName);
+    if (!nameCheck.isValid) {
+      setAddressError(nameCheck.message || 'Vui lòng nhập họ và tên người nhận hợp lệ.');
       return;
     }
-    if (!newPhone.trim() || newPhone.trim().length < 9) {
-      setAddressError('Vui lòng nhập số điện thoại hợp lệ (tối thiểu 9 số)');
+
+    // 2. Kiểm tra số điện thoại
+    const phoneCheck = validatePhone(newPhone);
+    if (!phoneCheck.isValid) {
+      setAddressError(phoneCheck.message || 'Vui lòng nhập số điện thoại hợp lệ.');
       return;
     }
-    if (!newCity.trim() || !newDistrict.trim() || !newWard.trim()) {
-      setAddressError('Vui lòng điền Tỉnh/Thành phố, Quận/Huyện, Phường/Xã');
+
+    // 3. Kiểm tra Tỉnh / Quận / Phường
+    const cityCheck = validateAdministrativeArea(newCity, 'Tỉnh/Thành phố');
+    if (!cityCheck.isValid) {
+      setAddressError(cityCheck.message || 'Vui lòng chọn Tỉnh/Thành phố.');
       return;
     }
-    if (!newAddressLine.trim()) {
-      setAddressError('Vui lòng nhập số nhà, tên đường chi tiết');
+
+    const districtCheck = validateAdministrativeArea(newDistrict, 'Quận/Huyện');
+    if (!districtCheck.isValid) {
+      setAddressError(districtCheck.message || 'Vui lòng nhập Quận/Huyện hợp lệ.');
+      return;
+    }
+
+    const wardCheck = validateAdministrativeArea(newWard, 'Phường/Xã');
+    if (!wardCheck.isValid) {
+      setAddressError(wardCheck.message || 'Vui lòng nhập Phường/Xã hợp lệ.');
+      return;
+    }
+
+    // 4. Kiểm tra số nhà, tên đường chi tiết
+    const addressCheck = validateAddressLine(newAddressLine);
+    if (!addressCheck.isValid) {
+      setAddressError(addressCheck.message || 'Vui lòng nhập số nhà, tên đường chi tiết.');
       return;
     }
 
@@ -266,6 +326,13 @@ export const CartView: React.FC<CartViewProps> = ({
 
   // Tiến hành chốt đơn đặt hàng
   const handleConfirmOrder = () => {
+    // CHỈ KHI ĐĂNG NHẬP THÌ MỚI ĐẶT ĐƯỢC HÀNG
+    if (!currentUser) {
+      alert('Vui lòng đăng nhập tài khoản để tiến hành đặt hàng!');
+      onOpenLoginModal?.();
+      return;
+    }
+
     if (!currentSelectedAddress) {
       alert('Vui lòng chọn hoặc thêm địa chỉ nhận hàng trước khi thanh toán!');
       return;
@@ -274,10 +341,10 @@ export const CartView: React.FC<CartViewProps> = ({
     const order = createBuyerOrder({
       items: [...items],
       totalPrice: subtotal,
-      shippingFee: 0,
+      shippingFee: shippingFee,
       taxFee: taxFee,
       voucherCode: appliedVoucher ? appliedVoucher.code : undefined,
-      voucherDiscount: discountAmount > 0 ? discountAmount : undefined,
+      voucherDiscount: (discountAmount + freeshipDiscount) > 0 ? (discountAmount + freeshipDiscount) : undefined,
       finalPrice: finalTotal,
       paymentMethod: paymentMethod,
       shippingAddress: currentSelectedAddress
@@ -353,13 +420,25 @@ export const CartView: React.FC<CartViewProps> = ({
                   key={v.id}
                   type="button"
                   onClick={() => handleApplyVoucher(v.code)}
-                  className="px-2 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg text-amber-900 text-[10px] font-bold flex items-center gap-1 cursor-pointer transition active:scale-95 text-left"
-                  title={v.title}
+                  className={`px-2 py-1 border rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition active:scale-95 text-left ${
+                    v.discountType === 'FREESHIP'
+                      ? 'bg-cyan-50 hover:bg-cyan-100 border-cyan-200 text-cyan-950'
+                      : 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-900'
+                  }`}
+                  title={`${v.title} (Đơn từ ${formatVND(v.minOrderValue)})`}
                 >
-                  <Sparkles className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                  {v.discountType === 'FREESHIP' ? (
+                    <Truck className="w-2.5 h-2.5 text-cyan-600 shrink-0" />
+                  ) : (
+                    <Sparkles className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                  )}
                   <span>{v.code}</span>
                   <span className="text-slate-500 font-semibold">
-                    ({v.discountType === 'FIXED' ? `-${v.discountValue / 1000}k` : `-${v.discountValue}%`})
+                    {v.discountType === 'FREESHIP' 
+                      ? `(Freeship - Đơn từ ${v.minOrderValue / 1000}k)`
+                      : v.discountType === 'FIXED' 
+                      ? `(-${v.discountValue / 1000}k - Đơn từ ${v.minOrderValue / 1000}k)` 
+                      : `(-${v.discountValue}% - Đơn từ ${v.minOrderValue / 1000}k)`}
                   </span>
                 </button>
               ))}
@@ -367,18 +446,32 @@ export const CartView: React.FC<CartViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-xl flex items-center justify-between">
+        <div className={`p-3 border rounded-xl flex items-center justify-between ${
+          appliedVoucher.discountType === 'FREESHIP'
+            ? 'bg-cyan-50/80 border-cyan-200'
+            : 'bg-emerald-50/80 border-emerald-200'
+        }`}>
           <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-black text-xs shrink-0">
-              %
+            <div className={`w-7 h-7 rounded-lg text-white flex items-center justify-center font-black text-xs shrink-0 ${
+              appliedVoucher.discountType === 'FREESHIP' ? 'bg-cyan-600' : 'bg-emerald-600'
+            }`}>
+              {appliedVoucher.discountType === 'FREESHIP' ? <Truck className="w-3.5 h-3.5" /> : '%'}
             </div>
             <div>
-              <div className="font-extrabold text-emerald-950 text-xs flex items-center gap-1">
+              <div className="font-extrabold text-slate-900 text-xs flex items-center gap-1">
                 <span>{appliedVoucher.code}</span>
-                <span className="text-[10px] text-emerald-700 font-semibold">- Giảm {formatVND(discountAmount)}</span>
+                {appliedVoucher.discountType === 'FREESHIP' ? (
+                  <span className="text-[10px] text-cyan-700 font-semibold">
+                    - Miễn phí vận chuyển ({formatVND(freeshipDiscount)})
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-emerald-700 font-semibold">
+                    - Giảm {formatVND(discountAmount)}
+                  </span>
+                )}
               </div>
               <div className="text-[10px] text-slate-500 line-clamp-1">
-                {appliedVoucher.title}
+                {appliedVoucher.title} &bull; Đơn tối thiểu: {formatVND(appliedVoucher.minOrderValue)}
               </div>
             </div>
           </div>
@@ -460,6 +553,29 @@ export const CartView: React.FC<CartViewProps> = ({
             </div>
           </div>
 
+          {/* Khối VietQR Code cho đơn hàng vừa đặt */}
+          {placedOrder.paymentMethod === 'VIETQR' && (
+            <div className="bg-gradient-to-br from-sky-50 to-blue-50 border border-sky-200 rounded-2xl p-4 text-center space-y-3">
+              <div className="flex items-center justify-center gap-2 text-sky-900 font-extrabold text-sm">
+                <QrCode className="w-5 h-5 text-sky-600" />
+                <span>Mã VietQR Thanh Toán Đơn Hàng #{placedOrder.orderNumber}</span>
+              </div>
+              <div className="w-44 h-44 bg-white p-2.5 rounded-2xl border-2 border-sky-300 mx-auto shadow-sm">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img 
+                  src={`https://img.vietqr.io/image/MB-0988888888-compact2.png?amount=${placedOrder.finalPrice}&addInfo=NEXTSHOP%20${placedOrder.orderNumber}&accountName=CONG%20TY%20CP%20NEXTSHOP`}
+                  alt="Mã QR thanh toán VietQR"
+                  className="w-full h-full object-contain"
+                />
+              </div>
+              <div className="text-xs text-slate-600 space-y-1">
+                <p>Nội dung chuyển khoản: <strong className="font-mono text-slate-900 bg-white px-2 py-0.5 rounded border border-slate-200">NEXTSHOP {placedOrder.orderNumber}</strong></p>
+                <p>Số tiền: <strong className="text-rose-600 font-black text-sm">{formatVND(placedOrder.finalPrice)}</strong> &bull; MBBank: <strong className="font-mono text-sky-800">0988 888 888</strong></p>
+                <p className="text-[11px] text-emerald-700 font-bold pt-1">✓ Hệ thống tự động ghi nhận thanh toán và thông báo cho người bán chuẩn bị hàng ngay.</p>
+              </div>
+            </div>
+          )}
+
           {/* Actions */}
           <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
             {onViewBuyerDashboard && (
@@ -539,6 +655,31 @@ export const CartView: React.FC<CartViewProps> = ({
             <span className="text-slate-400">3. Hoàn tất</span>
           </div>
         </div>
+
+        {/* Cảnh báo yêu cầu Đăng Nhập trước khi Đặt Hàng */}
+        {!currentUser && (
+          <div className="p-4 bg-amber-50 border-2 border-amber-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center font-black shrink-0 shadow-sm">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="font-black text-slate-900 text-sm">Chỉ khi đăng nhập thì mới đặt được hàng</h4>
+                <p className="text-slate-600 text-[11px] mt-0.5">
+                  Vui lòng đăng nhập tài khoản NextShop để lưu thông tin đơn hàng, bảo hành và theo dõi hành trình giao nhận.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenLoginModal}
+              className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-md shrink-0 flex items-center justify-center gap-1.5 active:scale-95"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>Đăng Nhập Ngay</span>
+            </button>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           
@@ -933,31 +1074,104 @@ export const CartView: React.FC<CartViewProps> = ({
                 {/* VietQR Napas 24/7 */}
                 <div 
                   onClick={() => setPaymentMethod('VIETQR')}
-                  className={`p-3.5 rounded-xl border flex items-center justify-between cursor-pointer transition ${
+                  className={`p-3.5 rounded-xl border cursor-pointer transition ${
                     paymentMethod === 'VIETQR'
-                      ? 'border-amber-400 bg-amber-50/50 ring-2 ring-amber-400/20'
+                      ? 'border-sky-500 bg-sky-50/40 ring-2 ring-sky-500/20 shadow-xs'
                       : 'border-slate-200 hover:border-slate-300'
                   }`}
                 >
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="radio"
-                      name="payment_method"
-                      checked={paymentMethod === 'VIETQR'}
-                      onChange={() => setPaymentMethod('VIETQR')}
-                      className="w-4 h-4 text-amber-500 accent-amber-500 cursor-pointer"
-                    />
-                    <QrCode className="w-5 h-5 text-sky-600" />
-                    <div>
-                      <div className="font-extrabold text-slate-900 flex items-center gap-1.5">
-                        <span>Quét mã VietQR Napas 24/7 (Khuyên Dùng)</span>
-                        <span className="px-2 py-0.5 rounded text-[10px] font-black bg-sky-100 text-sky-800">
-                          Tức thì 0đ phí
-                        </span>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-3">
+                      <input
+                        type="radio"
+                        name="payment_method"
+                        checked={paymentMethod === 'VIETQR'}
+                        onChange={() => setPaymentMethod('VIETQR')}
+                        className="w-4 h-4 text-sky-600 accent-sky-600 cursor-pointer"
+                      />
+                      <QrCode className="w-5 h-5 text-sky-600 shrink-0" />
+                      <div>
+                        <div className="font-extrabold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                          <span>Quét mã VietQR Napas 24/7 (Khuyên Dùng)</span>
+                          <span className="px-2 py-0.5 rounded text-[10px] font-black bg-sky-100 text-sky-800">
+                            Tức thì 0đ phí
+                          </span>
+                        </div>
+                        <div className="text-slate-500 text-[11px]">Mở app ngân hàng bất kỳ (Vietcombank, MB, Techcombank, BIDV...) quét mã.</div>
                       </div>
-                      <div className="text-slate-500 text-[11px]">Mở app ngân hàng bất kỳ (Vietcombank, MB, Techcombank...) quét mã.</div>
                     </div>
                   </div>
+
+                  {paymentMethod === 'VIETQR' && (
+                    <div className="mt-3.5 pt-3.5 border-t border-sky-100 bg-white rounded-xl p-3.5 border border-slate-200/80 shadow-2xs space-y-3">
+                      <div className="flex flex-col sm:flex-row items-center gap-4">
+                        {/* QR Image Box */}
+                        <div className="w-36 h-36 bg-white p-2 rounded-xl border-2 border-sky-200 flex flex-col items-center justify-center shrink-0 shadow-xs">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img 
+                            src={`https://img.vietqr.io/image/MB-0988888888-compact2.png?amount=${finalTotal}&addInfo=NEXTSHOP%20DH${Date.now().toString().slice(-6)}&accountName=CONG%20TY%20CP%20NEXTSHOP`}
+                            alt="Mã VietQR Thanh Toán"
+                            className="w-full h-full object-contain"
+                          />
+                        </div>
+
+                        {/* Bank Details */}
+                        <div className="flex-1 space-y-1.5 text-[11px] w-full">
+                          <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
+                            <span className="text-slate-500">Ngân hàng thụ hưởng:</span>
+                            <strong className="text-slate-900 font-bold">MBBank (Ngân hàng Quân Đội)</strong>
+                          </div>
+                          <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
+                            <span className="text-slate-500">Số tài khoản:</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-black text-sky-700 text-xs">0988 888 888</span>
+                              <button 
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigator.clipboard?.writeText('0988888888');
+                                  alert('Đã sao chép số tài khoản: 0988888888');
+                                }}
+                                className="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] rounded font-bold cursor-pointer transition"
+                              >
+                                Copy
+                              </button>
+                            </div>
+                          </div>
+                          <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
+                            <span className="text-slate-500">Tên chủ tài khoản:</span>
+                            <strong className="text-slate-900 font-bold uppercase">CONG TY CP THUONG MAI NEXTSHOP</strong>
+                          </div>
+                          <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
+                            <span className="text-slate-500">Số tiền thanh toán:</span>
+                            <span className="font-black text-rose-600 text-xs">{formatVND(finalTotal)}</span>
+                          </div>
+                          <div className="flex justify-between items-center py-0.5">
+                            <span className="text-slate-500">Nội dung chuyển khoản:</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-bold text-slate-800 text-[11px]">NEXTSHOP THANHTOAN</span>
+                              <button 
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigator.clipboard?.writeText('NEXTSHOP THANHTOAN');
+                                  alert('Đã sao chép nội dung: NEXTSHOP THANHTOAN');
+                                }}
+                                className="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] rounded font-bold cursor-pointer transition"
+                              >
+                                Copy
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="bg-sky-50 rounded-lg p-2 text-[10px] text-sky-800 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                        <span>Mẹo: Bạn có thể mở app ngân hàng quét mã ngay hoặc bấm &ldquo;Xác nhận đặt hàng&rdquo; bên dưới để hoàn tất.</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Thẻ ATM / Visa / Mastercard */}
@@ -1066,9 +1280,17 @@ export const CartView: React.FC<CartViewProps> = ({
                   </div>
                 )}
                 <div className="flex justify-between text-slate-600">
-                  <span>Phí ship NextPass 2h:</span>
-                  <span className="text-emerald-700 font-bold">Miễn phí 0₫</span>
+                  <span>Phí ship NextPass:</span>
+                  <span className={freeshipDiscount > 0 ? "line-through text-slate-400" : "font-semibold text-slate-800"}>
+                    {formatVND(baseShippingFee)}
+                  </span>
                 </div>
+                {freeshipDiscount > 0 && (
+                  <div className="flex justify-between text-cyan-700 font-bold">
+                    <span>Mã Freeship ({appliedVoucher?.code}):</span>
+                    <span>-{formatVND(freeshipDiscount)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between text-base font-black text-rose-700 border-t border-slate-200 pt-2">
                   <span>Tổng thanh toán:</span>
                   <span>{formatVND(finalTotal)}</span>
@@ -1080,8 +1302,17 @@ export const CartView: React.FC<CartViewProps> = ({
                 onClick={handleConfirmOrder}
                 className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs shadow-md transition cursor-pointer active:scale-95 flex items-center justify-center gap-2"
               >
-                <CheckCircle2 className="w-4 h-4 stroke-[3]" />
-                <span>XÁC NHẬN ĐẶT HÀNG ({formatVND(finalTotal)})</span>
+                {currentUser ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 stroke-[3]" />
+                    <span>XÁC NHẬN ĐẶT HÀNG ({formatVND(finalTotal)})</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-4 h-4 stroke-[2.5]" />
+                    <span>ĐĂNG NHẬP ĐỂ ĐẶT HÀNG ({formatVND(finalTotal)})</span>
+                  </>
+                )}
               </button>
 
               <div className="pt-2 border-t border-slate-100 flex items-center justify-center gap-1.5 text-slate-400 text-[10px]">
@@ -1221,14 +1452,45 @@ export const CartView: React.FC<CartViewProps> = ({
               </div>
             )}
 
+            {/* Cảnh báo yêu cầu đăng nhập nếu là khách vãng lai */}
+            {!currentUser && (
+              <div className="p-3 bg-amber-50/80 border border-amber-200 rounded-xl text-amber-950 text-xs flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-6 h-6 rounded-lg bg-amber-400 text-slate-950 flex items-center justify-center font-black shrink-0">
+                    <Lock className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="text-[11px] font-medium leading-tight">
+                    <strong className="block text-amber-900">Yêu cầu đăng nhập</strong>
+                    Đăng nhập tài khoản để thanh toán & đặt hàng
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenLoginModal}
+                  className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-lg text-xs transition cursor-pointer shrink-0 shadow-2xs"
+                >
+                  Đăng Nhập
+                </button>
+              </div>
+            )}
+
             <button 
               onClick={() => {
+                if (!currentUser) {
+                  onOpenLoginModal?.();
+                  return;
+                }
                 setCheckoutStep('checkout');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               className="w-full py-3.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs shadow-md transition cursor-pointer active:scale-95 flex items-center justify-center gap-2"
             >
-              <span>Tiến hành Đặt Hàng ({formatVND(finalTotal)})</span>
+              {!currentUser && <Lock className="w-4 h-4 text-slate-950" />}
+              <span>
+                {currentUser 
+                  ? `Tiến hành Đặt Hàng (${formatVND(finalTotal)})` 
+                  : `Đăng nhập để đặt hàng (${formatVND(finalTotal)})`}
+              </span>
             </button>
             
             <div className="border-t border-slate-100 pt-3 space-y-2">
@@ -1244,9 +1506,17 @@ export const CartView: React.FC<CartViewProps> = ({
                 </div>
               )}
               <div className="flex justify-between text-slate-600">
-                <span>Vận chuyển hỏa tốc 2h:</span>
-                <span className="text-emerald-700 font-bold">Miễn phí 0₫</span>
+                <span>Vận chuyển tiêu chuẩn:</span>
+                <span className={freeshipDiscount > 0 ? "line-through text-slate-400" : "font-semibold text-slate-800"}>
+                  {formatVND(baseShippingFee)}
+                </span>
               </div>
+              {freeshipDiscount > 0 && (
+                <div className="flex justify-between text-cyan-700 font-bold">
+                  <span>Mã Freeship ({appliedVoucher?.code}):</span>
+                  <span>-{formatVND(freeshipDiscount)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-base font-black text-rose-700 border-t pt-2">
                 <span>Tổng thanh toán:</span>
                 <span>{formatVND(finalTotal)}</span>

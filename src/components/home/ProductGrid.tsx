@@ -9,7 +9,10 @@ import {
   ChevronLeft, 
   ChevronRight,
   Layers,
-  Sparkles
+  Sparkles,
+  Package,
+  Store,
+  Flame
 } from 'lucide-react';
 import { Product } from '@/types';
 import { formatVND } from '@/utils/format';
@@ -100,8 +103,17 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
       </div>
 
       {/* Product Grid 5 Columns on Large Screens (2 hàng x 5 cột = 10 sản phẩm cực kỳ gọn gàng) */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3.5 min-h-[400px]">
-        {visibleProducts.map((item) => (
+      {visibleProducts.length === 0 ? (
+        <div className="py-16 text-center text-slate-400 bg-slate-50/50 rounded-2xl border border-dashed border-slate-200 space-y-2">
+          <Package className="w-10 h-10 text-slate-300 mx-auto" />
+          <p className="font-bold text-slate-700 text-sm">Không tìm thấy sản phẩm nào phù hợp</p>
+          <p className="text-xs text-slate-500 max-w-sm mx-auto">
+            Vui lòng thử tìm kiếm với từ khóa khác hoặc xóa bộ lọc danh mục để xem toàn bộ sản phẩm.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5 sm:gap-3.5 min-h-[400px]">
+          {visibleProducts.map((item) => (
           <div 
             key={item.id}
             className="border border-slate-200/80 rounded-2xl p-2 sm:p-2.5 hover:shadow-xl transition-all duration-200 flex flex-col justify-between bg-white group hover:border-amber-400/80"
@@ -126,9 +138,21 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
                   </span>
                 )}
 
-                {item.originalPrice && (
+                {item.isFlashSale && item.flashSalePrice ? (
+                  <span className="absolute top-1.5 right-1.5 bg-rose-600 text-white text-[9px] font-black px-1.5 py-0.5 rounded shadow-xs flex items-center gap-0.5 animate-pulse">
+                    <Flame className="w-2.5 h-2.5 fill-white" />
+                    <span>-{Math.round(((item.price - item.flashSalePrice) / item.price) * 100)}%</span>
+                  </span>
+                ) : item.originalPrice ? (
                   <span className="absolute top-1.5 right-1.5 bg-amber-400 text-slate-950 text-[9px] font-black px-1.5 py-0.5 rounded shadow-xs">
                     -{Math.round(((item.originalPrice - item.price) / item.originalPrice) * 100)}%
+                  </span>
+                ) : null}
+
+                {item.isFlashSale && (
+                  <span className="absolute bottom-1.5 right-1.5 bg-rose-600/95 text-white text-[8px] font-black px-1.5 py-0.5 rounded shadow-xs flex items-center gap-0.5 border border-rose-500">
+                    <Flame className="w-2.5 h-2.5 fill-white" />
+                    FLASH SALE
                   </span>
                 )}
 
@@ -140,10 +164,13 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
                 )}
               </div>
 
-              {/* Brand label */}
-              <span className="text-[10px] text-slate-400 font-medium block truncate">
-                {item.brand}
-              </span>
+              {/* Shop & Brand label */}
+              <div className="flex items-center gap-1 text-[10px] text-slate-500 font-medium truncate">
+                <Store className="w-3 h-3 text-amber-500 shrink-0" />
+                <span className="truncate hover:text-amber-700 font-semibold" title={item.shopName || item.brand}>
+                  {item.shopName || item.brand}
+                </span>
+              </div>
 
               {/* Title */}
               <h3 className="font-semibold text-slate-900 line-clamp-2 mt-1 h-9 leading-snug" title={item.title}>
@@ -174,9 +201,18 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
 
               {/* Price */}
               <div className="flex items-baseline gap-1.5">
-                <span className="text-rose-700 font-black text-sm">{formatVND(item.price)}</span>
-                {item.originalPrice && (
-                  <span className="text-[10px] text-slate-400 line-through">{formatVND(item.originalPrice)}</span>
+                {item.isFlashSale && item.flashSalePrice ? (
+                  <>
+                    <span className="text-rose-700 font-black text-sm">{formatVND(item.flashSalePrice)}</span>
+                    <span className="text-[10px] text-slate-400 line-through">{formatVND(item.price)}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-rose-700 font-black text-sm">{formatVND(item.price)}</span>
+                    {item.originalPrice && (
+                      <span className="text-[10px] text-slate-400 line-through">{formatVND(item.originalPrice)}</span>
+                    )}
+                  </>
                 )}
               </div>
               
@@ -205,6 +241,7 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
           </div>
         ))}
       </div>
+      )}
 
       {/* THANH ĐIỀU HƯỚNG PHÂN TRANG (PAGINATION BAR) */}
       {totalPages > 1 && (

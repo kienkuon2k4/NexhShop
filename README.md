@@ -23,6 +23,33 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 
 ## Learn More
 
+### Đăng nhập bằng Google và mã OTP
+
+1. Tạo OAuth client loại **Web application** và thêm
+   `http://localhost:3000/api/auth/google` vào **Authorized redirect URIs**.
+   Nếu màn hình đồng ý đang ở chế độ thử nghiệm, thêm tài khoản Google dùng để thử vào danh sách người dùng thử nghiệm.
+   [Hướng dẫn cấu hình Google OAuth](https://developers.google.com/identity/protocols/oauth2/web-server)
+2. Xác minh tên miền gửi email trên Resend, sau đó tạo API key có quyền gửi.
+   [Tài liệu gửi email của Resend](https://resend.com/docs/api-reference/emails/send-email)
+3. Điền các giá trị sau vào `.env.local`, rồi khởi động lại Next.js.
+
+   ```dotenv
+   GOOGLE_AUTH_ORIGIN=http://localhost:3000
+   GOOGLE_CLIENT_ID=your-google-client-id
+   GOOGLE_CLIENT_SECRET=your-google-client-secret
+   RESEND_API_KEY=your-resend-api-key
+   OTP_FROM_EMAIL=NextShop <otp@your-verified-domain.example>
+   ```
+
+Mở trang bằng đúng địa chỉ trong `GOOGLE_AUTH_ORIGIN`. Chọn **Đăng nhập → Tiếp tục với Google**,
+sau đó nhập mã 6 số gửi đến email của tài khoản Google. Mã dùng một lần, hết hạn sau 5 phút,
+và bị vô hiệu hóa sau 5 lần nhập sai.
+
+Phiên Google và mã OTP lưu trong bộ nhớ của một tiến trình Next.js. Khởi động lại máy chủ sẽ
+kết thúc các phiên và mã đang chờ. Khi chạy nhiều tiến trình hoặc dùng serverless, cần kho lưu
+trữ dùng chung. Khi triển khai qua HTTPS, đặt `GOOGLE_AUTH_ORIGIN` thành origin công khai và
+đăng ký URI callback tương ứng trong Google.
+
 ### Kiểm duyệt nội dung
 
 Thêm `OPENAI_API_KEY` vào `.env.local` và khởi động lại Next.js. API phía máy

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { User, UserRole, ShopRegistrationRequest, ShippingAddress, BuyerOrder, CartItem } from '@/types';
 
 import { DEFAULT_SHIPPING_ADDRESSES, DEMO_BUYER_ORDERS, DEMO_SHOP_APPLICATIONS, INITIAL_USERS } from '@/data/demo-accounts';
@@ -25,6 +25,7 @@ interface AuthContextType {
   // Quản lý Đơn mua hàng của Người Mua
   buyerOrders: BuyerOrder[];
   updateUserProfile: (data: { name?: string; phone?: string; email?: string }) => void;
+  updateOrderStatus: (orderId: string, newStatus: BuyerOrder['status']) => void;
   createBuyerOrder: (orderData: {
     items: CartItem[];
     totalPrice: number;
@@ -44,15 +45,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const params = new URLSearchParams(window.location.search);
-        const view = params.get('view');
-        // Khi truy cập link trang web thuần (không có view param hoặc view === 'home'):
-        // Mặc định luôn ở trạng thái CHƯA ĐĂNG NHẬP (null)
-        if (!view || view === 'home') {
-          return null;
+        const savedUserJson = sessionStorage.getItem('nextshop_auth_user');
+        if (savedUserJson) {
+          const parsed = JSON.parse(savedUserJson);
+          if (parsed && parsed.email) {
+            INITIAL_USERS[parsed.email] = parsed;
+            return parsed;
+          }
         }
-
-        // Nếu đang ở deep-link khác trong cùng session làm việc
         const savedEmail = sessionStorage.getItem('nextshop_auth_email');
         if (savedEmail && INITIAL_USERS[savedEmail]) {
           return INITIAL_USERS[savedEmail];
@@ -61,10 +61,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // Ignored
       }
     }
-    // Mặc định khi truy cập link trang web: CHƯA ĐĂNG NHẬP (null)
+    // Mặc định khi truy cập ban đầu trong tab mới: CHƯA ĐĂNG NHẬP (null)
     return null;
   });
-  const [isAuthLoaded, setIsAuthLoaded] = useState(true);
+  const [isAuthLoaded, setIsAuthLoaded] = useState(false);
+  const authChanged = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 5000);
+    let mounted = true;
+    fetch('/api/auth/google?action=session', {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then(async response => {
+        if (!response.ok) return;
+        const { user } = await response.json();
+        if (user && !controller.signal.aborted && !authChanged.current) {
+          setCurrentUser(user);
+          INITIAL_USERS[user.email] = user;
+          try {
+            sessionStorage.setItem('nextshop_auth_email', user.email);
+            sessionStorage.setItem('nextshop_auth_user', JSON.stringify(user));
+          } catch {}
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        window.clearTimeout(timeout);
+        if (mounted) setIsAuthLoaded(true);
+      });
+    return () => {
+      mounted = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, []);
 
   // Quản lý Sổ địa chỉ người mua
   const [addresses, setAddresses] = useState<ShippingAddress[]>(DEFAULT_SHIPPING_ADDRESSES);
@@ -81,22 +114,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Dọn sạch mọi auto-login cũ còn sót trong localStorage
       localStorage.removeItem('nextshop_auth_email');
 
-      const params = new URLSearchParams(window.location.search);
-      const view = params.get('view');
-
-      // Khi truy cập link web thuần (không có view param hoặc view === 'home'):
-      // Luôn đảm bảo ở trạng thái CHƯA ĐĂNG NHẬP
-      if (!view || view === 'home') {
-        sessionStorage.removeItem('nextshop_auth_email');
-        sessionStorage.removeItem('nextshop_current_view');
-        setCurrentUser(null);
-      } else {
+      // Khôi phục user từ sessionStorage nếu đã đăng nhập trong phiên làm việc này
+      const savedUserJson = sessionStorage.getItem('nextshop_auth_user');
+      let restoredUser: User | null = null;
+      if (savedUserJson) {
+        try {
+          const parsed = JSON.parse(savedUserJson);
+          if (parsed && parsed.email) {
+            INITIAL_USERS[parsed.email] = parsed;
+            restoredUser = parsed;
+          }
+        } catch {}
+      }
+      if (!restoredUser) {
         const savedEmail = sessionStorage.getItem('nextshop_auth_email');
         if (savedEmail && INITIAL_USERS[savedEmail]) {
-          setCurrentUser(INITIAL_USERS[savedEmail]);
-        } else {
-          setCurrentUser(null);
+          restoredUser = INITIAL_USERS[savedEmail];
         }
+      }
+      if (restoredUser && !authChanged.current) {
+        setCurrentUser(restoredUser);
       }
 
       // Load địa chỉ đã lưu
@@ -108,19 +145,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      // Load đơn hàng đã lưu
-      const savedOrders = localStorage.getItem('nextshop_buyer_orders');
-      if (savedOrders) {
-        const parsed = JSON.parse(savedOrders);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setBuyerOrders(parsed);
+      // Load đơn hàng từ Server API (đồng bộ xuyên thiết bị qua .orders_data.json)
+      const fetchServerOrders = async () => {
+        try {
+          const res = await fetch('/api/orders');
+          const data = await res.json();
+          if (data.success && Array.isArray(data.orders)) {
+            setBuyerOrders(data.orders);
+            localStorage.setItem('nextshop_buyer_orders', JSON.stringify(data.orders));
+            return;
+          }
+        } catch {
+          // Fallback về localStorage nếu API chưa sẵn sàng
         }
-      }
+        const savedOrders = localStorage.getItem('nextshop_buyer_orders');
+        if (savedOrders) {
+          const parsed = JSON.parse(savedOrders);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setBuyerOrders(parsed);
+          }
+        }
+      };
+      fetchServerOrders();
     } catch {
       // Bỏ qua lỗi parsing localStorage
-    } finally {
-      setIsAuthLoaded(true);
     }
+  }, []);
+
+  // Lắng nghe đơn hàng mới từ server API theo chu kỳ 3 giây để đồng bộ tức thì xuyên thiết bị
+  useEffect(() => {
+    const timer = setInterval(async () => {
+      try {
+        const res = await fetch('/api/orders');
+        const data = await res.json();
+        if (data.success && Array.isArray(data.orders)) {
+          setBuyerOrders(prev => {
+            if (JSON.stringify(prev) !== JSON.stringify(data.orders)) {
+              return data.orders;
+            }
+            return prev;
+          });
+        }
+      } catch {
+        // Ignored
+      }
+    }, 3000);
+    return () => clearInterval(timer);
   }, []);
 
   // Lưu addresses mỗi khi thay đổi
@@ -209,10 +279,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Ignored
     }
 
+    // Gửi lên server API để lưu trữ bền vững và đồng bộ sang tất cả thiết bị
+    fetch('/api/orders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order: newOrder })
+    }).catch(err => console.error('Lỗi lưu đơn hàng lên server:', err));
+
     return newOrder;
   };
 
+  const updateOrderStatus = (orderId: string, newStatus: BuyerOrder['status']) => {
+    const updated = buyerOrders.map(o => o.id === orderId ? { ...o, status: newStatus } : o);
+    setBuyerOrders(updated);
+    try {
+      localStorage.setItem('nextshop_buyer_orders', JSON.stringify(updated));
+    } catch {
+      // Ignored
+    }
+
+    // Gửi cập nhật trạng thái lên server API
+    fetch('/api/orders', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderId, status: newStatus })
+    }).catch(err => console.error('Lỗi cập nhật trạng thái đơn lên server:', err));
+  };
+
   const login = (email: string, role?: UserRole, password?: string): boolean => {
+    authChanged.current = true;
     let user = INITIAL_USERS[email];
     if (!user) {
       // Tạo user mới nếu email chưa có
@@ -229,16 +324,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCurrentUser(user);
     try {
       sessionStorage.setItem('nextshop_auth_email', email);
+      sessionStorage.setItem('nextshop_auth_user', JSON.stringify(user));
     } catch {
       // Ignored
     }
     return true;
   };
 
-  const logout = () => {
+  const logout = async () => {
+    authChanged.current = true;
+    if (currentUser?.id.startsWith('google:')) {
+      try {
+        const response = await fetch('/api/auth/google?action=logout', { method: 'POST' });
+        if (!response.ok) throw new Error('Logout failed');
+      } catch {
+        window.alert('Không thể đăng xuất. Vui lòng thử lại.');
+        return;
+      }
+    }
     setCurrentUser(null);
     try {
       sessionStorage.removeItem('nextshop_auth_email');
+      sessionStorage.removeItem('nextshop_auth_user');
       sessionStorage.removeItem('nextshop_current_view');
       localStorage.removeItem('nextshop_auth_email');
     } catch {
@@ -266,13 +373,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           INITIAL_USERS[targetEmail].role = 'SELLER';
           INITIAL_USERS[targetEmail].shopInfo = {
             shopName: s.shopName,
+            description: s.description || '',
             category: s.category,
+            pickupAddress: s.address,
+            openTime: s.openTime || '08:00',
+            closeTime: s.closeTime || '22:00',
             isApproved: true,
             rating: 5.0,
             joinedDate: 'Vừa kích hoạt'
           };
           // Nếu user đang đăng nhập chính là người này, cập nhật role ngay
-          if (currentUser?.email === targetEmail) {
+          if (currentUser?.id === INITIAL_USERS[targetEmail].id) {
             setCurrentUser({ ...INITIAL_USERS[targetEmail] });
           }
         }
@@ -296,7 +407,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         phone: data.phone !== undefined ? data.phone : prev.phone,
         email: data.email !== undefined ? data.email : prev.email
       };
-      if (INITIAL_USERS[prev.email]) {
+      if (INITIAL_USERS[prev.email]?.id === prev.id) {
         INITIAL_USERS[prev.email] = { ...INITIAL_USERS[prev.email], ...updated };
       }
       try {
@@ -325,6 +436,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setDefaultAddress,
       buyerOrders,
       updateUserProfile,
+      updateOrderStatus,
       createBuyerOrder
     }}>
       {children}

@@ -2,6 +2,47 @@ type Input = { type: 'text'; text: string } | { type: 'image_url'; image_url: { 
 
 const maxBody = 16_000_000;
 
+// Bộ từ khóa kiểm duyệt nội bộ dự phòng (Fallback Rule-based Moderation)
+// Hoạt động khi khóa OpenAI API hết hạn, chưa cấu hình, hoặc mất kết nối mạng
+const PROHIBITED_KEYWORDS: Record<string, string[]> = {
+  violence: [
+    'đánh nhau', 'bạo lực', 'vũ khí', 'súng', 'dao găm', 'chém', 'giết', 'tự tử',
+    'bom', 'mìn', 'thuốc nổ', 'hành hung', 'giết người', 'fight', 'weapon', 'violence', 'gun', 'kill'
+  ],
+  sexual: [
+    'khiêu dâm', 'sex', 'đồi trụy', '18+', 'gợi dục', 'porn', 'adult', 'nude', 'gái gọi'
+  ],
+  illicit: [
+    'ma túy', 'cần sa', 'chất cấm', 'hút chích', 'thuốc phiện', 'heroin', 'bóng cười',
+    'chất gây nghiện', 'drugs', 'chất kích thích'
+  ],
+  fraud: [
+    'hàng giả', 'lừa đảo', 'tiền giả', 'hack', 'bán độ', 'fake', 'hàng nhái', 'tài khoản lậu'
+  ],
+  hate: [
+    'chửi thề', 'xúc phạm', 'phân biệt chủng tộc', 'thù hằn'
+  ]
+};
+
+function localRuleModeration(text: string): { flagged: boolean; categories: string[] } {
+  const normalized = text.toLowerCase();
+  const matchedCategories = new Set<string>();
+
+  for (const [category, keywords] of Object.entries(PROHIBITED_KEYWORDS)) {
+    for (const kw of keywords) {
+      if (normalized.includes(kw)) {
+        matchedCategories.add(category);
+        break;
+      }
+    }
+  }
+
+  return {
+    flagged: matchedCategories.size > 0,
+    categories: [...matchedCategories]
+  };
+}
+
 function validImage(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 7_000_000) return false;
   if (/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/]+=*$/.test(value)) return true;
@@ -16,29 +57,13 @@ function validImage(value: unknown): value is string {
 
 export async function POST(request: Request) {
   const key = process.env.OPENAI_API_KEY?.trim();
-  if (!key) return Response.json({ error: 'Kiểm duyệt AI chưa được cấu hình.' }, { status: 503 });
   if (Number(request.headers.get('content-length')) > maxBody) {
     return Response.json({ error: 'Ảnh tải lên quá lớn.' }, { status: 413 });
   }
 
   let body;
   try {
-    const reader = request.body?.getReader();
-    if (!reader) throw new Error('Missing body');
-    const decoder = new TextDecoder();
-    let content = '';
-    let size = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > maxBody) {
-        await reader.cancel();
-        return Response.json({ error: 'Ảnh tải lên quá lớn.' }, { status: 413 });
-      }
-      content += decoder.decode(value, { stream: true });
-    }
-    body = JSON.parse(content + decoder.decode());
+    body = await request.json();
   } catch {
     return Response.json({ error: 'Dữ liệu kiểm duyệt không hợp lệ.' }, { status: 400 });
   }
@@ -49,6 +74,12 @@ export async function POST(request: Request) {
     return Response.json({ error: 'Nội dung kiểm duyệt không hợp lệ. Kiểm tra độ dài, định dạng và số lượng ảnh.' }, { status: 400 });
   }
 
+  // Nếu không có khóa OpenAI, dùng ngay bộ lọc quy tắc nội bộ
+  if (!key) {
+    console.info('Không có OPENAI_API_KEY, sử dụng bộ lọc kiểm duyệt nội bộ.');
+    return Response.json(localRuleModeration(text));
+  }
+
   try {
     const textInput: Input = { type: 'text', text };
     const inputs: Input[][] = images.length
@@ -57,7 +88,7 @@ export async function POST(request: Request) {
         { type: 'image_url', image_url: { url } },
       ])
       : [[textInput]];
-    const signal = AbortSignal.timeout(25_000);
+    const signal = AbortSignal.timeout(15_000);
     const responses = await Promise.all(inputs.map(input => fetch('https://api.openai.com/v1/moderations', {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
@@ -68,19 +99,23 @@ export async function POST(request: Request) {
     if (failedIndex !== -1) {
       const response = responses[failedIndex];
       console.warn('OpenAI moderation returned HTTP', response.status);
-      if (response.status === 401 || response.status === 403) {
-        return Response.json({ error: 'OpenAI từ chối khóa API hoặc quyền truy cập kiểm duyệt. Hãy kiểm tra cấu hình trên máy chủ.' }, { status: 503 });
+      
+      // Khóa hết hạn hoặc không có quyền (401/403) hoặc rate limit (429):
+      // Tự động chuyển sang bộ lọc quy tắc nội bộ để không làm gián đoạn trải nghiệm người dùng
+      if (response.status === 401 || response.status === 403 || response.status === 429) {
+        console.warn('OpenAI API gặp sự cố phân quyền/hết hạn, chuyển sang kiểm duyệt nội bộ dự phòng.');
+        return Response.json(localRuleModeration(text));
       }
+      
       if (response.status === 400 || response.status === 413 || response.status === 422) {
         const detail = images.length
           ? `Hãy kiểm tra định dạng, kích thước và khả năng truy cập của ảnh số ${failedIndex + 1}.`
           : 'Hãy kiểm tra nội dung văn bản.';
         return Response.json({ error: `OpenAI không đọc được dữ liệu kiểm duyệt. ${detail}` }, { status: 422 });
       }
-      if (response.status === 429) {
-        return Response.json({ error: 'OpenAI đang giới hạn yêu cầu kiểm duyệt. Vui lòng thử lại sau.' }, { status: 503 });
-      }
-      throw new Error('Moderation request failed');
+      
+      // Các lỗi khác của OpenAI: fallback kiểm duyệt nội bộ
+      return Response.json(localRuleModeration(text));
     }
     const categories = new Set<string>();
     let flagged = false;
@@ -97,15 +132,7 @@ export async function POST(request: Request) {
     }
     return Response.json({ flagged: flagged || categories.size > 0, categories: [...categories] });
   } catch (error) {
-    if (error instanceof Error && error.name === 'TimeoutError') {
-      console.warn('OpenAI moderation timed out');
-      return Response.json({ error: 'OpenAI phản hồi quá lâu. Vui lòng thử lại.' }, { status: 503 });
-    }
-    if (error instanceof TypeError) {
-      const cause = error.cause as { code?: string } | undefined;
-      console.warn('OpenAI moderation connection failed', cause?.code ?? 'UNKNOWN');
-      return Response.json({ error: 'Máy chủ NextShop không kết nối được với OpenAI. Hãy kiểm tra kết nối mạng của máy chạy web.' }, { status: 503 });
-    }
-    return Response.json({ error: 'Kiểm duyệt AI tạm thời không khả dụng. Vui lòng thử lại.' }, { status: 503 });
+    console.warn('Lỗi kết nối OpenAI moderation, kích hoạt bộ kiểm duyệt nội bộ dự phòng:', error instanceof Error ? error.message : error);
+    return Response.json(localRuleModeration(text));
   }
 }

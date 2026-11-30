@@ -40,7 +40,11 @@ export interface User {
   savedAddresses?: ShippingAddress[];
   shopInfo?: {
     shopName: string;
+    description?: string;
     category: string;
+    pickupAddress?: string;
+    openTime?: string;
+    closeTime?: string;
     isApproved: boolean;
     rating: number;
     joinedDate: string;
@@ -84,6 +88,7 @@ export interface Product {
   fullDescription?: string;
   sourcePlatform?: 'Shopee' | 'NextShop';
   sellerId?: string;
+  shopName?: string;
   variants?: {
     name: string;
     options: { label: string; price: number }[];
@@ -99,15 +104,33 @@ export interface ShopVoucher {
   id: string;
   code: string;
   title: string;
-  discountType: 'FIXED' | 'PERCENT';
+  discountType: 'FIXED' | 'PERCENT' | 'FREESHIP';
   discountValue: number;
   minOrderValue: number;
   maxDiscountAmount?: number;
+  freeshipMaxAmount?: number;
   usageLimit: number;
   usedCount: number;
   startDate: string;
   endDate: string;
   status: 'ACTIVE' | 'EXPIRED' | 'PAUSED';
+  shopName?: string;
+}
+
+export interface FlashSaleRequest {
+  id: string;
+  shopName: string;
+  productId: string;
+  productTitle: string;
+  productImage?: string;
+  slotName: string;
+  originalPrice: number;
+  discountPercent: number;
+  flashPrice: number;
+  quantityCommitted: number;
+  soldCount: number;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  createdAt: string;
 }
 
 export interface PromotionCampaign {
@@ -168,8 +191,11 @@ export interface SellerOrder {
 
 export interface ShopRegistrationRequest {
   shopName: string;
+  description?: string;
   category: string;
   phone: string;
   taxOrId: string;
   address: string;
+  openTime?: string;
+  closeTime?: string;
 }

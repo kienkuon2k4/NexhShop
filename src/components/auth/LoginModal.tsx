@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useAuth, INITIAL_USERS } from '@/context/AuthContext';
 import { UserRole } from '@/types';
+import { validateEmail, validateFullName } from '@/utils/validators';
 
 interface LoginModalProps {
   isOpen: boolean;
@@ -43,15 +44,37 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
+  // Xóa sạch thông tin nhập sẵn mỗi khi mở modal
+  React.useEffect(() => {
+    if (isOpen) {
+      setEmailInput('');
+      setPasswordInput('');
+      setNameInput('');
+      setErrorMsg('');
+      setSuccessNotice(null);
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
 
-    if (!emailInput.trim()) {
-      setErrorMsg('Vui lòng nhập địa chỉ email hợp lệ.');
+    const emailCheck = validateEmail(emailInput);
+    if (!emailCheck.isValid) {
+      setErrorMsg(emailCheck.message || 'Vui lòng nhập địa chỉ email hợp lệ.');
       return;
+    }
+
+    if (isRegisterMode) {
+      if (nameInput.trim()) {
+        const nameCheck = validateFullName(nameInput);
+        if (!nameCheck.isValid) {
+          setErrorMsg(nameCheck.message || 'Họ và tên không đúng định dạng.');
+          return;
+        }
+      }
     }
 
     if (!passwordInput || passwordInput.length < 4) {
@@ -254,6 +277,32 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             <span>{isRegisterMode ? 'Tạo Tài Khoản Mới' : 'Đăng Nhập'}</span>
             <ArrowRight className="w-4 h-4 stroke-[3]" />
           </button>
+
+          {!targetRoleNotice && (
+            <>
+              <div className="relative my-3 text-center">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-slate-200"></div>
+                </div>
+                <span className="relative bg-white px-3 text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                  Hoặc
+                </span>
+              </div>
+
+              <a
+                href="/api/auth/google"
+                className="flex w-full items-center justify-center gap-2.5 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 py-2.5 px-4 font-bold text-slate-700 transition shadow-xs text-xs group cursor-pointer"
+              >
+                <svg className="w-4 h-4 shrink-0 transition group-hover:scale-110" viewBox="0 0 24 24">
+                  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.66v3.04h3.86c2.26-2.09 3.68-5.17 3.68-9.14z"/>
+                  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3.04c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.27v3.13C3.25 21.31 7.31 24 12 24z"/>
+                  <path fill="#FBBC05" d="M5.27 14.25c-.25-.72-.38-1.49-.38-2.25s.13-1.53.38-2.25V6.62H1.27C.46 8.24 0 10.06 0 12s.46 3.76 1.27 5.38l4-3.13z"/>
+                  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.25 2.69 1.27 6.62l4 3.13c.95-2.85 3.6-4.96 6.73-4.96z"/>
+                </svg>
+                <span>Đăng nhập với Google (Nhận mã OTP)</span>
+              </a>
+            </>
+          )}
 
           {/* Chuyển đổi giữa Đăng Nhập và Đăng Ký */}
           <div className="pt-2 text-center text-slate-500 text-[11px]">
