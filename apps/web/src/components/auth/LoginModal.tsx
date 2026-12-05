@@ -14,7 +14,8 @@ import {
   CheckCircle2,
   KeyRound
 } from 'lucide-react';
-import { useAuth, INITIAL_USERS } from '@/context/AuthContext';
+import { useAuth } from '@/context/AuthContext';
+import { CoreApiError } from '@/lib/core-api';
 import { UserRole } from '@/types';
 import { validateEmail, validateFullName } from '@/utils/validators';
 
@@ -34,7 +35,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   targetRoleNotice,
   onLoginSuccess
 }) => {
-  const { login } = useAuth();
+  const { login, register } = useAuth();
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRegisterMode, setIsRegisterMode] = useState(false);
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
@@ -57,7 +59,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
+    if (isSubmitting) return;
     e.preventDefault();
     setErrorMsg('');
 
@@ -77,55 +80,49 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       }
     }
 
-    if (!passwordInput || passwordInput.length < 4) {
-      setErrorMsg('Mật khẩu tối thiểu 4 ký tự.');
+    if (!passwordInput) {
+      setErrorMsg('Vui lòng nhập mật khẩu.');
+      return;
+    }
+    // Khớp với PASSWORD_MIN_LENGTH của @nextshop/contracts; server vẫn kiểm tra lại.
+    if (isRegisterMode && passwordInput.length < 8) {
+      setErrorMsg('Mật khẩu tối thiểu 8 ký tự.');
       return;
     }
 
     const email = emailInput.trim().toLowerCase();
+    setIsSubmitting(true);
+    try {
+      // 1. Đăng ký tài khoản người mua mới
+      if (isRegisterMode) {
+        const user = await register(email, passwordInput, nameInput.trim() || undefined);
+        setSuccessNotice(`Đăng ký thành công tài khoản "${user.name}"! Quyền tài khoản: Người Mua Hàng.`);
+        setTimeout(() => {
+          setSuccessNotice(null);
+          onClose();
+          onLoginSuccess?.(user.role);
+        }, 800);
+        return;
+      }
 
-    // Kiểm tra mật khẩu tài khoản
-    const expectedPassword = INITIAL_USERS[email]?.password || '123456';
-    if (!isRegisterMode && passwordInput !== expectedPassword) {
-      setErrorMsg('Mật khẩu không chính xác! Vui lòng kiểm tra lại.');
-      return;
-    }
-
-    // 1. Trường hợp Đăng ký tài khoản người mua mới
-    if (isRegisterMode) {
-      const name = nameInput.trim() || email.split('@')[0];
-      login(email, 'CUSTOMER', passwordInput);
-      setSuccessNotice(`Đăng ký thành công tài khoản "${name}"! Quyền tài khoản: Người Mua Hàng.`);
+      // 2. Đăng nhập: quyền do server quyết định
+      const user = await login(email, passwordInput);
+      const roleLabels: Record<UserRole, string> = {
+        ADMIN: '🛡️ Quản Trị Viên Toàn Sàn (Super Admin)',
+        SELLER: '🏪 Chủ Gian Hàng (Seller Central)',
+        CUSTOMER: '👤 Khách Mua Hàng (Customer)'
+      };
+      setSuccessNotice(`Đăng nhập thành công! Phân quyền tài khoản: ${roleLabels[user.role]}`);
       setTimeout(() => {
         setSuccessNotice(null);
         onClose();
-        onLoginSuccess?.('CUSTOMER');
-      }, 800);
-      return;
+        onLoginSuccess?.(user.role);
+      }, 600);
+    } catch (error) {
+      setErrorMsg(error instanceof CoreApiError ? error.message : 'Không thể đăng nhập. Vui lòng thử lại.');
+    } finally {
+      setIsSubmitting(false);
     }
-
-    // 2. Trường hợp Đăng nhập: Phân quyền tự động theo thông tin tài khoản
-    let roleAssigned: UserRole = 'CUSTOMER';
-    if (INITIAL_USERS[email]) {
-      roleAssigned = INITIAL_USERS[email].role;
-      login(email, undefined, passwordInput);
-    } else {
-      // Tài khoản người dùng tự do đăng nhập
-      login(email, 'CUSTOMER', passwordInput);
-    }
-
-    const roleLabels: Record<UserRole, string> = {
-      ADMIN: '🛡️ Quản Trị Viên Toàn Sàn (Super Admin)',
-      SELLER: '🏪 Chủ Gian Hàng (Seller Central)',
-      CUSTOMER: '👤 Khách Mua Hàng (Customer)'
-    };
-
-    setSuccessNotice(`Đăng nhập thành công! Phân quyền tài khoản: ${roleLabels[roleAssigned]}`);
-    setTimeout(() => {
-      setSuccessNotice(null);
-      onClose();
-      onLoginSuccess?.(roleAssigned);
-    }, 600);
   };
 
   return (
@@ -270,11 +267,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           )}
 
           {/* Nút Đăng Nhập / Đăng Ký */}
-          <button 
-            type="submit" 
-            className="w-full py-3 bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-black rounded-xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 text-xs"
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="w-full py-3 bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-black rounded-xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 text-xs disabled:opacity-60 disabled:cursor-wait"
           >
-            <span>{isRegisterMode ? 'Tạo Tài Khoản Mới' : 'Đăng Nhập'}</span>
+            <span>{isSubmitting ? 'Đang xử lý...' : isRegisterMode ? 'Tạo Tài Khoản Mới' : 'Đăng Nhập'}</span>
             <ArrowRight className="w-4 h-4 stroke-[3]" />
           </button>
 

@@ -12,6 +12,9 @@
   },
   "scripts": {
     "dev": "npm run dev -w @nextshop/web",
+    "dev:core": "npm run dev -w @nextshop/core",
+    "db:migrate": "npm run migrate -w @nextshop/core",
+    "db:seed": "npm run seed:demo -w @nextshop/core",
     "build": "npm run build --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",

@@ -1,0 +1,66 @@
+import { z } from 'zod';
+
+export const userRoleSchema = z.enum(['CUSTOMER', 'SELLER', 'ADMIN']);
+export type UserRole = z.infer<typeof userRoleSchema>;
+
+const email = z.string().trim().toLowerCase().max(254).pipe(z.email({ message: 'Email không hợp lệ.' }));
+const phone = z.string().trim().regex(/^[0-9+ .-]{8,20}$/, 'Số điện thoại không hợp lệ.');
+const displayName = z.string().trim().min(2, 'Họ tên tối thiểu 2 ký tự.').max(80);
+
+export const PASSWORD_MIN_LENGTH = 8;
+
+export const registerRequestSchema = z.object({
+  email,
+  password: z.string().min(PASSWORD_MIN_LENGTH, `Mật khẩu tối thiểu ${PASSWORD_MIN_LENGTH} ký tự.`).max(200),
+  name: displayName.optional(),
+});
+export type RegisterRequest = z.infer<typeof registerRequestSchema>;
+
+export const loginRequestSchema = z.object({
+  email,
+  password: z.string().min(1).max(200),
+});
+export type LoginRequest = z.infer<typeof loginRequestSchema>;
+
+/** Người dùng như API trả về. Không bao giờ chứa mật khẩu hay hash. */
+export const userSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string(),
+  role: userRoleSchema,
+  phone: z.string().nullable(),
+});
+export type UserDto = z.infer<typeof userSchema>;
+
+export const updateProfileRequestSchema = z.object({
+  name: displayName.optional(),
+  phone: phone.nullable().optional(),
+});
+export type UpdateProfileRequest = z.infer<typeof updateProfileRequestSchema>;
+
+export const addressLabelSchema = z.enum(['HOME', 'WORK', 'OTHER']);
+export type AddressLabel = z.infer<typeof addressLabelSchema>;
+
+export const addressInputSchema = z.object({
+  receiverName: displayName,
+  phone,
+  addressLine: z.string().trim().min(3).max(200),
+  ward: z.string().trim().min(1).max(100),
+  district: z.string().trim().min(1).max(100),
+  city: z.string().trim().min(1).max(100),
+  label: addressLabelSchema,
+  isDefault: z.boolean().default(false),
+});
+export type AddressInput = z.input<typeof addressInputSchema>;
+
+export const addressSchema = addressInputSchema.extend({ id: z.string() });
+export type AddressDto = z.infer<typeof addressSchema>;
+
+/** Dạng lỗi chung của mọi API. */
+export type ApiError = {
+  error: {
+    code: string;
+    message: string;
+    details?: unknown;
+  };
+};

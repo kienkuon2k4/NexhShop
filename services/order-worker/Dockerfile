@@ -5,6 +5,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/
+COPY services/core/package.json services/core/
 COPY services/order-worker/package.json services/order-worker/
 COPY packages/contracts/package.json packages/contracts/
 RUN npm ci --omit=dev --workspace @nextshop/order-worker

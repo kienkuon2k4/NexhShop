@@ -8,8 +8,15 @@ const allowedDevOrigins = (process.env.NEXT_ALLOWED_DEV_ORIGINS ?? "")
   .map((origin) => origin.trim())
   .filter(Boolean);
 
+// Địa chỉ core API mà server Next.js chuyển tiếp /api/v1/* tới. Đọc lúc build (rewrites được ghi vào bản build).
+const coreApiUrl = (process.env.CORE_API_URL ?? "http://localhost:4000").replace(/\/+$/, "");
+
 const nextConfig: NextConfig = {
   allowedDevOrigins,
+  // Trình duyệt gọi /api/v1/* cùng origin với web, nên cookie phiên httpOnly của core dùng được mà không cần CORS.
+  async rewrites() {
+    return [{ source: "/api/v1/:path*", destination: `${coreApiUrl}/:path*` }];
+  },
   // Build ra .next/standalone để đóng gói Docker. Trong monorepo phải trỏ tracing về thư mục gốc repo.
   output: "standalone",
   outputFileTracingRoot: path.join(__dirname, "../.."),

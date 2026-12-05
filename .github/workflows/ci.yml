@@ -16,6 +16,22 @@ jobs:
   verify:
     name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
+    # Test tích hợp của core chạy với Postgres và Redis thật.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: nextshop
+          POSTGRES_PASSWORD: nextshop
+          POSTGRES_DB: nextshop
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U nextshop" --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,7 +60,7 @@ jobs:
       - run: docker compose --profile app build
       - name: Smoke test
         run: |
-          docker compose --profile app up -d --wait postgres redis rabbitmq
+          docker compose --profile app up -d --wait postgres redis rabbitmq core
           docker compose --profile app up -d web order-worker
           for i in $(seq 1 30); do
             curl -sf -o /dev/null http://127.0.0.1:3000/ && break
@@ -53,6 +69,12 @@ jobs:
           curl -sf -o /dev/null http://127.0.0.1:3000/
           curl -sf -o /dev/null "http://127.0.0.1:3000/xac-minh-google?status=wait"
           test "$(docker compose ps order-worker --format '{{.State}}')" = running
+          # Web chuyển /api/v1 sang core; đăng nhập tài khoản demo và dùng lại cookie phiên.
+          curl -sf http://127.0.0.1:3000/api/v1/health
+          docker compose exec -T core node src/scripts/seed-demo.ts
+          curl -sf -c jar.txt -H 'content-type: application/json' \
+            -d '{"email":"customer@nextshop.vn","password":"123456"}' http://127.0.0.1:3000/api/v1/auth/login
+          curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/auth/me | grep -q usr-cust-01
       - name: Logs khi lỗi
         if: failure()
         run: docker compose --profile app logs --tail 100

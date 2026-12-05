@@ -1,30 +1,39 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { User, UserRole, ShopRegistrationRequest, ShippingAddress, BuyerOrder, CartItem } from '@/types';
+import type { AddressDto, UserDto } from '@nextshop/contracts';
+import { User, ShopRegistrationRequest, ShippingAddress, BuyerOrder, CartItem } from '@/types';
 
-import { DEFAULT_SHIPPING_ADDRESSES, DEMO_BUYER_ORDERS, DEMO_SHOP_APPLICATIONS, INITIAL_USERS } from '@/data/demo-accounts';
+import { DEMO_BUYER_ORDERS, DEMO_SHOP_APPLICATIONS, INITIAL_USERS } from '@/data/demo-accounts';
+import { CoreApiError, coreApi, toAddressInput, toUiAddress, toUiUser } from '@/lib/core-api';
 import { recordOrderEvent } from '@/utils/order-ops';
 export { INITIAL_USERS } from '@/data/demo-accounts';
+
+// Tài khoản Google đăng nhập qua /api/auth/google (phiên trong bộ nhớ của Next.js), chưa có trong core.
+// Với các tài khoản này, sổ địa chỉ vẫn lưu ở trình duyệt cho đến khi chuyển đăng nhập Google sang core.
+const isGoogleUser = (user: User | null) => !!user?.id.startsWith('google:');
+const LOCAL_ADDRESSES_KEY = 'nextshop_user_addresses';
 
 interface AuthContextType {
   currentUser: User | null;
   isAuthLoaded: boolean;
-  login: (email: string, role?: UserRole, password?: string) => boolean;
-  logout: () => void;
+  /** Ném CoreApiError (message hiển thị được) khi sai thông tin hoặc lỗi mạng. */
+  login: (email: string, password: string) => Promise<User>;
+  register: (email: string, password: string, name?: string) => Promise<User>;
+  logout: () => Promise<void>;
   pendingShops: Array<ShopRegistrationRequest & { id: string; userEmail: string; status: 'PENDING' | 'APPROVED' | 'REJECTED'; createdAt: string }>;
   submitShopRegistration: (data: ShopRegistrationRequest) => void;
   approveShop: (shopId: string) => void;
   rejectShop: (shopId: string) => void;
   // Quản lý Sổ địa chỉ Người Mua
   addresses: ShippingAddress[];
-  addShippingAddress: (addr: Omit<ShippingAddress, 'id'>) => ShippingAddress;
-  updateShippingAddress: (addr: ShippingAddress) => void;
-  deleteShippingAddress: (id: string) => void;
-  setDefaultAddress: (id: string) => void;
+  addShippingAddress: (addr: Omit<ShippingAddress, 'id'>) => Promise<ShippingAddress>;
+  updateShippingAddress: (addr: ShippingAddress) => Promise<void>;
+  deleteShippingAddress: (id: string) => Promise<void>;
+  setDefaultAddress: (id: string) => Promise<void>;
   // Quản lý Đơn mua hàng của Người Mua
   buyerOrders: BuyerOrder[];
-  updateUserProfile: (data: { name?: string; phone?: string; email?: string }) => void;
+  updateUserProfile: (data: { name?: string; phone?: string; email?: string }) => Promise<void>;
   updateOrderStatus: (orderId: string, newStatus: BuyerOrder['status']) => void;
   createBuyerOrder: (orderData: {
     items: CartItem[];
@@ -42,65 +51,63 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const savedUserJson = sessionStorage.getItem('nextshop_auth_user');
-        if (savedUserJson) {
-          const parsed = JSON.parse(savedUserJson);
-          if (parsed && parsed.email) {
-            INITIAL_USERS[parsed.email] = parsed;
-            return parsed;
-          }
-        }
-        const savedEmail = sessionStorage.getItem('nextshop_auth_email');
-        if (savedEmail && INITIAL_USERS[savedEmail]) {
-          return INITIAL_USERS[savedEmail];
-        }
-      } catch {
-        // Ignored
-      }
-    }
-    // Mặc định khi truy cập ban đầu trong tab mới: CHƯA ĐĂNG NHẬP (null)
-    return null;
-  });
+  // Phiên đăng nhập nằm ở server (cookie httpOnly). Trình duyệt không lưu thông tin user.
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isAuthLoaded, setIsAuthLoaded] = useState(false);
+  // Đánh dấu người dùng đã tự đăng nhập/đăng xuất, để kết quả khôi phục phiên đến muộn không ghi đè.
   const authChanged = useRef(false);
 
+  // Quản lý Sổ địa chỉ người mua
+  const [addresses, setAddresses] = useState<ShippingAddress[]>([]);
+
+  // Khôi phục phiên: ưu tiên phiên của core, sau đó đến phiên Google cũ.
   useEffect(() => {
-    const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 5000);
     let mounted = true;
-    fetch('/api/auth/google?action=session', {
-      cache: 'no-store',
-      signal: controller.signal,
-    })
-      .then(async response => {
-        if (!response.ok) return;
-        const { user } = await response.json();
-        if (user && !controller.signal.aborted && !authChanged.current) {
-          setCurrentUser(user);
-          INITIAL_USERS[user.email] = user;
-          try {
-            sessionStorage.setItem('nextshop_auth_email', user.email);
-            sessionStorage.setItem('nextshop_auth_user', JSON.stringify(user));
-          } catch {}
+    (async () => {
+      let user: User | null = null;
+      try {
+        user = toUiUser((await coreApi<{ user: UserDto }>('/auth/me')).user);
+      } catch {
+        try {
+          const response = await fetch('/api/auth/google?action=session', {
+            cache: 'no-store',
+            signal: AbortSignal.timeout(5000),
+          });
+          if (response.ok) user = (await response.json()).user ?? null;
+        } catch {
+          // Không có phiên nào: khách chưa đăng nhập.
         }
-      })
-      .catch(() => {})
-      .finally(() => {
-        window.clearTimeout(timeout);
-        if (mounted) setIsAuthLoaded(true);
-      });
-    return () => {
-      mounted = false;
-      window.clearTimeout(timeout);
-      controller.abort();
-    };
+      }
+      if (mounted && user && !authChanged.current) setCurrentUser(user);
+      if (mounted) setIsAuthLoaded(true);
+    })();
+    return () => { mounted = false; };
   }, []);
 
-  // Quản lý Sổ địa chỉ người mua
-  const [addresses, setAddresses] = useState<ShippingAddress[]>(DEFAULT_SHIPPING_ADDRESSES);
+  // Tải sổ địa chỉ theo người đang đăng nhập.
+  const addressOwner = currentUser ? `${isGoogleUser(currentUser) ? 'local' : 'core'}:${currentUser.id}` : null;
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      let next: ShippingAddress[] = [];
+      if (addressOwner?.startsWith('local:')) {
+        try {
+          const saved = JSON.parse(localStorage.getItem(LOCAL_ADDRESSES_KEY) ?? '[]');
+          if (Array.isArray(saved)) next = saved;
+        } catch {
+          // Dữ liệu hỏng: coi như sổ địa chỉ trống.
+        }
+      } else if (addressOwner) {
+        try {
+          next = (await coreApi<{ addresses: AddressDto[] }>('/me/addresses')).addresses.map(toUiAddress);
+        } catch (error) {
+          console.error('Không tải được sổ địa chỉ:', error);
+        }
+      }
+      if (!cancelled) setAddresses(next);
+    })();
+    return () => { cancelled = true; };
+  }, [addressOwner]);
 
   // Quản lý Lịch sử đơn hàng của người mua
   const [buyerOrders, setBuyerOrders] = useState<BuyerOrder[]>(DEMO_BUYER_ORDERS);
@@ -108,42 +115,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Danh sách hồ sơ xin mở shop đang chờ duyệt
   const [pendingShops, setPendingShops] = useState<Array<ShopRegistrationRequest & { id: string; userEmail: string; status: 'PENDING' | 'APPROVED' | 'REJECTED'; createdAt: string }>>(DEMO_SHOP_APPLICATIONS);
 
-  // Load session & dữ liệu từ storage khi khởi động
+  // Load đơn hàng khi khởi động
   useEffect(() => {
     try {
-      // Dọn sạch mọi auto-login cũ còn sót trong localStorage
+      // Dọn thông tin đăng nhập cũ mà các bản trước lưu ở trình duyệt.
       localStorage.removeItem('nextshop_auth_email');
-
-      // Khôi phục user từ sessionStorage nếu đã đăng nhập trong phiên làm việc này
-      const savedUserJson = sessionStorage.getItem('nextshop_auth_user');
-      let restoredUser: User | null = null;
-      if (savedUserJson) {
-        try {
-          const parsed = JSON.parse(savedUserJson);
-          if (parsed && parsed.email) {
-            INITIAL_USERS[parsed.email] = parsed;
-            restoredUser = parsed;
-          }
-        } catch {}
-      }
-      if (!restoredUser) {
-        const savedEmail = sessionStorage.getItem('nextshop_auth_email');
-        if (savedEmail && INITIAL_USERS[savedEmail]) {
-          restoredUser = INITIAL_USERS[savedEmail];
-        }
-      }
-      if (restoredUser && !authChanged.current) {
-        setCurrentUser(restoredUser);
-      }
-
-      // Load địa chỉ đã lưu
-      const savedAddresses = localStorage.getItem('nextshop_user_addresses');
-      if (savedAddresses) {
-        const parsed = JSON.parse(savedAddresses);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setAddresses(parsed);
-        }
-      }
+      sessionStorage.removeItem('nextshop_auth_email');
+      sessionStorage.removeItem('nextshop_auth_user');
 
       // Load đơn hàng từ Server API (đồng bộ xuyên thiết bị qua .orders_data.json)
       const fetchServerOrders = async () => {
@@ -193,59 +171,81 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => clearInterval(timer);
   }, []);
 
-  // Lưu addresses mỗi khi thay đổi
-  const saveAddressesToStorage = (newList: ShippingAddress[]) => {
+  // ---- Sổ địa chỉ: core API cho tài khoản thường, localStorage cho tài khoản Google ----
+  // Các hàm ném CoreApiError khi server từ chối; nơi gọi hiển thị error.message.
+
+  const saveLocalAddresses = (newList: ShippingAddress[]) => {
     setAddresses(newList);
     try {
-      localStorage.setItem('nextshop_user_addresses', JSON.stringify(newList));
+      localStorage.setItem(LOCAL_ADDRESSES_KEY, JSON.stringify(newList));
     } catch {
-      // Ignored
+      // Hết dung lượng hoặc bị chặn: vẫn giữ trong bộ nhớ.
     }
   };
 
-  // Thêm địa chỉ mới
-  const addShippingAddress = (newAddr: Omit<ShippingAddress, 'id'>): ShippingAddress => {
-    const id = `addr-${Date.now()}`;
-    const fullItem: ShippingAddress = { ...newAddr, id };
-
-    let updatedList: ShippingAddress[];
-    if (fullItem.isDefault || addresses.length === 0) {
-      fullItem.isDefault = true;
-      updatedList = [fullItem, ...addresses.map(a => ({ ...a, isDefault: false }))];
-    } else {
-      updatedList = [...addresses, fullItem];
-    }
-
-    saveAddressesToStorage(updatedList);
-    return fullItem;
+  /** Ghi danh sách địa chỉ server trả về và trả lại để nơi gọi dùng tiếp. */
+  const applyServerAddresses = (list: AddressDto[]) => {
+    const next = list.map(toUiAddress);
+    setAddresses(next);
+    return next;
   };
 
-  // Cập nhật địa chỉ
-  const updateShippingAddress = (updatedAddr: ShippingAddress) => {
-    let updatedList = addresses.map(a => a.id === updatedAddr.id ? updatedAddr : a);
-    if (updatedAddr.isDefault) {
-      updatedList = updatedList.map(a => a.id === updatedAddr.id ? a : { ...a, isDefault: false });
+  const addShippingAddress = async (newAddr: Omit<ShippingAddress, 'id'>): Promise<ShippingAddress> => {
+    if (isGoogleUser(currentUser)) {
+      const fullItem: ShippingAddress = { ...newAddr, id: `addr-${Date.now()}` };
+      if (fullItem.isDefault || addresses.length === 0) {
+        fullItem.isDefault = true;
+        saveLocalAddresses([fullItem, ...addresses.map(a => ({ ...a, isDefault: false }))]);
+      } else {
+        saveLocalAddresses([...addresses, fullItem]);
+      }
+      return fullItem;
     }
-    saveAddressesToStorage(updatedList);
+    const previousIds = new Set(addresses.map(a => a.id));
+    const { addresses: list } = await coreApi<{ addresses: AddressDto[] }>('/me/addresses', {
+      method: 'POST', body: toAddressInput(newAddr),
+    });
+    const next = applyServerAddresses(list);
+    return next.find(a => !previousIds.has(a.id)) ?? next[next.length - 1];
   };
 
-  // Xóa địa chỉ
-  const deleteShippingAddress = (id: string) => {
-    const filtered = addresses.filter(a => a.id !== id);
-    // Nếu xóa mất địa chỉ mặc định, gán địa chỉ đầu tiên còn lại làm mặc định
-    if (filtered.length > 0 && !filtered.some(a => a.isDefault)) {
-      filtered[0].isDefault = true;
+  const updateShippingAddress = async (updatedAddr: ShippingAddress) => {
+    if (isGoogleUser(currentUser)) {
+      let updatedList = addresses.map(a => a.id === updatedAddr.id ? updatedAddr : a);
+      if (updatedAddr.isDefault) {
+        updatedList = updatedList.map(a => a.id === updatedAddr.id ? a : { ...a, isDefault: false });
+      }
+      saveLocalAddresses(updatedList);
+      return;
     }
-    saveAddressesToStorage(filtered);
+    const { addresses: list } = await coreApi<{ addresses: AddressDto[] }>(
+      `/me/addresses/${encodeURIComponent(updatedAddr.id)}`, { method: 'PUT', body: toAddressInput(updatedAddr) });
+    applyServerAddresses(list);
   };
 
-  // Đặt làm địa chỉ mặc định
-  const setDefaultAddress = (id: string) => {
-    const updated = addresses.map(a => ({
-      ...a,
-      isDefault: a.id === id
-    }));
-    saveAddressesToStorage(updated);
+  const deleteShippingAddress = async (id: string) => {
+    if (isGoogleUser(currentUser)) {
+      const filtered = addresses.filter(a => a.id !== id);
+      // Nếu xóa mất địa chỉ mặc định, gán địa chỉ đầu tiên còn lại làm mặc định
+      if (filtered.length > 0 && !filtered.some(a => a.isDefault)) {
+        filtered[0] = { ...filtered[0], isDefault: true };
+      }
+      saveLocalAddresses(filtered);
+      return;
+    }
+    const { addresses: list } = await coreApi<{ addresses: AddressDto[] }>(
+      `/me/addresses/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    applyServerAddresses(list);
+  };
+
+  const setDefaultAddress = async (id: string) => {
+    if (isGoogleUser(currentUser)) {
+      saveLocalAddresses(addresses.map(a => ({ ...a, isDefault: a.id === id })));
+      return;
+    }
+    const { addresses: list } = await coreApi<{ addresses: AddressDto[] }>(
+      `/me/addresses/${encodeURIComponent(id)}/default`, { method: 'POST' });
+    applyServerAddresses(list);
   };
 
   // Tạo đơn hàng mới cho Người mua
@@ -306,48 +306,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }).catch(err => console.error('Lỗi cập nhật trạng thái đơn lên server:', err));
   };
 
-  const login = (email: string, role?: UserRole, password?: string): boolean => {
+  const login = async (email: string, password: string): Promise<User> => {
+    const { user } = await coreApi<{ user: UserDto }>('/auth/login', { method: 'POST', body: { email, password } });
     authChanged.current = true;
-    let user = INITIAL_USERS[email];
-    if (!user) {
-      // Tạo user mới nếu email chưa có
-      user = {
-        id: `usr-${Date.now()}`,
-        name: email.split('@')[0],
-        email: email,
-        password: password || '123456',
-        role: role || 'CUSTOMER',
-        phone: '0988 123 456'
-      };
-      INITIAL_USERS[email] = user;
-    }
-    setCurrentUser(user);
-    try {
-      sessionStorage.setItem('nextshop_auth_email', email);
-      sessionStorage.setItem('nextshop_auth_user', JSON.stringify(user));
-    } catch {
-      // Ignored
-    }
-    return true;
+    const uiUser = toUiUser(user);
+    setCurrentUser(uiUser);
+    return uiUser;
+  };
+
+  const register = async (email: string, password: string, name?: string): Promise<User> => {
+    const { user } = await coreApi<{ user: UserDto }>('/auth/register', {
+      method: 'POST', body: { email, password, ...(name ? { name } : {}) },
+    });
+    authChanged.current = true;
+    const uiUser = toUiUser(user);
+    setCurrentUser(uiUser);
+    return uiUser;
   };
 
   const logout = async () => {
-    authChanged.current = true;
-    if (currentUser?.id.startsWith('google:')) {
-      try {
+    try {
+      if (isGoogleUser(currentUser)) {
         const response = await fetch('/api/auth/google?action=logout', { method: 'POST' });
         if (!response.ok) throw new Error('Logout failed');
-      } catch {
-        window.alert('Không thể đăng xuất. Vui lòng thử lại.');
-        return;
+      } else {
+        await coreApi('/auth/logout', { method: 'POST' });
       }
+    } catch {
+      window.alert('Không thể đăng xuất. Vui lòng thử lại.');
+      return;
     }
+    authChanged.current = true;
     setCurrentUser(null);
     try {
-      sessionStorage.removeItem('nextshop_auth_email');
-      sessionStorage.removeItem('nextshop_auth_user');
       sessionStorage.removeItem('nextshop_current_view');
-      localStorage.removeItem('nextshop_auth_email');
     } catch {
       // Ignored
     }
@@ -398,25 +390,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   // Cập nhật thông tin hồ sơ cá nhân
-  const updateUserProfile = (data: { name?: string; phone?: string; email?: string }) => {
-    setCurrentUser(prev => {
-      if (!prev) return null;
-      const updated = {
-        ...prev,
-        name: data.name !== undefined ? data.name : prev.name,
-        phone: data.phone !== undefined ? data.phone : prev.phone,
-        email: data.email !== undefined ? data.email : prev.email
-      };
-      if (INITIAL_USERS[prev.email]?.id === prev.id) {
-        INITIAL_USERS[prev.email] = { ...INITIAL_USERS[prev.email], ...updated };
-      }
-      try {
-        localStorage.setItem(`nextshop_user_${prev.id}`, JSON.stringify(updated));
-      } catch {
-        // Ignored
-      }
-      return updated;
+  // Cập nhật thông tin hồ sơ cá nhân. Đổi email cần xác minh nên chưa hỗ trợ.
+  const updateUserProfile = async (data: { name?: string; phone?: string; email?: string }) => {
+    if (!currentUser) throw new CoreApiError(401, 'UNAUTHORIZED', 'Bạn cần đăng nhập.');
+    if (data.email !== undefined && data.email !== currentUser.email) {
+      throw new CoreApiError(400, 'EMAIL_CHANGE_UNSUPPORTED', 'Chưa hỗ trợ đổi email. Các thay đổi khác chưa được lưu.');
+    }
+    if (isGoogleUser(currentUser)) {
+      setCurrentUser({ ...currentUser, name: data.name ?? currentUser.name, phone: data.phone ?? currentUser.phone });
+      return;
+    }
+    const { user } = await coreApi<{ user: UserDto }>('/me', {
+      method: 'PATCH', body: { name: data.name, phone: data.phone || null },
     });
+    setCurrentUser(toUiUser(user));
   };
 
   return (
@@ -424,6 +411,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       currentUser,
       isAuthLoaded,
       login,
+      register,
       logout,
       pendingShops,
       submitShopRegistration,

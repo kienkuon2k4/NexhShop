@@ -264,7 +264,7 @@ export const CartView: React.FC<CartViewProps> = ({
   };
 
   // Lưu địa chỉ mới và tự động chọn nó
-  const handleSaveAndUseNewAddress = (e: React.FormEvent) => {
+  const handleSaveAndUseNewAddress = async (e: React.FormEvent) => {
     e.preventDefault();
     setAddressError('');
 
@@ -309,17 +309,22 @@ export const CartView: React.FC<CartViewProps> = ({
     }
 
     if (saveToBook) {
-      const added = addShippingAddress({
-        receiverName: newName.trim(),
-        phone: newPhone.trim(),
-        city: newCity.trim(),
-        district: newDistrict.trim(),
-        ward: newWard.trim(),
-        addressLine: newAddressLine.trim(),
-        label: newLabel,
-        isDefault: setAsDefault
-      });
-      setSelectedAddressId(added.id);
+      try {
+        const added = await addShippingAddress({
+          receiverName: newName.trim(),
+          phone: newPhone.trim(),
+          city: newCity.trim(),
+          district: newDistrict.trim(),
+          ward: newWard.trim(),
+          addressLine: newAddressLine.trim(),
+          label: newLabel,
+          isDefault: setAsDefault
+        });
+        setSelectedAddressId(added.id);
+      } catch (error) {
+        setAddressError(error instanceof Error ? error.message : 'Không lưu được địa chỉ. Vui lòng thử lại.');
+        return;
+      }
     }
     setIsAddingNewAddress(false);
   };
