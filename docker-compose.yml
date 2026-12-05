@@ -1,0 +1,76 @@
+# Hạ tầng dev cho NextShop.
+#   npm run infra:up              -> chỉ chạy hạ tầng (Postgres, Redis, RabbitMQ), app chạy bằng npm run dev
+#   docker compose --profile app up -d --build  -> chạy cả web và order-worker trong container
+name: nextshop
+
+x-healthcheck: &healthcheck
+  interval: 5s
+  timeout: 5s
+  retries: 20
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-nextshop}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-nextshop}
+      POSTGRES_DB: ${POSTGRES_DB:-nextshop}
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "redis-cli", "ping"]
+
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-nextshop}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-nextshop}
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+
+  web:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    volumes: [web-data:/app/apps/web/data]
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+
+  order-worker:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: services/order-worker/Dockerfile
+    environment:
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
+      NEXTSHOP_DB_PATH: /data/nextshop.sqlite
+    volumes: [order-data:/data]
+    depends_on:
+      rabbitmq: { condition: service_healthy }
+
+volumes:
+  postgres-data:
+  redis-data:
+  rabbitmq-data:
+  web-data:
+  order-data:
