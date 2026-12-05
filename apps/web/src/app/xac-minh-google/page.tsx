@@ -4,21 +4,19 @@ import { GoogleOtpForm } from '@/components/auth/GoogleOtpForm';
 import { ShieldCheck, ArrowLeft, RefreshCw, AlertCircle } from 'lucide-react';
 
 const messages = new Map([
-  ['config', 'Đăng nhập Google đang được chạy ở chế độ bảo mật mô phỏng trên môi trường này.'],
+  ['config', 'Đăng nhập Google chưa được cấu hình trên môi trường này. Vui lòng đăng nhập bằng email và mật khẩu.'],
   ['oauth', 'Không thể xác minh tài khoản Google. Vui lòng thử lại.'],
   ['email', 'Không thể gửi email xác minh. Vui lòng thử lại sau.'],
   ['wait', 'Bạn vừa yêu cầu mã. Hãy kiểm tra hộp thư hoặc đợi một phút trước khi thử lại.'],
   ['unavailable', 'Dịch vụ đăng nhập đang bận. Vui lòng thử lại sau ít phút.'],
 ]);
 
-type VerificationSearchParams = Promise<{
-  status?: string | string[];
-  code?: string | string[];
-  email?: string | string[];
-  ticket?: string | string[];
-}>;
+// Chỉ còn ?status: email và mã OTP không bao giờ đi qua URL, form tự hỏi core (cookie httpOnly).
+type VerificationSearchParams = Promise<{ status?: string | string[] }>;
 
-// Phần khung tĩnh được prerender; phần phụ thuộc query (?status, ?code...) stream trong <Suspense>
+const START_URL = '/api/v1/auth/google/start';
+
+// Phần khung tĩnh được prerender; phần phụ thuộc query (?status) stream trong <Suspense>
 // vì cacheComponents không cho đọc searchParams ngoài Suspense.
 export default function GoogleVerificationPage({ searchParams }: { searchParams: VerificationSearchParams }) {
   return (
@@ -72,15 +70,12 @@ function VerificationFallback() {
 async function VerificationBody({ searchParams }: { searchParams: VerificationSearchParams }) {
   const resolvedParams = await searchParams;
   const status = typeof resolvedParams.status === 'string' ? resolvedParams.status : undefined;
-  const code = typeof resolvedParams.code === 'string' ? resolvedParams.code : undefined;
-  const email = typeof resolvedParams.email === 'string' ? resolvedParams.email : undefined;
-  const ticket = typeof resolvedParams.ticket === 'string' ? resolvedParams.ticket : undefined;
   const message = status ? messages.get(status) : undefined;
 
   return (
     <div className="p-6">
       {status === 'sent' ? (
-        <GoogleOtpForm initialCode={code} email={email} ticket={ticket} />
+        <GoogleOtpForm />
       ) : (
         <div className="space-y-5 text-center py-4">
           <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">
@@ -96,7 +91,7 @@ async function VerificationBody({ searchParams }: { searchParams: VerificationSe
           </div>
 
           <a
-            href="/api/auth/google"
+            href={START_URL}
             className="inline-flex items-center justify-center gap-2 w-full py-3 px-4 rounded-xl bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 text-slate-950 font-bold text-xs shadow-md transition"
           >
             <RefreshCw className="w-4 h-4" />
@@ -112,7 +107,7 @@ async function VerificationBody({ searchParams }: { searchParams: VerificationSe
         </Link>
         {status === 'sent' && (
           <a
-            href={email ? `/api/auth/google?email=${encodeURIComponent(email)}` : '/api/auth/google'}
+            href={START_URL}
             className="text-amber-700 hover:text-amber-800 transition inline-flex items-center gap-1"
           >
             <RefreshCw className="w-3 h-3" />

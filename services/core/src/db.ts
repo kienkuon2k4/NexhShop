@@ -1,6 +1,9 @@
 import { readdir, readFile } from 'node:fs/promises';
 import pg from 'pg';
 
+// BIGINT (tiền VND, COUNT) trả về number thay vì chuỗi; mọi giá trị đều nhỏ hơn Number.MAX_SAFE_INTEGER.
+pg.types.setTypeParser(pg.types.builtins.INT8, value => Number(value));
+
 export type Db = pg.Pool;
 export type Queryable = pg.Pool | pg.PoolClient;
 

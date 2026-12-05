@@ -51,9 +51,12 @@ export const BecomeSellerModal: React.FC<BecomeSellerModalProps> = ({
 
   const [isSuccessStep, setIsSuccessStep] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Làm sạch dữ liệu khi mở modal đăng ký gian hàng
-  React.useEffect(() => {
+  // Làm sạch dữ liệu mỗi lần mở modal (chỉ lúc mở, không xóa dữ liệu đang nhập khi phiên được tải lại)
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
     if (isOpen) {
       setFormData({
         shopName: '',
@@ -68,12 +71,13 @@ export const BecomeSellerModal: React.FC<BecomeSellerModalProps> = ({
       setIsSuccessStep(false);
       setErrorMsg('');
     }
-  }, [isOpen, currentUser]);
+  }
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMsg('');
 
     // 1. Kiểm tra tên gian hàng
@@ -118,7 +122,16 @@ export const BecomeSellerModal: React.FC<BecomeSellerModalProps> = ({
       return;
     }
 
-    submitShopRegistration(formData);
+    // Server kiểm tra lại toàn bộ (tên shop trùng, đã có hồ sơ chờ duyệt...).
+    setIsSubmitting(true);
+    try {
+      await submitShopRegistration(formData);
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Không gửi được hồ sơ. Vui lòng thử lại.');
+      return;
+    } finally {
+      setIsSubmitting(false);
+    }
     setIsSuccessStep(true);
     if (onSubmitted) {
       onSubmitted();
@@ -353,9 +366,10 @@ export const BecomeSellerModal: React.FC<BecomeSellerModalProps> = ({
                 <div className="pt-2">
                   <button 
                     type="submit" 
-                    className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black rounded-xl shadow-md transition cursor-pointer flex items-center justify-center gap-2"
+                    disabled={isSubmitting}
+                    className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black rounded-xl shadow-md transition cursor-pointer flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait"
                   >
-                    <span>Gửi Hồ Sơ Xét Duyệt Mở Shop</span>
+                    <span>{isSubmitting ? 'Đang gửi hồ sơ...' : 'Gửi Hồ Sơ Xét Duyệt Mở Shop'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                   <p className="text-center text-[10px] text-slate-400 mt-2">

@@ -21,6 +21,9 @@ import {
 } from 'lucide-react';
 import { Product, ProductReview } from '@/types';
 import { useAuth } from '@/context/AuthContext';
+import { useCoreResource } from '@/lib/use-core-resource';
+import { toUiReview } from '@/utils/moderation';
+import type { ReviewDto } from '@nextshop/contracts';
 import { BuyBox } from './BuyBox';
 import { FREQUENTLY_BOUGHT_TOGETHER } from '@/data/mockData';
 import { formatVND } from '@/utils/format';
@@ -49,11 +52,13 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
       order.items.some(it => it.product.id === product.id || it.product.slug === product.slug)
   );
 
+  // Đánh giá của sản phẩm (core), làm mới định kỳ và ngay sau khi gửi đánh giá.
+  const { data: reviews, refresh: refreshReviews } = useCoreResource<ProductReview[]>(
+    `/catalog/products/${encodeURIComponent(product.id)}/reviews`,
+    (data: { reviews: ReviewDto[] }) => data.reviews.map(toUiReview), [], 30_000);
+
   // Kiểm tra xem người dùng hiện tại đã đánh giá sản phẩm này chưa
-  const alreadyReviewed = product.reviews?.some(
-    r => (currentUser?.email && r.userEmail === currentUser.email) || 
-         (currentUser?.name && r.userName === currentUser.name)
-  );
+  const alreadyReviewed = !!currentUser && reviews.some(r => r.userId === currentUser.id);
 
   // Review Form state
   const [showReviewForm, setShowReviewForm] = useState(false);
@@ -70,15 +75,8 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 
   const [activeImage, setActiveImage] = useState<string>(imageList[0]);
 
-  // Cập nhật khi product thay đổi
-  React.useEffect(() => {
-    setActiveImage(
-      product.gallery && product.gallery.length > 0 
-        ? product.gallery[0] 
-        : (product.image || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=800&q=80')
-    );
-    setSelectedVariantIndex(0);
-  }, [product]);
+  // Ảnh và biến thể đang chọn chỉ reset khi sang sản phẩm khác: trang cha truyền key={product.id}.
+  // (Danh mục được tải lại định kỳ nên object product đổi liên tục, không dùng nó để reset.)
 
   const regularPrice = product.variants?.options[selectedVariantIndex]?.price || product.price;
   const isFlashActive = !!(product.isFlashSale && product.flashSalePrice);
@@ -225,6 +223,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                 </div>
                 <span className="text-[11px] text-amber-200">
                   {product.flashSaleSlot || 'Đang diễn ra'}
+                  {product.flashSaleRemaining !== undefined && ` · Còn ${product.flashSaleRemaining} suất`}
                 </span>
               </div>
               <div className="p-3.5 flex items-baseline gap-3">
@@ -444,6 +443,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                   setCheckingReview(true);
                   const result = await onAddReview(product.id, review).finally(() => setCheckingReview(false));
                   if (result === 'failed') return;
+                  if (result === 'published') void refreshReviews().catch(() => {});
                   setNewComment('');
                   setShowReviewForm(false);
                   setReviewNotice(result === 'pending' ? 'Đánh giá đang chờ quản trị viên duyệt.' : 'Đã đăng đánh giá.');
@@ -559,8 +559,8 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 
             {/* Danh sách các đánh giá */}
             <div className="space-y-3 pt-2">
-              {product.reviews && product.reviews.length > 0 ? (
-                product.reviews.map((rev) => (
+              {reviews.length > 0 ? (
+                reviews.map((rev) => (
                   <div key={rev.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">

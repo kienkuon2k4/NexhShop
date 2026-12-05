@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
-import { RETURN_REASONS, requestReturn } from '@/utils/order-ops';
+import { useAuth } from '@/context/AuthContext';
+import { RETURN_REASONS } from '@/utils/order-ops';
 import { formatVND } from '@/utils/format';
 import type { BuyerOrder } from '@/types';
 
@@ -17,22 +18,28 @@ export const ReturnRequestModal: React.FC<{ order: BuyerOrder; onClose: () => vo
   const [reason, setReason] = useState<string>(RETURN_REASONS[0]);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const { requestReturn } = useAuth();
 
   const refund = order.items.reduce((sum, i) => sum + i.product.price * (quantities[i.product.id] ?? 0), 0);
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setError('');
+    setSubmitting(true);
     try {
-      requestReturn({
-        order,
+      await requestReturn(order.id, {
         items: Object.entries(quantities).map(([productId, quantity]) => ({ productId, quantity })),
         reason,
-        note,
+        ...(note.trim() ? { note: note.trim() } : {}),
       });
       onSubmitted?.();
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không gửi được yêu cầu.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -95,7 +102,7 @@ export const ReturnRequestModal: React.FC<{ order: BuyerOrder; onClose: () => vo
 
         <div className="p-4 border-t border-slate-200 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="px-4 py-2 border border-slate-300 rounded-xl font-bold cursor-pointer hover:bg-slate-50">Huỷ</button>
-          <button type="submit" className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl font-bold cursor-pointer">Gửi yêu cầu</button>
+          <button type="submit" disabled={submitting} className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl font-bold cursor-pointer disabled:opacity-60">{submitting ? 'Đang gửi...' : 'Gửi yêu cầu'}</button>
         </div>
       </form>
     </div>

@@ -44,10 +44,13 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
     { id: 'phukien', label: '🎒 Balo & Phụ Kiện' }
   ];
 
-  // Reset về trang 1 khi đổi danh mục
-  useEffect(() => {
+  // Reset về trang 1 khi đổi danh mục hoặc số sản phẩm thay đổi
+  const listKey = `${selectedCategory}|${products.length}`;
+  const [pagedListKey, setPagedListKey] = useState(listKey);
+  if (listKey !== pagedListKey) {
+    setPagedListKey(listKey);
     setCurrentPage(1);
-  }, [selectedCategory, products.length]);
+  }
 
   // Ưu tiên sản phẩm được tài trợ (Sponsored Ads) hiển thị lên hàng đầu
   const sortedProducts = [...products].sort((a, b) => {

@@ -32,7 +32,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { ShippingAddress, BuyerOrder, ProductReview, Product } from '@/types';
 import { formatVND } from '@/utils/format';
-import { canRequestReturn, latestReturnFor, useOrderOps } from '@/utils/order-ops';
+import { canRequestReturn, latestReturnFor } from '@/utils/order-ops';
 import { validateFullName, validatePhone, validateEmail, validateAddressLine, validateAdministrativeArea } from '@/utils/validators';
 import { OrderTimeline } from '@/components/orders/OrderTimeline';
 import { ReturnRequestModal } from '@/components/orders/ReturnRequestModal';
@@ -62,7 +62,8 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
     deleteShippingAddress, 
     setDefaultAddress,
     buyerOrders,
-    updateUserProfile
+    updateUserProfile,
+    cancelOrder
   } = useAuth();
 
   const [activeTab, setActiveTab] = useState<'orders' | 'settings'>(
@@ -72,17 +73,17 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
     initialTab === 'profile' ? 'profile' : 'addresses'
   );
 
-  // Đồng bộ khi initialTab thay đổi
-  useEffect(() => {
-    if (initialTab) {
-      if (initialTab === 'orders') {
-        setActiveTab('orders');
-      } else {
-        setActiveTab('settings');
-        setSettingsSubTab(initialTab === 'profile' ? 'profile' : 'addresses');
-      }
+  // Đồng bộ khi initialTab thay đổi (điều chỉnh ngay khi render, không qua effect)
+  const [syncedInitialTab, setSyncedInitialTab] = useState(initialTab);
+  if (initialTab !== syncedInitialTab) {
+    setSyncedInitialTab(initialTab);
+    if (initialTab === 'orders') {
+      setActiveTab('orders');
+    } else if (initialTab) {
+      setActiveTab('settings');
+      setSettingsSubTab(initialTab === 'profile' ? 'profile' : 'addresses');
     }
-  }, [initialTab]);
+  }
 
   // Báo cho cha biết khi đổi tab
   useEffect(() => {
@@ -130,13 +131,15 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
   const [profileNotice, setProfileNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Đồng bộ khi currentUser thay đổi
-  useEffect(() => {
+  const [syncedUser, setSyncedUser] = useState(currentUser);
+  if (currentUser !== syncedUser) {
+    setSyncedUser(currentUser);
     if (currentUser) {
       setProfileName(currentUser.name || '');
       setProfilePhone(currentUser.phone || '');
       setProfileEmail(currentUser.email || '');
     }
-  }, [currentUser]);
+  }
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -190,10 +193,24 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
   };
 
   // State cho Modal Xem chi tiết đơn hàng
-  const [selectedBuyerOrderDetail, setSelectedBuyerOrderDetail] = useState<BuyerOrder | null>(null);
+  // Lưu id để modal luôn hiển thị bản mới nhất của đơn (danh sách đơn được làm mới định kỳ).
+  const [selectedBuyerOrderId, setSelectedBuyerOrderId] = useState<string | null>(null);
+  const selectedBuyerOrderDetail = buyerOrders.find(order => order.id === selectedBuyerOrderId) ?? null;
+  const setSelectedBuyerOrderDetail = (order: BuyerOrder | null) => setSelectedBuyerOrderId(order?.id ?? null);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const handleCancelOrder = async (order: BuyerOrder) => {
+    if (!window.confirm(`Hủy đơn #${order.orderNumber}?`)) return;
+    setCancellingOrderId(order.id);
+    try {
+      await cancelOrder(order.id);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Không hủy được đơn. Vui lòng thử lại.');
+    } finally {
+      setCancellingOrderId(null);
+    }
+  };
 
   // Đổi trả & dòng thời gian đơn hàng
-  const orderOps = useOrderOps();
   const [returnOrder, setReturnOrder] = useState<BuyerOrder | null>(null);
   const RETURN_BADGE = {
     REQUESTED: { label: '↩ Đang chờ shop duyệt trả hàng', cls: 'bg-amber-100 text-amber-900' },
@@ -494,15 +511,17 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                       <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${
                         order.status === 'DELIVERED' ? 'bg-emerald-100 text-emerald-800' :
                         order.status === 'SHIPPED' ? 'bg-sky-100 text-sky-800' :
+                        order.status === 'CANCELLED' ? 'bg-slate-200 text-slate-600' :
                         'bg-amber-100 text-amber-900'
                       }`}>
                         {order.status === 'DELIVERED' && '✓ Giao hàng thành công'}
                         {order.status === 'SHIPPED' && '🚚 Đang giao hàng hỏa tốc 2h'}
                         {order.status === 'PENDING' && '⏳ Chờ shop xác nhận & đóng gói'}
                         {order.status === 'PACKING' && '📦 Shop đang đóng hàng'}
+                        {order.status === 'CANCELLED' && '✕ Đơn đã hủy'}
                       </span>
                       {(() => {
-                        const ret = latestReturnFor(order.id, orderOps);
+                        const ret = latestReturnFor(order);
                         return ret ? (
                           <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${RETURN_BADGE[ret.status].cls}`}>
                             {RETURN_BADGE[ret.status].label}
@@ -609,7 +628,18 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                           </button>
                         )}
 
-                        {canRequestReturn(order, orderOps) && (
+                        {order.status === 'PENDING' && (
+                          <button
+                            onClick={() => handleCancelOrder(order)}
+                            disabled={cancellingOrderId === order.id}
+                            className="px-3 py-1.5 border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold rounded-lg text-xs transition cursor-pointer flex items-center gap-1 disabled:opacity-60"
+                          >
+                            <X className="w-3 h-3" />
+                            <span>{cancellingOrderId === order.id ? 'Đang hủy...' : 'Hủy đơn'}</span>
+                          </button>
+                        )}
+
+                        {canRequestReturn(order) && (
                           <button
                             onClick={() => setReturnOrder(order)}
                             className="px-3 py-1.5 border border-rose-300 hover:bg-rose-50 text-rose-700 font-bold rounded-lg text-xs transition cursor-pointer flex items-center gap-1"
@@ -1210,11 +1240,13 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                     <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
                       selectedBuyerOrderDetail.status === 'DELIVERED' ? 'bg-emerald-100 text-emerald-800' :
                       selectedBuyerOrderDetail.status === 'SHIPPED' ? 'bg-sky-100 text-sky-800' :
+                      selectedBuyerOrderDetail.status === 'CANCELLED' ? 'bg-slate-200 text-slate-600' :
                       'bg-amber-100 text-amber-900'
                     }`}>
                       {selectedBuyerOrderDetail.status === 'DELIVERED' && '✓ Đã nhận hàng'}
                       {selectedBuyerOrderDetail.status === 'SHIPPED' && '🚚 Đang giao 2h'}
                       {selectedBuyerOrderDetail.status === 'PENDING' && '⏳ Chờ đóng hàng'}
+                      {selectedBuyerOrderDetail.status === 'CANCELLED' && '✕ Đã hủy'}
                     </span>
                   </div>
                   <p className="text-slate-300 text-[11px] mt-0.5">Đặt lúc: {selectedBuyerOrderDetail.createdAt}</p>

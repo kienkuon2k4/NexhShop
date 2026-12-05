@@ -62,9 +62,12 @@ export const Header: React.FC<HeaderProps> = ({
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const searchContainerRef = React.useRef<HTMLFormElement>(null);
 
-  React.useEffect(() => {
+  // Từ khóa trên URL đổi (tìm kiếm mới, về trang chủ) thì ô tìm kiếm hiện theo.
+  const [syncedQuery, setSyncedQuery] = useState(searchQuery);
+  if (searchQuery !== syncedQuery) {
+    setSyncedQuery(searchQuery);
     setSearchInput(searchQuery);
-  }, [searchQuery]);
+  }
 
   // Đóng dropdown khi click ra ngoài hoặc bấm Escape
   React.useEffect(() => {

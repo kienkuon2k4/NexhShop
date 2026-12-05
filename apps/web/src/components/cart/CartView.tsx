@@ -26,7 +26,15 @@ import {
   Sparkles,
   X
 } from 'lucide-react';
-import { CartItem, BuyerOrder, ShopVoucher } from '@/types';
+import {
+  effectiveUnitPrice,
+  priceCheckout,
+  voucherIneligibility,
+  type CheckoutRequest,
+  type VoucherDto,
+} from '@nextshop/contracts';
+import { CartItem, BuyerOrder } from '@/types';
+import { CoreApiError, coreApi } from '@/lib/core-api';
 import { formatVND } from '@/utils/format';
 import { useAuth } from '@/context/AuthContext';
 import { validateFullName, validatePhone, validateAdministrativeArea, validateAddressLine } from '@/utils/validators';
@@ -38,53 +46,8 @@ interface CartViewProps {
   onBackToShopping: () => void;
   onClearCart?: () => void;
   onViewBuyerDashboard?: (tab?: 'orders' | 'addresses' | 'profile') => void;
-  availableVouchers?: ShopVoucher[];
   onOpenLoginModal?: () => void;
 }
-
-const DEFAULT_VOUCHERS: ShopVoucher[] = [
-  {
-    id: 'vch-1',
-    code: 'GIADUNG50K',
-    title: 'Giảm 50.000₫ cho đơn từ 500k',
-    discountType: 'FIXED',
-    discountValue: 50000,
-    minOrderValue: 500000,
-    usageLimit: 100,
-    usedCount: 34,
-    startDate: '01/11/2026',
-    endDate: '31/12/2026',
-    status: 'ACTIVE'
-  },
-  {
-    id: 'vch-2',
-    code: 'NEXTSHOP10',
-    title: 'Giảm 10% tối đa 100.000₫ cho đơn từ 300k',
-    discountType: 'PERCENT',
-    discountValue: 10,
-    minOrderValue: 300000,
-    maxDiscountAmount: 100000,
-    usageLimit: 200,
-    usedCount: 88,
-    startDate: '10/11/2026',
-    endDate: '31/12/2026',
-    status: 'ACTIVE'
-  },
-  {
-    id: 'vch-3',
-    code: 'FREESHIP30K',
-    title: 'Freeship hỗ trợ 30.000₫ phí ship cho đơn từ 150k',
-    discountType: 'FREESHIP',
-    discountValue: 30000,
-    minOrderValue: 150000,
-    freeshipMaxAmount: 30000,
-    usageLimit: 500,
-    usedCount: 312,
-    startDate: '01/11/2026',
-    endDate: '31/12/2026',
-    status: 'ACTIVE'
-  }
-];
 
 export const CartView: React.FC<CartViewProps> = ({
   items,
@@ -93,14 +56,13 @@ export const CartView: React.FC<CartViewProps> = ({
   onBackToShopping,
   onClearCart,
   onViewBuyerDashboard,
-  availableVouchers,
   onOpenLoginModal
 }) => {
   const { 
     currentUser, 
     addresses, 
     addShippingAddress, 
-    createBuyerOrder 
+    placeOrder
   } = useAuth();
 
   const [checkoutStep, setCheckoutStep] = useState<'cart' | 'checkout' | 'success'>('cart');
@@ -128,73 +90,46 @@ export const CartView: React.FC<CartViewProps> = ({
 
   // Quản lý Voucher khuyến mãi
   const [voucherCodeInput, setVoucherCodeInput] = useState('');
-  const [appliedVoucher, setAppliedVoucher] = useState<ShopVoucher | null>(null);
+  const [appliedVoucher, setAppliedVoucher] = useState<VoucherDto | null>(null);
   const [voucherError, setVoucherError] = useState('');
   const [voucherSuccess, setVoucherSuccess] = useState('');
 
-  // Đơn hàng vừa tạo thành công
+  // Đơn hàng vừa tạo thành công (giỏ nhiều shop được tách thành nhiều đơn; màn hình hiển thị gộp)
   const [placedOrder, setPlacedOrder] = useState<BuyerOrder | null>(null);
+  const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  // Mã tham chiếu hiển thị trên QR xem trước (trước khi có mã đơn thật).
+  const [qrPreviewRef] = useState(() => Date.now().toString().slice(-6));
+  // Mã cho lần đặt hàng hiện tại: bấm lại sau lỗi mạng không tạo đơn trùng.
+  const checkoutIdRef = React.useRef<string | null>(null);
 
-  // Danh sách voucher hợp lệ: tự động đồng bộ mã từ Shop và voucher toàn sàn
-  const allVouchers = React.useMemo(() => {
-    let shopVouchers: ShopVoucher[] = [];
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('nextshop_all_vouchers');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) shopVouchers = parsed;
-        }
-      } catch {}
-    }
-
-    const mergedMap = new Map<string, ShopVoucher>();
-    DEFAULT_VOUCHERS.forEach(v => mergedMap.set(v.code.toUpperCase(), v));
-    if (availableVouchers && availableVouchers.length > 0) {
-      availableVouchers.forEach(v => mergedMap.set(v.code.toUpperCase(), v));
-    }
-    shopVouchers.forEach(v => mergedMap.set(v.code.toUpperCase(), v));
-    return Array.from(mergedMap.values());
-  }, [availableVouchers]);
-
-  // Tự động chọn địa chỉ mặc định khi load danh sách
+  // Voucher đang dùng được, lấy từ server (server kiểm tra lại khi đặt hàng)
+  const [allVouchers, setAllVouchers] = useState<VoucherDto[]>([]);
   useEffect(() => {
-    if (addresses.length > 0 && !selectedAddressId) {
-      const defaultAddr = addresses.find(a => a.isDefault) || addresses[0];
-      setSelectedAddressId(defaultAddr.id);
-    }
-  }, [addresses, selectedAddressId]);
+    let active = true;
+    coreApi<{ vouchers: VoucherDto[] }>('/vouchers')
+      .then(({ vouchers }) => { if (active) setAllVouchers(vouchers); })
+      .catch(() => { /* Không tải được: người mua vẫn nhập mã tay, server sẽ kiểm tra */ });
+    return () => { active = false; };
+  }, []);
 
-  const subtotal = items.reduce((sum, item) => sum + item.product.price * item.quantity, 0);
+  // Tính giá bằng cùng hàm với server: mỗi shop một phí vận chuyển, voucher của shop chỉ giảm cho shop đó.
+  const pricingLines = items.map(item => ({
+    sellerId: item.product.sellerId ?? '',
+    unitPrice: effectiveUnitPrice(item.product),
+    quantity: item.quantity,
+  }));
+  // Giỏ hàng đổi (bớt món, đổi shop) có thể làm voucher đã áp không còn hợp lệ.
+  const appliedVoucherProblem = appliedVoucher ? voucherIneligibility(appliedVoucher, pricingLines) : null;
+  const pricing = priceCheckout(pricingLines, appliedVoucherProblem ? null : appliedVoucher);
+  const subtotal = pricing.subtotal;
+  const baseShippingFee = pricing.shippingFee;
+  const discountAmount = pricing.discount;
+  const freeshipDiscount = pricing.shippingDiscount;
+  const finalTotal = pricing.total;
 
-  // Phí vận chuyển tiêu chuẩn
-  const baseShippingFee = 30000;
-
-  // Tính toán giảm giá từ Voucher (Giảm tiền hàng hoặc giảm phí ship Freeship)
-  let discountAmount = 0;
-  let freeshipDiscount = 0;
-
-  if (appliedVoucher) {
-    if (appliedVoucher.discountType === 'FREESHIP') {
-      const maxFreeship = appliedVoucher.freeshipMaxAmount || appliedVoucher.discountValue || baseShippingFee;
-      freeshipDiscount = Math.min(baseShippingFee, maxFreeship);
-    } else if (appliedVoucher.discountType === 'FIXED') {
-      discountAmount = Math.min(appliedVoucher.discountValue, subtotal);
-    } else if (appliedVoucher.discountType === 'PERCENT') {
-      const calculated = Math.round((subtotal * appliedVoucher.discountValue) / 100);
-      discountAmount = appliedVoucher.maxDiscountAmount 
-        ? Math.min(calculated, appliedVoucher.maxDiscountAmount) 
-        : calculated;
-      discountAmount = Math.min(discountAmount, subtotal);
-    }
-  }
-
-  const shippingFee = Math.max(0, baseShippingFee - freeshipDiscount);
-  const payableAmount = Math.max(0, subtotal - discountAmount);
-  const taxFee = 0; // Đã bỏ phần thuế VAT theo yêu cầu
-  const finalTotal = payableAmount + shippingFee;
-
-  const currentSelectedAddress = addresses.find(a => a.id === selectedAddressId) || addresses[0];
+  // Chưa chọn (hoặc địa chỉ đã chọn bị xóa) thì dùng địa chỉ mặc định.
+  const currentSelectedAddress = addresses.find(a => a.id === selectedAddressId)
+    ?? addresses.find(a => a.isDefault) ?? addresses[0];
 
   const handleApplyVoucher = (codeParam?: string) => {
     const code = (codeParam || voucherCodeInput).trim().toUpperCase();
@@ -206,14 +141,15 @@ export const CartView: React.FC<CartViewProps> = ({
       return;
     }
 
-    const matched = allVouchers.find(v => v.code.toUpperCase() === code && v.status === 'ACTIVE');
+    const matched = allVouchers.find(v => v.code === code);
     if (!matched) {
       setVoucherError(`Mã "${code}" không hợp lệ hoặc đã hết hạn.`);
       return;
     }
 
-    if (subtotal < matched.minOrderValue) {
-      setVoucherError(`Đơn hàng cần đạt tối thiểu ${formatVND(matched.minOrderValue)} để áp dụng mã này (hiện tại: ${formatVND(subtotal)}).`);
+    const problem = voucherIneligibility(matched, pricingLines);
+    if (problem) {
+      setVoucherError(problem);
       return;
     }
 
@@ -329,8 +265,8 @@ export const CartView: React.FC<CartViewProps> = ({
     setIsAddingNewAddress(false);
   };
 
-  // Tiến hành chốt đơn đặt hàng
-  const handleConfirmOrder = () => {
+  // Tiến hành chốt đơn đặt hàng: server tính lại giá, kiểm tra voucher và giữ hàng trong kho.
+  const handleConfirmOrder = async () => {
     // CHỈ KHI ĐĂNG NHẬP THÌ MỚI ĐẶT ĐƯỢC HÀNG
     if (!currentUser) {
       alert('Vui lòng đăng nhập tài khoản để tiến hành đặt hàng!');
@@ -342,25 +278,44 @@ export const CartView: React.FC<CartViewProps> = ({
       alert('Vui lòng chọn hoặc thêm địa chỉ nhận hàng trước khi thanh toán!');
       return;
     }
+    if (isPlacingOrder) return;
 
-    const order = createBuyerOrder({
-      items: [...items],
-      totalPrice: subtotal,
-      shippingFee: shippingFee,
-      taxFee: taxFee,
-      voucherCode: appliedVoucher ? appliedVoucher.code : undefined,
-      voucherDiscount: (discountAmount + freeshipDiscount) > 0 ? (discountAmount + freeshipDiscount) : undefined,
-      finalPrice: finalTotal,
-      paymentMethod: paymentMethod,
-      shippingAddress: currentSelectedAddress
-    });
+    checkoutIdRef.current ??= crypto.randomUUID();
+    const request: CheckoutRequest = {
+      checkoutId: checkoutIdRef.current,
+      items: items.map(item => ({
+        productId: item.product.id,
+        quantity: item.quantity,
+        ...(item.selectedVariant ? { variant: item.selectedVariant } : {}),
+      })),
+      addressId: currentSelectedAddress.id,
+      paymentMethod,
+      shippingMethod,
+      ...(appliedVoucher && !appliedVoucherProblem ? { voucherCode: appliedVoucher.code } : {}),
+      ...(deliveryNote.trim() ? { note: deliveryNote.trim() } : {}),
+      expectedTotal: finalTotal,
+    };
 
-    setPlacedOrder(order);
-    if (onClearCart) {
-      onClearCart();
+    setIsPlacingOrder(true);
+    try {
+      const orders = await placeOrder(request);
+      checkoutIdRef.current = null;
+      // Giỏ nhiều shop tạo nhiều đơn: màn hình thành công hiển thị gộp.
+      setPlacedOrder({
+        ...orders[0],
+        orderNumber: orders.map(order => order.orderNumber).join(', '),
+        finalPrice: orders.reduce((sum, order) => sum + order.finalPrice, 0),
+      });
+      onClearCart?.();
+      setCheckoutStep('success');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (error) {
+      // Lỗi nghiệp vụ (hết hàng, giá đổi, voucher...) không tạo đơn: lần bấm sau dùng mã đặt hàng mới.
+      if (error instanceof CoreApiError && error.status !== 0 && error.status < 500) checkoutIdRef.current = null;
+      alert(error instanceof Error ? error.message : 'Không đặt được hàng. Vui lòng thử lại.');
+    } finally {
+      setIsPlacingOrder(false);
     }
-    setCheckoutStep('success');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // Render Box Voucher khuyến mãi dùng chung cho cả giỏ hàng & thanh toán
@@ -422,7 +377,7 @@ export const CartView: React.FC<CartViewProps> = ({
             <div className="flex flex-wrap gap-1.5">
               {allVouchers.filter(v => v.status === 'ACTIVE').map(v => (
                 <button
-                  key={v.id}
+                  key={v.code}
                   type="button"
                   onClick={() => handleApplyVoucher(v.code)}
                   className={`px-2 py-1 border rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition active:scale-95 text-left ${
@@ -478,6 +433,9 @@ export const CartView: React.FC<CartViewProps> = ({
               <div className="text-[10px] text-slate-500 line-clamp-1">
                 {appliedVoucher.title} &bull; Đơn tối thiểu: {formatVND(appliedVoucher.minOrderValue)}
               </div>
+              {appliedVoucherProblem && (
+                <div className="text-[10px] text-rose-600 font-semibold">⚠️ {appliedVoucherProblem}</div>
+              )}
             </div>
           </div>
           <button
@@ -913,7 +871,7 @@ export const CartView: React.FC<CartViewProps> = ({
                     </div>
                   ) : (
                     addresses.map((addr) => {
-                      const isSelected = selectedAddressId === addr.id;
+                      const isSelected = currentSelectedAddress?.id === addr.id;
                       return (
                         <div
                           key={addr.id}
@@ -1114,7 +1072,7 @@ export const CartView: React.FC<CartViewProps> = ({
                         <div className="w-36 h-36 bg-white p-2 rounded-xl border-2 border-sky-200 flex flex-col items-center justify-center shrink-0 shadow-xs">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img 
-                            src={`https://img.vietqr.io/image/MB-0988888888-compact2.png?amount=${finalTotal}&addInfo=NEXTSHOP%20DH${Date.now().toString().slice(-6)}&accountName=CONG%20TY%20CP%20NEXTSHOP`}
+                            src={`https://img.vietqr.io/image/MB-0988888888-compact2.png?amount=${finalTotal}&addInfo=NEXTSHOP%20DH${qrPreviewRef}&accountName=CONG%20TY%20CP%20NEXTSHOP`}
                             alt="Mã VietQR Thanh Toán"
                             className="w-full h-full object-contain"
                           />
@@ -1266,7 +1224,7 @@ export const CartView: React.FC<CartViewProps> = ({
                       </div>
                     </div>
                     <span className="font-bold text-rose-700 shrink-0 text-xs">
-                      {formatVND(item.product.price * item.quantity)}
+                      {formatVND(effectiveUnitPrice(item.product) * item.quantity)}
                     </span>
                   </div>
                 ))}
@@ -1285,7 +1243,7 @@ export const CartView: React.FC<CartViewProps> = ({
                   </div>
                 )}
                 <div className="flex justify-between text-slate-600">
-                  <span>Phí ship NextPass:</span>
+                  <span>Phí ship NextPass{pricing.shops.length > 1 ? ` (${pricing.shops.length} shop)` : ''}:</span>
                   <span className={freeshipDiscount > 0 ? "line-through text-slate-400" : "font-semibold text-slate-800"}>
                     {formatVND(baseShippingFee)}
                   </span>
@@ -1305,9 +1263,12 @@ export const CartView: React.FC<CartViewProps> = ({
               {/* Nút bấm ĐẶT HÀNG */}
               <button 
                 onClick={handleConfirmOrder}
-                className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs shadow-md transition cursor-pointer active:scale-95 flex items-center justify-center gap-2"
+                disabled={isPlacingOrder}
+                className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs shadow-md transition cursor-pointer active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60 disabled:cursor-wait"
               >
-                {currentUser ? (
+                {isPlacingOrder ? (
+                  <span>ĐANG ĐẶT HÀNG...</span>
+                ) : currentUser ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 stroke-[3]" />
                     <span>XÁC NHẬN ĐẶT HÀNG ({formatVND(finalTotal)})</span>
@@ -1377,7 +1338,7 @@ export const CartView: React.FC<CartViewProps> = ({
                       {item.product.title}
                     </h2>
                     <span className="font-bold text-base text-rose-700 ml-4 shrink-0">
-                      {formatVND(item.product.price)}
+                      {formatVND(effectiveUnitPrice(item.product))}
                     </span>
                   </div>
 
@@ -1511,7 +1472,7 @@ export const CartView: React.FC<CartViewProps> = ({
                 </div>
               )}
               <div className="flex justify-between text-slate-600">
-                <span>Vận chuyển tiêu chuẩn:</span>
+                <span>Vận chuyển{pricing.shops.length > 1 ? ` (${pricing.shops.length} shop)` : ''}:</span>
                 <span className={freeshipDiscount > 0 ? "line-through text-slate-400" : "font-semibold text-slate-800"}>
                   {formatVND(baseShippingFee)}
                 </span>

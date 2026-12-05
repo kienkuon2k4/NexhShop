@@ -1,6 +1,9 @@
-import type { AddressDto, AddressLabel, ApiError, UserDto } from '@nextshop/contracts';
-import type { ShippingAddress, User } from '@/types';
-import { INITIAL_USERS } from '@/data/demo-accounts';
+import { SHOP_CATEGORY_LABELS } from '@nextshop/contracts';
+import type {
+  AddressDto, AddressLabel, ApiError, BoostDto, FlashSaleRequestDto, OrderDto, ProductDto, ShopDto, UserDto, VoucherDto,
+} from '@nextshop/contracts';
+import type { BuyerOrder, FlashSaleRequest, Product, PromotionCampaign, ShippingAddress, ShopVoucher, User } from '@/types';
+import { formatEventTime } from '@/utils/order-ops';
 
 /** Lỗi từ core API, message đã ở dạng hiển thị được cho người dùng. */
 export class CoreApiError extends Error {
@@ -69,18 +72,132 @@ export const toAddressInput = (address: Omit<ShippingAddress, 'id'>) => ({
   isDefault: address.isDefault,
 });
 
-/**
- * User của core chưa có thông tin gian hàng (module shop làm ở lát sau),
- * nên tạm ghép shopInfo từ dữ liệu demo theo id.
- */
-export function toUiUser(user: UserDto): User {
-  const demo = Object.values(INITIAL_USERS).find(candidate => candidate.id === user.id);
+/** Ngày dd/mm/yyyy theo giờ Việt Nam. */
+export const formatDate = (iso: string) =>
+  new Date(iso).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
+
+/** User của core kèm gian hàng (với người bán) sang kiểu User của giao diện. */
+export function toUiUser(user: UserDto, shop: ShopDto | null = null): User {
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     role: user.role,
     phone: user.phone ?? undefined,
-    shopInfo: demo?.shopInfo,
+    shopInfo: shop ? {
+      shopName: shop.shopName,
+      description: shop.description ?? undefined,
+      category: SHOP_CATEGORY_LABELS[shop.category] ?? shop.category,
+      pickupAddress: shop.pickupAddress ?? undefined,
+      openTime: shop.openTime,
+      closeTime: shop.closeTime,
+      isApproved: true,
+      rating: shop.rating,
+      joinedDate: formatDate(shop.joinedAt),
+    } : undefined,
+  };
+}
+
+/** Sản phẩm từ core đã có đủ trường hiển thị; đánh giá do web ghép sau. */
+export const toUiProduct = (product: ProductDto): Product => product as unknown as Product;
+
+/**
+ * Đơn của core sang kiểu BuyerOrder mà giao diện đang dùng.
+ * Giá của từng dòng là giá lúc đặt; phí ship hiển thị là phí sau khi trừ freeship.
+ */
+export function toUiOrder(order: OrderDto): BuyerOrder {
+  return {
+    id: order.id,
+    orderNumber: order.orderNumber,
+    items: order.items.map(item => ({
+      product: {
+        ...(item.product as unknown as Product),
+        id: item.productId,
+        title: item.title,
+        image: item.image ?? undefined,
+        price: item.unitPrice,
+      },
+      quantity: item.quantity,
+      selectedVariant: item.variant ?? undefined,
+    })),
+    totalPrice: order.subtotal,
+    shippingFee: order.shippingFee - order.shippingDiscount,
+    taxFee: 0,
+    voucherCode: order.voucherCode ?? undefined,
+    commissionRate: order.commissionRate,
+    commissionFee: order.commissionFee,
+    voucherDiscount: order.discount + order.shippingDiscount || undefined,
+    finalPrice: order.total,
+    paymentMethod: order.paymentMethod,
+    shippingAddress: toUiAddress(order.shippingAddress),
+    status: order.status,
+    createdAt: formatEventTime(order.createdAt),
+    placedAt: order.createdAt,
+    deliveryEstimate: order.deliveryEstimate,
+    sellerId: order.sellerId,
+    shopName: order.shopName,
+    note: order.note ?? undefined,
+    events: order.events,
+    returns: order.returns,
+  };
+}
+
+export function toUiVoucher(voucher: VoucherDto): ShopVoucher {
+  return {
+    id: voucher.code,
+    code: voucher.code,
+    title: voucher.title,
+    discountType: voucher.discountType,
+    discountValue: voucher.discountValue,
+    minOrderValue: voucher.minOrderValue,
+    maxDiscountAmount: voucher.maxDiscountAmount ?? undefined,
+    freeshipMaxAmount: voucher.freeshipMaxAmount ?? undefined,
+    usageLimit: voucher.usageLimit,
+    usedCount: voucher.usedCount,
+    startDate: formatDate(voucher.startsAt),
+    endDate: formatDate(voucher.endsAt),
+    status: voucher.status,
+    shopName: voucher.shopName ?? undefined,
+  };
+}
+
+export function toUiFlashSale(request: FlashSaleRequestDto): FlashSaleRequest {
+  return {
+    id: request.id,
+    shopName: request.shopName,
+    productId: request.productId,
+    productTitle: request.productTitle,
+    productImage: request.productImage ?? undefined,
+    slotName: request.slotName,
+    originalPrice: request.originalPrice,
+    discountPercent: request.discountPercent,
+    flashPrice: request.flashPrice,
+    quantityCommitted: request.quantityCommitted,
+    soldCount: request.soldCount,
+    status: request.status,
+    rejectReason: request.rejectReason ?? undefined,
+    sellerId: request.sellerId,
+    createdAt: formatDate(request.createdAt),
+  };
+}
+
+/** Chiến dịch đẩy top; số liệu hiển thị/click chưa được thu thập nên để 0. */
+export function toUiBoost(boost: BoostDto): PromotionCampaign {
+  return {
+    id: boost.productId,
+    productId: boost.productId,
+    productTitle: boost.productTitle,
+    productImage: boost.productImage ?? undefined,
+    type: 'BOOST_TOP',
+    budgetDaily: boost.budgetDaily,
+    spentAmount: 0,
+    impressionsCount: 0,
+    clicksCount: 0,
+    ordersCount: 0,
+    revenue: 0,
+    status: boost.status,
+    startDate: formatDate(boost.startedAt),
+    sellerId: boost.sellerId,
+    shopName: boost.shopName,
   };
 }

@@ -2,9 +2,8 @@
 
 import React, { useState } from 'react';
 import { RotateCcw, Check, X } from 'lucide-react';
-import { formatEventTime, resolveReturn, useOrderOps, type ReturnStatus } from '@/utils/order-ops';
+import { formatEventTime, type ReturnRequest, type ReturnStatus } from '@/utils/order-ops';
 import { formatVND } from '@/utils/format';
-import type { Product } from '@/types';
 
 const STATUS: Record<ReturnStatus, { label: string; cls: string }> = {
   REQUESTED: { label: 'Chờ shop xử lý', cls: 'bg-amber-100 text-amber-900' },
@@ -12,21 +11,26 @@ const STATUS: Record<ReturnStatus, { label: string; cls: string }> = {
   REJECTED: { label: 'Đã từ chối', cls: 'bg-rose-100 text-rose-800' },
 };
 
+/** Yêu cầu trả hàng của các đơn thuộc shop. Duyệt thì server hoàn tiền và nhập lại kho. */
 export const ReturnRequestsPanel: React.FC<{
-  products: Product[];
-  onAdjustStock: (productId: string, delta: number) => boolean;
-}> = ({ products, onAdjustStock }) => {
-  const ops = useOrderOps();
+  returns: ReturnRequest[];
+  onResolve: (returnId: string, approve: boolean, sellerNote?: string) => Promise<void>;
+}> = ({ returns: allReturns, onResolve }) => {
   const [notes, setNotes] = useState<Record<string, string>>({});
-  const ownIds = new Set(products.map(p => p.id));
-  const returns = ops.returns
-    .filter(r => r.items.some(i => ownIds.has(i.productId)))
+  const [busy, setBusy] = useState<string | null>(null);
+  const returns = [...allReturns]
     .sort((a, b) => (a.status === 'REQUESTED' ? 0 : 1) - (b.status === 'REQUESTED' ? 0 : 1) || b.requestedAt.localeCompare(a.requestedAt));
   const pending = returns.filter(r => r.status === 'REQUESTED').length;
 
-  const decide = (id: string, approve: boolean) => {
-    // Chỉ hoàn kho cho sản phẩm thuộc shop này
-    resolveReturn(id, approve, notes[id], (productId, quantity) => ownIds.has(productId) && onAdjustStock(productId, quantity));
+  const decide = async (id: string, approve: boolean) => {
+    setBusy(id);
+    try {
+      await onResolve(id, approve, notes[id]?.trim() || undefined);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Không xử lý được yêu cầu. Vui lòng thử lại.');
+    } finally {
+      setBusy(null);
+    }
   };
 
   return (
@@ -55,7 +59,6 @@ export const ReturnRequestsPanel: React.FC<{
                 {r.items.map(i => (
                   <li key={i.productId}>
                     • {i.title} <strong>x{i.quantity}</strong>
-                    {!ownIds.has(i.productId) && <span className="text-slate-400"> (shop khác)</span>}
                   </li>
                 ))}
               </ul>
@@ -72,10 +75,10 @@ export const ReturnRequestsPanel: React.FC<{
                     placeholder="Ghi chú cho người mua (không bắt buộc)"
                     className="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg"
                   />
-                  <button onClick={() => decide(r.id, true)} className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg flex items-center gap-1 cursor-pointer">
+                  <button onClick={() => decide(r.id, true)} disabled={busy === r.id} className="disabled:opacity-60 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg flex items-center gap-1 cursor-pointer">
                     <Check className="w-3.5 h-3.5" /> Duyệt & hoàn kho
                   </button>
-                  <button onClick={() => decide(r.id, false)} className="px-3 py-1.5 border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold rounded-lg flex items-center gap-1 cursor-pointer">
+                  <button onClick={() => decide(r.id, false)} disabled={busy === r.id} className="disabled:opacity-60 px-3 py-1.5 border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold rounded-lg flex items-center gap-1 cursor-pointer">
                     <X className="w-3.5 h-3.5" /> Từ chối
                   </button>
                 </div>

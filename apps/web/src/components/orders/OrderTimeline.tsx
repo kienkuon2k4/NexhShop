@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { History } from 'lucide-react';
-import { buildTimeline, formatEventTime, useOrderOps, type OrderActor } from '@/utils/order-ops';
+import { buildTimeline, formatEventTime, type OrderActor } from '@/utils/order-ops';
 import type { BuyerOrder } from '@/types';
 
 const ACTOR_LABEL: Record<OrderActor, string> = {
@@ -18,12 +18,14 @@ const DOT: Record<string, string> = {
   danger: 'bg-rose-500 border-rose-500',
 };
 
-export const OrderTimeline: React.FC<{ order: Pick<BuyerOrder, 'id' | 'status' | 'createdAt'>; title?: string }> = ({
+export const OrderTimeline: React.FC<{
+  order: Pick<BuyerOrder, 'status' | 'createdAt' | 'placedAt' | 'events'>;
+  title?: string;
+}> = ({
   order,
   title = 'Dòng thời gian đơn hàng',
 }) => {
-  const ops = useOrderOps();
-  const steps = buildTimeline(order, ops);
+  const steps = buildTimeline(order);
 
   return (
     <div className="bg-white border border-slate-200 rounded-xl p-3.5" data-testid="order-timeline">

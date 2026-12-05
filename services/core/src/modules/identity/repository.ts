@@ -73,6 +73,20 @@ export async function updateProfile(db: Queryable, id: string, patch: { name?: s
   return findUserById(db, id);
 }
 
+/** Đổi vai trò (vd. cấp quyền SELLER khi duyệt shop). Phiên đang mở nhận vai trò mới ở request kế tiếp. */
+export async function setUserRole(db: Queryable, id: string, role: UserRole) {
+  const { rowCount } = await db.query(
+    `UPDATE identity.users SET role = $2, updated_at = now() WHERE id = $1`, [id, role]);
+  if (!rowCount) throw notFound('tài khoản');
+}
+
+export async function findUsersByIds(db: Queryable, ids: string[]): Promise<Map<string, UserDto>> {
+  if (!ids.length) return new Map();
+  const { rows } = await db.query<UserRow>(
+    `SELECT ${USER_COLUMNS} FROM identity.users u ${PRIMARY_EMAIL_JOIN} WHERE u.id = ANY($1)`, [[...new Set(ids)]]);
+  return new Map(rows.map(row => [row.id, toUser(row)]));
+}
+
 // ---------- Sổ địa chỉ ----------
 
 type AddressRow = {
@@ -178,4 +192,36 @@ export async function deleteAddress(db: Db, userId: string, id: string) {
     await ensureDefault(client, userId);
   });
   return listAddresses(db, userId);
+}
+
+/** password_hash của tài khoản tạo qua Google: không phải định dạng scrypt nên không mật khẩu nào khớp. */
+export const NO_PASSWORD = '!no-password';
+
+/**
+ * Tài khoản cho một định danh Google đã xác minh email (và OTP gửi tới email đó):
+ * đã liên kết thì dùng lại; email đã có tài khoản thì liên kết vào tài khoản đó; chưa có thì tạo người mua mới.
+ */
+export async function findOrCreateGoogleUser(db: Db, profile: { subject: string; email: string; name: string }) {
+  const linked = await db.query<{ user_id: string }>(
+    `SELECT user_id FROM identity.oauth_accounts WHERE provider = 'google' AND subject = $1`, [profile.subject]);
+  if (linked.rows[0]) return (await findUserById(db, linked.rows[0].user_id))!;
+
+  const userId = await withTransaction(db, async client => {
+    const existing = await client.query<{ user_id: string }>(
+      `SELECT user_id FROM identity.user_emails WHERE email = $1`, [profile.email]);
+    let id = existing.rows[0]?.user_id;
+    if (!id) {
+      id = `usr-${randomUUID()}`;
+      await client.query(
+        `INSERT INTO identity.users (id, display_name, password_hash, role) VALUES ($1, $2, $3, 'CUSTOMER')`,
+        [id, profile.name, NO_PASSWORD]);
+      await client.query(
+        `INSERT INTO identity.user_emails (email, user_id, is_primary) VALUES ($1, $2, true)`, [profile.email, id]);
+    }
+    await client.query(`
+      INSERT INTO identity.oauth_accounts (provider, subject, user_id, email) VALUES ('google', $1, $2, $3)
+      ON CONFLICT (provider, subject) DO NOTHING`, [profile.subject, id, profile.email]);
+    return id;
+  });
+  return (await findUserById(db, userId))!;
 }

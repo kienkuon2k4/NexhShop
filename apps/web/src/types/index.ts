@@ -1,4 +1,8 @@
+import type { OrderEventDto, ReturnDto } from '@nextshop/contracts';
+
 export type UserRole = 'CUSTOMER' | 'SELLER' | 'ADMIN';
+
+export type OrderStatus = 'PENDING' | 'PACKING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
 
 export interface ShippingAddress {
   id: string;
@@ -21,12 +25,24 @@ export interface BuyerOrder {
   taxFee?: number;
   voucherDiscount?: number;
   voucherCode?: string;
+  /** Phí sàn (%) chốt lúc đặt và số tiền phí sàn của đơn. */
+  commissionRate?: number;
+  commissionFee?: number;
   finalPrice: number;
   paymentMethod: 'COD' | 'VIETQR' | 'CARD';
   shippingAddress: ShippingAddress;
-  status: 'PENDING' | 'PACKING' | 'SHIPPED' | 'DELIVERED';
+  status: OrderStatus;
+  /** Chuỗi thời gian đã định dạng để hiển thị. */
   createdAt: string;
   deliveryEstimate: string;
+  // Các trường do core API trả về (mỗi đơn thuộc một shop).
+  sellerId?: string;
+  shopName?: string;
+  /** Thời điểm đặt dạng ISO. */
+  placedAt?: string;
+  note?: string;
+  events?: OrderEventDto[];
+  returns?: ReturnDto[];
 }
 
 export interface User {
@@ -53,6 +69,8 @@ export interface User {
 
 export interface ProductReview {
   id: string;
+  /** Người viết (có khi lấy từ core), để biết người dùng hiện tại đã đánh giá chưa. */
+  userId?: string;
   userName: string;
   userEmail?: string;
   rating: number;
@@ -82,6 +100,8 @@ export interface Product {
   shopeeMall?: boolean;
   inStock: boolean;
   stockQuantity?: number;
+  /** Ngưỡng cảnh báo tồn kho thấp do người bán đặt. */
+  lowStockThreshold?: number;
   deliveryTime: string;
   bulletPoints: string[];
   specifications?: { label: string; value: string }[];
@@ -98,6 +118,8 @@ export interface Product {
   isFlashSale?: boolean;
   flashSalePrice?: number;
   flashSaleSlot?: string;
+  /** Số suất giá flash sale còn lại (không có: không giới hạn). */
+  flashSaleRemaining?: number;
 }
 
 export interface ShopVoucher {
@@ -129,7 +151,10 @@ export interface FlashSaleRequest {
   flashPrice: number;
   quantityCommitted: number;
   soldCount: number;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  /** ENDED: đã bán hết suất hoặc quản trị viên dừng. */
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'ENDED';
+  rejectReason?: string;
+  sellerId?: string;
   createdAt: string;
 }
 
@@ -149,6 +174,8 @@ export interface PromotionCampaign {
   startDate: string;
   flashSaleSlot?: string;
   flashSalePrice?: number;
+  sellerId?: string;
+  shopName?: string;
 }
 
 export interface CartItem {
@@ -174,7 +201,7 @@ export interface SellerOrder {
   shippingFee?: number;
   taxFee?: number;
   finalPrice?: number;
-  status: 'PENDING' | 'PACKING' | 'SHIPPED' | 'DELIVERED';
+  status: OrderStatus;
   orderDate: string;
   paymentMethod?: 'COD' | 'VIETQR' | 'CARD';
   paymentStatus?: 'PAID' | 'UNPAID';

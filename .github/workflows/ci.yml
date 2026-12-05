@@ -67,7 +67,12 @@ jobs:
             sleep 2
           done
           curl -sf -o /dev/null http://127.0.0.1:3000/
-          curl -sf -o /dev/null "http://127.0.0.1:3000/xac-minh-google?status=wait"
+          for page in /san-pham/noi-chien-khong-dau-philips-6-5l /gio-hang /tai-khoan /kenh-nguoi-ban /quan-tri \
+            "/xac-minh-google?status=wait"; do curl -sf -o /dev/null "http://127.0.0.1:3000$page"; done
+          # Link cũ /?view=... chuyển sang trang mới.
+          curl -s -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:3000/?view=cart" | grep -q '/gio-hang'
+          # Core chạy production, chưa cấu hình Google: không có chế độ demo, chuyển về trang báo chưa cấu hình.
+          curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:3000/api/v1/auth/google/start | grep -q 'xac-minh-google?status=config'
           test "$(docker compose ps order-worker --format '{{.State}}')" = running
           # Web chuyển /api/v1 sang core; đăng nhập tài khoản demo và dùng lại cookie phiên.
           curl -sf http://127.0.0.1:3000/api/v1/health
@@ -75,6 +80,26 @@ jobs:
           curl -sf -c jar.txt -H 'content-type: application/json' \
             -d '{"email":"customer@nextshop.vn","password":"123456"}' http://127.0.0.1:3000/api/v1/auth/login
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/auth/me | grep -q usr-cust-01
+          # Danh mục từ core và đặt hàng: server tính giá, tách đơn theo shop.
+          test "$(curl -sf http://127.0.0.1:3000/api/v1/catalog/products | grep -o '"id":"' | wc -l)" -ge 40
+          curl -sf -b jar.txt -H 'content-type: application/json' \
+            -d "{\"checkoutId\":\"$(cat /proc/sys/kernel/random/uuid)\",\"addressId\":\"addr-01\",\"paymentMethod\":\"COD\",\"items\":[{\"productId\":\"shopee-philips-hd9280\",\"quantity\":1}]}" \
+            http://127.0.0.1:3000/api/v1/orders/checkout | grep -q '"status":"PENDING"'
+          curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/me/orders | grep -q 'NX-'
+          # Gian hàng: hồ sơ demo chờ duyệt, quản trị viên duyệt thì người mua thành SELLER.
+          curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/me/shop-applications | grep -q '"status":"PENDING"'
+          curl -sf -c admin.txt -H 'content-type: application/json' \
+            -d '{"email":"admin@nextshop.vn","password":"123456"}' http://127.0.0.1:3000/api/v1/auth/login
+          curl -sf -b admin.txt -X POST http://127.0.0.1:3000/api/v1/admin/shop-applications/req-01/approve | grep -q APPROVED
+          curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/auth/me | grep -q '"role":"SELLER"'
+          # Flash sale demo chờ duyệt; duyệt xong sản phẩm có giá flash sale.
+          FS_ID=$(curl -sf -b admin.txt http://127.0.0.1:3000/api/v1/admin/flash-sales | grep -o '"id":"fs-[^"]*"' | head -1 | cut -d'"' -f4)
+          curl -sf -b admin.txt -X POST "http://127.0.0.1:3000/api/v1/admin/flash-sales/$FS_ID/approve" | grep -q '"status":"APPROVED"'
+          curl -sf http://127.0.0.1:3000/api/v1/finance/commission | grep -q '"rate":8'
+          # Chat hỗ trợ: phải đăng nhập, mỗi người chỉ thấy hội thoại của mình.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/v1/support/conversation)" = 401
+          curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/support/conversation | grep -q 'customer@nextshop.vn'
+          curl -sf -b admin.txt http://127.0.0.1:3000/api/v1/admin/moderation | grep -q '"entries"'
       - name: Logs khi lỗi
         if: failure()
         run: docker compose --profile app logs --tail 100

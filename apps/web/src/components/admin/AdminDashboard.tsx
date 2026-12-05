@@ -45,6 +45,12 @@ import {
   Zap
 } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useCoreOrders } from '@/lib/use-core-orders';
+import { coreApi, formatDate, toUiFlashSale } from '@/lib/core-api';
+import { useCoreResource } from '@/lib/use-core-resource';
+import {
+  DEFAULT_COMMISSION_RATE, SHOP_CATEGORY_LABELS, type BoostDto, type FlashSaleRequestDto, type ShopDto,
+} from '@nextshop/contracts';
 import { useChat } from '@/context/ChatContext';
 import { Product, FlashSaleRequest } from '@/types';
 import { formatVND } from '@/utils/format';
@@ -56,7 +62,8 @@ interface AdminDashboardProps {
   initialTab?: 'pending' | 'active_shops' | 'analytics' | 'live_chat' | 'moderation' | 'flash_sales';
   onTabChange?: (tab: 'pending' | 'active_shops' | 'analytics' | 'live_chat' | 'moderation' | 'flash_sales') => void;
   products?: Product[];
-  onUpdateProduct?: (product: Product) => void;
+  /** Gọi sau khi duyệt/dừng flash sale để tải lại danh mục (giá flash sale do core đặt). */
+  onCatalogChanged?: () => void;
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
@@ -66,20 +73,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   initialTab = 'pending',
   onTabChange,
   products = [],
-  onUpdateProduct
+  onCatalogChanged
 }) => {
-  const { currentUser, pendingShops, approveShop, rejectShop, buyerOrders } = useAuth();
-  const { conversations, sendMessageFromAdmin, markConversationAsReadByAdmin, resetAllConversationsToDefault } = useChat();
+  const { currentUser, pendingShops, approveShop, rejectShop } = useAuth();
+  // Đơn toàn sàn để thống kê doanh thu và hoa hồng theo shop.
+  const { orders: buyerOrders } = useCoreOrders(currentUser?.role === 'ADMIN' ? '/admin/orders' : null);
+  const { conversations, sendMessageFromAdmin, markConversationAsReadByAdmin } = useChat();
 
   const [activeTab, setActiveTab] = useState(initialTab);
   const [notification, setNotification] = useState<string | null>(null);
 
-  // Đồng bộ tab từ ngoài truyền vào
-  useEffect(() => {
-    if (initialTab && initialTab !== activeTab) {
-      setActiveTab(initialTab);
-    }
-  }, [initialTab]);
+  // Đồng bộ tab từ ngoài truyền vào (điều chỉnh ngay khi render, không qua effect)
+  const [syncedInitialTab, setSyncedInitialTab] = useState(initialTab);
+  if (initialTab !== syncedInitialTab) {
+    setSyncedInitialTab(initialTab);
+    if (initialTab) setActiveTab(initialTab);
+  }
 
   // Báo cho cha biết khi đổi tab
   useEffect(() => {
@@ -94,214 +103,98 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [adminReplyText, setAdminReplyText] = useState('');
   const [chatSearch, setChatSearch] = useState('');
 
-  // Điều khiển Tỷ Lệ % Phí Sàn (Platform Commission Rate %)
-  const [platformCommissionRate, setPlatformCommissionRate] = useState<number>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('nextshop_platform_commission_rate');
-        if (saved) {
-          const val = parseFloat(saved);
-          if (!isNaN(val) && val >= 0 && val <= 50) return val;
-        }
-      } catch {}
-    }
-    return 8.0; // Mặc định 8.0%
-  });
+  const isAdmin = currentUser?.role === 'ADMIN';
+
+  // Tỷ lệ % phí sàn lưu trên core; mỗi đơn chốt tỉ lệ lúc đặt, đổi tỉ lệ chỉ áp cho đơn mới.
+  const { data: platformCommissionRate, refresh: refreshCommissionRate } = useCoreResource<number>(
+    isAdmin ? '/finance/commission' : null, (data: { rate: number }) => data.rate, DEFAULT_COMMISSION_RATE, 60_000);
 
   const [inputCommissionRate, setInputCommissionRate] = useState<string>('8.0');
   const [rateSavedNotice, setRateSavedNotice] = useState(false);
 
-  useEffect(() => {
+  // Tỉ lệ trên server đổi (tải xong, quản trị viên khác sửa) thì ô nhập hiện giá trị mới.
+  const [syncedCommissionRate, setSyncedCommissionRate] = useState<number | null>(null);
+  if (platformCommissionRate !== syncedCommissionRate) {
+    setSyncedCommissionRate(platformCommissionRate);
     setInputCommissionRate(platformCommissionRate.toString());
-  }, [platformCommissionRate]);
+  }
 
-  const handleUpdateCommissionRate = (newRate: number) => {
+  const handleUpdateCommissionRate = async (newRate: number) => {
     const clamped = Math.max(0, Math.min(50, Math.round(newRate * 10) / 10));
-    setPlatformCommissionRate(clamped);
-    setInputCommissionRate(clamped.toString());
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem('nextshop_platform_commission_rate', clamped.toString());
-      } catch {}
+    try {
+      await coreApi('/admin/finance/commission', { method: 'PUT', body: { rate: clamped } });
+      await refreshCommissionRate();
+    } catch (error) {
+      setInputCommissionRate(platformCommissionRate.toString());
+      setNotification(error instanceof Error ? error.message : 'Không cập nhật được phí sàn.');
+      return;
     }
     setRateSavedNotice(true);
     setTimeout(() => setRateSavedNotice(false), 3000);
   };
 
-  // Quản lý xét duyệt Flash Sale Sàn
-  const [flashSaleRequests, setFlashSaleRequests] = useState<FlashSaleRequest[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('nextshop_flash_sale_requests');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        }
-      } catch {}
-    }
-    if (products && products.length > 0) {
-      return [
-        {
-          id: `fs-req-${products[0].id}`,
-          shopName: products[0].brand || 'Gia Dụng Thông Minh Việt',
-          productId: products[0].id,
-          productTitle: products[0].title,
-          productImage: products[0].image || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80',
-          slotName: '⚡ Flash Sale Giờ Vàng 12:00 - 14:00 (Hôm nay)',
-          originalPrice: products[0].price,
-          discountPercent: 20,
-          flashPrice: Math.round(products[0].price * 0.8),
-          quantityCommitted: 20,
-          soldCount: 0,
-          status: 'PENDING',
-          createdAt: new Date().toLocaleDateString('vi-VN')
-        }
-      ];
-    }
-    return [];
-  });
+  // Quản lý xét duyệt Flash Sale Sàn (core); duyệt thì core đặt giá flash sale cho sản phẩm.
+  const { data: flashSaleRequests, refresh: refreshFlashSales } = useCoreResource<FlashSaleRequest[]>(
+    isAdmin ? '/admin/flash-sales' : null,
+    (data: { flashSales: FlashSaleRequestDto[] }) => data.flashSales.map(toUiFlashSale), []);
   const [fsFilterStatus, setFsFilterStatus] = useState<'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED'>('ALL');
 
-  // Lắng nghe cập nhật flash sale requests từ localStorage
-  useEffect(() => {
-    const handleSyncFs = () => {
-      try {
-        const saved = localStorage.getItem('nextshop_flash_sale_requests');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            setFlashSaleRequests(parsed);
-          }
-        }
-      } catch {}
-    };
-
-    handleSyncFs();
-    window.addEventListener('storage', handleSyncFs);
-    return () => window.removeEventListener('storage', handleSyncFs);
-  }, []);
-
   const pendingFsCount = flashSaleRequests.filter(r => r.status === 'PENDING').length;
-  const approvedFsCount = flashSaleRequests.filter(r => r.status === 'APPROVED').length;
+  const approvedFsCount = flashSaleRequests.filter(r => r.status === 'APPROVED' || r.status === 'ENDED').length;
   const rejectedFsCount = flashSaleRequests.filter(r => r.status === 'REJECTED').length;
 
-  const handleApproveFlashSale = (reqId: string) => {
+  const decideFlashSale = async (reqId: string, action: 'approve' | 'reject' | 'end', success: (r: FlashSaleRequest) => string) => {
     const target = flashSaleRequests.find(r => r.id === reqId);
     if (!target) return;
-
-    const updated = flashSaleRequests.map(r => r.id === reqId ? { ...r, status: 'APPROVED' as const } : r);
-    setFlashSaleRequests(updated);
-    try {
-      localStorage.setItem('nextshop_flash_sale_requests', JSON.stringify(updated));
-    } catch {}
-
-    const matchedProduct = products.find(p => p.id === target.productId);
-    if (matchedProduct && onUpdateProduct) {
-      onUpdateProduct({
-        ...matchedProduct,
-        isFlashSale: true,
-        flashSalePrice: target.flashPrice,
-        flashSaleSlot: target.slotName
-      });
+    let body: { reason?: string } | undefined;
+    if (action === 'reject') {
+      const reason = window.prompt(`Lý do từ chối flash sale "${target.productTitle}" (không bắt buộc):`);
+      if (reason === null) return;
+      body = { reason: reason.trim() || undefined };
     }
-
-    setNotification(`Đã duyệt sản phẩm "${target.productTitle}" của gian hàng "${target.shopName}" tham gia Flash Sale (-${target.discountPercent}%)!`);
+    try {
+      await coreApi(`/admin/flash-sales/${encodeURIComponent(reqId)}/${action}`, { method: 'POST', body });
+      await refreshFlashSales();
+      onCatalogChanged?.();
+      setNotification(success(target));
+    } catch (error) {
+      setNotification(error instanceof Error ? error.message : 'Không xử lý được yêu cầu flash sale.');
+    }
   };
 
-  const handleRejectFlashSale = (reqId: string) => {
-    const target = flashSaleRequests.find(r => r.id === reqId);
-    if (!target) return;
+  const handleApproveFlashSale = (reqId: string) => decideFlashSale(reqId, 'approve',
+    target => `Đã duyệt sản phẩm "${target.productTitle}" của gian hàng "${target.shopName}" tham gia Flash Sale (-${target.discountPercent}%)!`);
+  const handleRejectFlashSale = (reqId: string) => decideFlashSale(reqId, 'reject',
+    target => `Đã từ chối yêu cầu Flash Sale cho sản phẩm "${target.productTitle}".`);
+  const handleEndFlashSale = (reqId: string) => decideFlashSale(reqId, 'end',
+    target => `Đã dừng Flash Sale của sản phẩm "${target.productTitle}"; sản phẩm về giá thường.`);
 
-    const updated = flashSaleRequests.map(r => r.id === reqId ? { ...r, status: 'REJECTED' as const } : r);
-    setFlashSaleRequests(updated);
-    try {
-      localStorage.setItem('nextshop_flash_sale_requests', JSON.stringify(updated));
-    } catch {}
+  // Chiến dịch đẩy top của mọi shop (tính phí quảng cáo).
+  const { data: boosts } = useCoreResource<BoostDto[]>(
+    isAdmin ? '/admin/boosts' : null, (data: { boosts: BoostDto[] }) => data.boosts, [], 30_000);
 
-    const matchedProduct = products.find(p => p.id === target.productId);
-    if (matchedProduct && onUpdateProduct && matchedProduct.isFlashSale) {
-      onUpdateProduct({
-        ...matchedProduct,
-        isFlashSale: false,
-        flashSalePrice: undefined,
-        flashSaleSlot: undefined
-      });
-    }
+  // Danh sách gian hàng đang hoạt động từ core; tải lại khi danh sách hồ sơ thay đổi (vừa duyệt shop mới).
+  const [activeShops, setActiveShops] = useState<ShopDto[]>([]);
+  const approvedApplicationCount = pendingShops.filter(s => s.status === 'APPROVED').length;
+  useEffect(() => {
+    if (currentUser?.role !== 'ADMIN') return;
+    let active = true;
+    coreApi<{ shops: ShopDto[] }>('/admin/shops')
+      .then(({ shops }) => { if (active) setActiveShops(shops); })
+      .catch(error => console.warn('Không tải được danh sách gian hàng:', error));
+    return () => { active = false; };
+  }, [currentUser?.role, approvedApplicationCount]);
 
-    setNotification(`Đã từ chối yêu cầu Flash Sale cho sản phẩm "${target.productTitle}".`);
-  };
-
-  // Danh sách các shop đang hoạt động (4 gian hàng chính thức + các shop được Admin phê duyệt)
-  const allActiveShops = React.useMemo(() => {
-    const baseline = [
-      {
-        id: 'shop-01',
-        name: 'Gia Dụng Thông Minh Việt',
-        owner: 'Nguyễn Văn Hùng (seller@nextshop.vn)',
-        category: 'Gia Dụng & Bếp',
-        phone: '0988 123 456',
-        joinDate: '10/11/2026',
-        isMall: true,
-        sellerId: 'usr-seller-01'
-      },
-      {
-        id: 'shop-02',
-        name: 'NextStreet Fashion Official',
-        owner: 'Lê Minh Tuấn (fashion@nextshop.vn)',
-        category: 'Thời Trang & Sneaker',
-        phone: '0933 666 888',
-        joinDate: '12/11/2026',
-        isMall: true,
-        sellerId: 'usr-seller-02'
-      },
-      {
-        id: 'shop-03',
-        name: 'TechZone Phụ Kiện & Điện Tử',
-        owner: 'Trần Quang Huy (tech@nextshop.vn)',
-        category: 'Điện Tử & Thiết Bị Số',
-        phone: '0977 111 222',
-        joinDate: '15/11/2026',
-        isMall: true,
-        sellerId: 'usr-seller-03'
-      },
-      {
-        id: 'shop-04',
-        name: 'NextTravel Balo & Tiện Ích',
-        owner: 'Hoàng Bích Phương (travel@nextshop.vn)',
-        category: 'Balo, Túi Xách & Phụ Kiện',
-        phone: '0944 555 333',
-        joinDate: '18/11/2026',
-        isMall: false,
-        sellerId: 'usr-seller-04'
-      }
-    ];
-
-    // Thêm các shop đã được Admin phê duyệt từ danh sách yêu cầu
-    const approvedFromRequests = (pendingShops || [])
-      .filter(req => req.status === 'APPROVED')
-      .map(req => ({
-        id: req.id,
-        name: req.shopName,
-        owner: `${req.userEmail}`,
-        category: req.category === 'giadung' ? 'Gia Dụng & Bếp' :
-                  req.category === 'thoitrang' ? 'Thời Trang & Sneaker' :
-                  req.category === 'dientu' ? 'Điện Tử & Thiết Bị Số' : 'Balo & Tiện Ích',
-        phone: req.phone,
-        joinDate: req.createdAt || 'Hôm nay',
-        isMall: false,
-        sellerId: req.id
-      }));
-
-    const map = new Map<string, typeof baseline[0]>();
-    baseline.forEach(s => map.set(s.name, s));
-    approvedFromRequests.forEach(s => {
-      if (!map.has(s.name)) {
-        map.set(s.name, s);
-      }
-    });
-
-    return Array.from(map.values());
-  }, [pendingShops]);
+  const allActiveShops = React.useMemo(() => activeShops.map(shop => ({
+    id: shop.sellerId,
+    name: shop.shopName,
+    owner: shop.owner ? `${shop.owner.name} (${shop.owner.email})` : shop.sellerId,
+    category: SHOP_CATEGORY_LABELS[shop.category] ?? shop.category,
+    phone: shop.phone ?? '',
+    joinDate: formatDate(shop.joinedAt),
+    isMall: shop.isMall,
+    sellerId: shop.sellerId,
+  })), [activeShops]);
 
   // Thống kê tài chính chi tiết từng shop (GMV, Phí sàn, Phí quảng cáo, Thực nhận)
   const shopsFinancialList = React.useMemo(() => {
@@ -314,58 +207,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const shopProductIds = new Set(shopProducts.map(p => p.id));
 
       let totalGMV = 0;
+      let commissionFee = 0;
       let orderCount = 0;
       let itemsSoldCount = 0;
-      let hasDelivered = false;
       let hasPending = false;
 
+      // Mỗi đơn từ core thuộc đúng một shop và đã chốt phí sàn lúc đặt.
       (buyerOrders || []).forEach(bo => {
-        const matchingItems = bo.items.filter(it => 
-          shopProductIds.has(it.product.id) ||
-          (it.product.shopName && it.product.shopName === shop.name) ||
-          (it.product.sellerId && it.product.sellerId === shop.sellerId) ||
-          (!it.product.shopName && !it.product.sellerId && it.product.brand === shop.name)
-        );
-
-        if (matchingItems.length > 0) {
-          orderCount += 1;
-          const orderShopTotal = matchingItems.reduce((sum, it) => {
-            itemsSoldCount += it.quantity;
-            return sum + (it.product.price * it.quantity);
-          }, 0);
-          totalGMV += orderShopTotal;
-
-          if (bo.status === 'DELIVERED') {
-            hasDelivered = true;
-          } else {
-            hasPending = true;
-          }
-        }
+        if (bo.status === 'CANCELLED' || bo.sellerId !== shop.sellerId) return;
+        orderCount += 1;
+        itemsSoldCount += bo.items.reduce((sum, it) => sum + it.quantity, 0);
+        totalGMV += bo.totalPrice;
+        commissionFee += bo.commissionFee ?? Math.round(bo.totalPrice * (platformCommissionRate / 100));
+        if (bo.status !== 'DELIVERED') hasPending = true;
       });
 
-      // Phí sàn thu từ shop theo tỷ lệ %
-      const commissionFee = Math.round(totalGMV * (platformCommissionRate / 100));
-
       // Phí dịch vụ quảng cáo sàn thu từ shop:
-      // 1. Phí Đẩy Top (Boost Ads): Đọc từ localStorage nếu có, mặc định 50.000₫ nếu shop có sản phẩm
-      let boostFee = 0;
-      if (typeof window !== 'undefined') {
-        try {
-          const savedBoost = localStorage.getItem(`nextshop_seller_boost_${encodeURIComponent(shop.name)}`);
-          if (savedBoost) {
-            const parsed = JSON.parse(savedBoost);
-            if (Array.isArray(parsed)) {
-              boostFee = parsed.filter((c: any) => c.status === 'ACTIVE').reduce((sum: number, c: any) => sum + (c.spentAmount || c.budgetDaily || 50000), 0);
-            }
-          }
-        } catch {}
-      }
-      if (boostFee === 0 && shopProducts.length > 0) {
-        boostFee = 50000;
-      }
+      // 1. Phí Đẩy Top: tổng ngân sách ngày của các chiến dịch đang chạy
+      const boostFee = boosts
+        .filter(b => b.sellerId === shop.sellerId && b.status === 'ACTIVE')
+        .reduce((sum, b) => sum + b.budgetDaily, 0);
 
-      // 2. Phí Flash Sale Giờ Vàng: 100.000₫/slot
-      const flashSaleFee = shopProducts.length > 0 ? 100000 : 0;
+      // 2. Phí Flash Sale Giờ Vàng: 100.000₫ cho mỗi lượt flash sale đã được duyệt
+      const flashSaleFee = 100000 * flashSaleRequests
+        .filter(r => r.sellerId === shop.sellerId && (r.status === 'APPROVED' || r.status === 'ENDED')).length;
 
       // 3. Phí Gian Hàng NextMall Đối Tác: 200.000₫/tháng
       const mallFee = shop.isMall ? 200000 : 0;
@@ -397,7 +262,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         settlementStatus
       };
     });
-  }, [allActiveShops, products, buyerOrders, platformCommissionRate]);
+  }, [allActiveShops, products, buyerOrders, platformCommissionRate, boosts, flashSaleRequests]);
 
   // Tổng hợp chỉ số tài chính toàn sàn (Platform Totals)
   const platformTotals = React.useMemo(() => {
@@ -493,16 +358,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const handleApprove = (reqId: string, shopName: string) => {
-    approveShop(reqId);
-    setNotification(`Đã PHÊ DUYỆT thành công gian hàng "${shopName}"! Quyền tài khoản đã được cấp thành SELLER.`);
-    setTimeout(() => setNotification(null), 5000);
+  const [decidingShopId, setDecidingShopId] = useState<string | null>(null);
+  const decideShop = async (reqId: string, run: () => Promise<void>, success: string) => {
+    if (decidingShopId) return;
+    setDecidingShopId(reqId);
+    try {
+      await run();
+      setNotification(success);
+    } catch (error) {
+      setNotification(error instanceof Error ? error.message : 'Không xử lý được hồ sơ. Vui lòng thử lại.');
+    } finally {
+      setDecidingShopId(null);
+      setTimeout(() => setNotification(null), 5000);
+    }
   };
 
+  const handleApprove = (reqId: string, shopName: string) => decideShop(reqId, () => approveShop(reqId),
+    `Đã PHÊ DUYỆT thành công gian hàng "${shopName}"! Quyền tài khoản đã được cấp thành SELLER.`);
+
   const handleReject = (reqId: string, shopName: string) => {
-    rejectShop(reqId);
-    setNotification(`Đã TỪ CHỐI hồ sơ gian hàng "${shopName}".`);
-    setTimeout(() => setNotification(null), 5000);
+    const reason = window.prompt(`Lý do từ chối hồ sơ "${shopName}" (không bắt buộc):`);
+    if (reason === null) return;
+    return decideShop(reqId, () => rejectShop(reqId, reason.trim() || undefined), `Đã TỪ CHỐI hồ sơ gian hàng "${shopName}".`);
   };
 
   const pendingCount = pendingShops.filter(s => s.status === 'PENDING').length;
@@ -523,13 +400,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   });
 
   // Tự động chọn cuộc hội thoại hợp lệ nếu chưa chọn hoặc id bị mất
-  useEffect(() => {
-    if (!selectedConversationId && conversations.length > 0) {
-      setSelectedConversationId(conversations[0].id);
-    } else if (selectedConversationId && !conversations.some(c => c.id === selectedConversationId) && conversations.length > 0) {
-      setSelectedConversationId(conversations[0].id);
-    }
-  }, [conversations, selectedConversationId]);
+  if (conversations.length > 0 && !conversations.some(c => c.id === selectedConversationId)) {
+    setSelectedConversationId(conversations[0].id);
+  }
 
   const activeSelectedConv = conversations.find(c => c.id === selectedConversationId) || conversations[0];
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -832,6 +705,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <span className="text-[10px] text-slate-400">Mã đơn: {req.id} • {req.createdAt}</span>
                         </div>
 
+                        {req.status === 'REJECTED' && req.rejectReason && (
+                          <div className="text-[11px] text-rose-700">Lý do từ chối: {req.rejectReason}</div>
+                        )}
+
                         {req.description && (
                           <div className="text-[11px] text-slate-700 bg-amber-50/50 p-2 rounded-lg border border-amber-200/60 leading-relaxed">
                             <span className="text-amber-900 font-bold">Mô tả shop:</span> {req.description}
@@ -841,7 +718,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[11px] text-slate-600">
                           <div>
                             <span className="text-slate-400 block text-[10px]">Tài khoản nộp đơn:</span>
-                            <strong className="text-slate-800">{req.userEmail}</strong>
+                            <strong className="text-slate-800">{req.userName ? `${req.userName} (${req.userEmail})` : req.userEmail}</strong>
                           </div>
                           <div>
                             <span className="text-slate-400 block text-[10px]">Ngành hàng:</span>
@@ -884,7 +761,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <>
                             <button
                               onClick={() => handleApprove(req.id, req.shopName)}
-                              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-sm transition cursor-pointer flex items-center gap-1.5"
+                              disabled={decidingShopId === req.id}
+                              className="disabled:opacity-60 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-sm transition cursor-pointer flex items-center gap-1.5"
                             >
                               <Check className="w-3.5 h-3.5 stroke-[3]" />
                               <span>Phê Duyệt Gian Hàng</span>
@@ -892,7 +770,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                             <button
                               onClick={() => handleReject(req.id, req.shopName)}
-                              className="px-3 py-2 rounded-xl bg-slate-200 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-bold text-xs transition cursor-pointer flex items-center gap-1"
+                              disabled={decidingShopId === req.id}
+                              className="disabled:opacity-60 px-3 py-2 rounded-xl bg-slate-200 hover:bg-rose-100 text-slate-700 hover:text-rose-700 font-bold text-xs transition cursor-pointer flex items-center gap-1"
                             >
                               <X className="w-3.5 h-3.5" />
                               <span>Từ Chối</span>
@@ -1817,6 +1696,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             {(() => {
               const filteredList = flashSaleRequests.filter(r => {
                 if (fsFilterStatus === 'ALL') return true;
+                if (fsFilterStatus === 'APPROVED') return r.status === 'APPROVED' || r.status === 'ENDED';
                 return r.status === fsFilterStatus;
               });
 
@@ -1899,6 +1779,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 <span>Bị Từ Chối</span>
                               </span>
                             )}
+                            {req.status === 'ENDED' && (
+                              <span className="px-2.5 py-1 rounded-full font-bold text-[10px] bg-slate-100 text-slate-600 border border-slate-300 inline-flex items-center gap-1">
+                                <span>Đã kết thúc ({req.soldCount}/{req.quantityCommitted} suất)</span>
+                              </span>
+                            )}
                           </td>
                           <td className="p-3.5 text-center">
                             {req.status === 'PENDING' && (
@@ -1923,19 +1808,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             )}
                             {req.status === 'APPROVED' && (
                               <button
-                                onClick={() => handleRejectFlashSale(req.id)}
+                                onClick={() => handleEndFlashSale(req.id)}
                                 className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-bold text-[10px] transition cursor-pointer"
                               >
                                 Hủy Kích Hoạt
                               </button>
                             )}
-                            {req.status === 'REJECTED' && (
-                              <button
-                                onClick={() => handleApproveFlashSale(req.id)}
-                                className="px-2.5 py-1 rounded-lg border border-emerald-300 text-emerald-700 hover:bg-emerald-50 font-bold text-[10px] transition cursor-pointer"
-                              >
-                                Duyệt Lại
-                              </button>
+                            {req.status === 'REJECTED' && req.rejectReason && (
+                              <span className="text-[10px] text-rose-700">Lý do: {req.rejectReason}</span>
                             )}
                           </td>
                         </tr>

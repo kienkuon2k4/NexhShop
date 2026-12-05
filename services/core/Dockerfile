@@ -11,6 +11,8 @@ COPY packages/contracts/package.json packages/contracts/
 RUN npm ci --omit=dev --workspace @nextshop/core
 COPY packages/contracts packages/contracts
 COPY services/core services/core
+# Dữ liệu demo cho src/scripts/seed-demo.ts (danh mục sản phẩm vẫn khai báo trong web).
+COPY apps/web/src/data apps/web/src/data
 USER node
 WORKDIR /app/services/core
 EXPOSE 4000

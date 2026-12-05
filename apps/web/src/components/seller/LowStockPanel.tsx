@@ -2,25 +2,33 @@
 
 import React, { useState } from 'react';
 import { AlertTriangle, PackagePlus } from 'lucide-react';
-import { lowStockItems, setLowStockThreshold, useOrderOps } from '@/utils/order-ops';
+import { lowStockItems } from '@/utils/order-ops';
 import type { Product } from '@/types';
 
 export const LowStockPanel: React.FC<{
   products: Product[];
-  onAdjustStock: (productId: string, delta: number) => boolean;
-}> = ({ products, onAdjustStock }) => {
-  const ops = useOrderOps();
-  const items = lowStockItems(products, ops);
+  onAdjustStock: (productId: string, delta: number) => Promise<boolean>;
+  onSetThreshold: (productId: string, threshold: number) => Promise<void>;
+}> = ({ products, onAdjustStock, onSetThreshold }) => {
+  const items = lowStockItems(products);
   const [amounts, setAmounts] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
 
-  const receive = (productId: string, title: string, suggested: number) => {
+  const saveThreshold = (productId: string, current: number, raw: string) => {
+    const threshold = Math.floor(Number(raw));
+    if (!Number.isSafeInteger(threshold) || threshold < 0 || threshold === current) return;
+    onSetThreshold(productId, threshold).catch(error => {
+      setMessage(error instanceof Error ? error.message : 'Không lưu được ngưỡng cảnh báo.');
+    });
+  };
+
+  const receive = async (productId: string, title: string, suggested: number) => {
     const qty = Number(amounts[productId] ?? suggested);
     if (!Number.isSafeInteger(qty) || qty <= 0) {
       setMessage('Số lượng nhập phải là số nguyên dương.');
       return;
     }
-    if (onAdjustStock(productId, qty)) {
+    if (await onAdjustStock(productId, qty)) {
       setMessage(`Đã nhập thêm ${qty} sản phẩm "${title}".`);
       setAmounts(a => {
         const next = { ...a };
@@ -73,7 +81,7 @@ export const LowStockPanel: React.FC<{
                       type="number"
                       min={0}
                       defaultValue={threshold}
-                      onBlur={e => setLowStockThreshold(product.id, Math.floor(Number(e.target.value)))}
+                      onBlur={e => saveThreshold(product.id, threshold, e.target.value)}
                       className="w-14 px-1.5 py-1 border border-slate-300 rounded-lg text-center"
                       aria-label={`Ngưỡng cảnh báo ${product.title}`}
                     />

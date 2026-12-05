@@ -26,13 +26,13 @@ export const DEFAULT_SHIPPING_ADDRESSES: ShippingAddress[] = [
   }
 ];
 
-// Danh sách tài khoản mặc định của hệ thống (Mật khẩu chuẩn: 123456)
+// Dữ liệu tài khoản demo, dùng cho test và script nạp dữ liệu (services/core/src/scripts/seed-demo.ts).
+// Giao diện không dùng file này: tài khoản, gian hàng và mật khẩu (123456) do core quản lý.
 export const INITIAL_USERS: Record<string, User> = {
   'admin@nextshop.vn': {
     id: 'usr-admin-01',
     name: 'Quản Trị Viên Tối Cao',
     email: 'admin@nextshop.vn',
-    password: '123456',
     role: 'ADMIN',
     phone: '0901 888 999'
   },
@@ -40,7 +40,6 @@ export const INITIAL_USERS: Record<string, User> = {
     id: 'usr-seller-01',
     name: 'Shop Gia Dụng Việt',
     email: 'seller@nextshop.vn',
-    password: '123456',
     role: 'SELLER',
     phone: '0912 888 777',
     shopInfo: {
@@ -55,7 +54,6 @@ export const INITIAL_USERS: Record<string, User> = {
     id: 'usr-seller-02',
     name: 'NextStreet Fashion Store',
     email: 'fashion@nextshop.vn',
-    password: '123456',
     role: 'SELLER',
     phone: '0933 666 888',
     shopInfo: {
@@ -70,7 +68,6 @@ export const INITIAL_USERS: Record<string, User> = {
     id: 'usr-seller-02',
     name: 'NextStreet Fashion Store',
     email: 'thoitrang@nextshop.vn',
-    password: '123456',
     role: 'SELLER',
     phone: '0933 666 888',
     shopInfo: {
@@ -85,7 +82,6 @@ export const INITIAL_USERS: Record<string, User> = {
     id: 'usr-seller-03',
     name: 'TechZone Phụ Kiện Store',
     email: 'tech@nextshop.vn',
-    password: '123456',
     role: 'SELLER',
     phone: '0977 111 222',
     shopInfo: {
@@ -100,7 +96,6 @@ export const INITIAL_USERS: Record<string, User> = {
     id: 'usr-seller-03',
     name: 'TechZone Phụ Kiện Store',
     email: 'dientu@nextshop.vn',
-    password: '123456',
     role: 'SELLER',
     phone: '0977 111 222',
     shopInfo: {
@@ -115,7 +110,6 @@ export const INITIAL_USERS: Record<string, User> = {
     id: 'usr-seller-04',
     name: 'NextTravel Balo Store',
     email: 'travel@nextshop.vn',
-    password: '123456',
     role: 'SELLER',
     phone: '0944 555 333',
     shopInfo: {
@@ -130,7 +124,6 @@ export const INITIAL_USERS: Record<string, User> = {
     id: 'usr-seller-04',
     name: 'NextTravel Balo Store',
     email: 'phukien@nextshop.vn',
-    password: '123456',
     role: 'SELLER',
     phone: '0944 555 333',
     shopInfo: {
@@ -145,7 +138,6 @@ export const INITIAL_USERS: Record<string, User> = {
     id: 'usr-cust-01',
     name: 'Nguyễn Văn Mua',
     email: 'customer@nextshop.vn',
-    password: '123456',
     role: 'CUSTOMER',
     phone: '0988 123 456',
     savedAddresses: DEFAULT_SHIPPING_ADDRESSES

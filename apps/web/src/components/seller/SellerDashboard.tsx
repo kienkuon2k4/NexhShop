@@ -50,7 +50,11 @@ import {
 } from 'lucide-react';
 import { Product, SellerOrder, ShopVoucher, PromotionCampaign, FlashSaleRequest } from '@/types';
 import { formatVND } from '@/utils/format';
-import { recordOrderEvent } from '@/utils/order-ops';
+import type { OrderDto } from '@nextshop/contracts';
+import { coreApi, toUiBoost, toUiFlashSale, toUiOrder, toUiVoucher } from '@/lib/core-api';
+import { useCoreResource } from '@/lib/use-core-resource';
+import type { BoostDto, FlashSaleRequestDto, VoucherDto } from '@nextshop/contracts';
+import { useCoreOrders } from '@/lib/use-core-orders';
 import { useAuth } from '@/context/AuthContext';
 import { OrderTimeline } from '@/components/orders/OrderTimeline';
 import { ReturnRequestsPanel } from './ReturnRequestsPanel';
@@ -106,11 +110,14 @@ interface SellerDashboardProps {
   pendingProducts: Extract<ModerationEntry, { kind: 'product' }>[];
   onSubmitProduct: (product: Product, action: 'create' | 'edit') => Promise<'published' | 'pending' | 'failed'>;
   onUpdateProduct: (updatedProduct: Product) => void;
-  onAdjustStock?: (productId: string, delta: number) => boolean;
+  onAdjustStock: (productId: string, delta: number) => Promise<boolean>;
+  onSetLowStockThreshold: (productId: string, threshold: number) => Promise<void>;
   onDeleteProduct: (productId: string) => void;
   onBackToMarketplace: () => void;
   onOpenLoginModal?: () => void;
   onToggleSponsoredProduct?: (productId: string, isSponsored: boolean, budget?: number) => void;
+  /** Gọi sau khi thao tác marketing đổi dữ liệu sản phẩm (nhãn tài trợ), để tải lại danh mục. */
+  onCatalogChanged?: () => void;
   initialTab?: 'overview' | 'products' | 'add' | 'orders' | 'marketing';
   onTabChange?: (tab: 'overview' | 'products' | 'add' | 'orders' | 'marketing') => void;
   initialSubTab?: 'boost' | 'flashsale' | 'vouchers';
@@ -124,9 +131,11 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   onSubmitProduct,
   onUpdateProduct,
   onAdjustStock,
+  onSetLowStockThreshold,
   onDeleteProduct,
   onBackToMarketplace,
   onOpenLoginModal,
+  onCatalogChanged,
   initialTab = 'overview',
   onTabChange,
   initialSubTab = 'boost',
@@ -136,18 +145,13 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const [productTab, setProductTab] = useState<'active' | 'pending'>('active');
   const [marketingSubTab, setMarketingSubTab] = useState<'boost' | 'flashsale' | 'vouchers'>(initialSubTab);
 
-  // Đồng bộ tab từ ngoài truyền vào
-  useEffect(() => {
-    if (initialTab && initialTab !== activeTab) {
-      setActiveTab(initialTab);
-    }
-  }, [initialTab]);
-
-  useEffect(() => {
-    if (initialSubTab && initialSubTab !== marketingSubTab) {
-      setMarketingSubTab(initialSubTab);
-    }
-  }, [initialSubTab]);
+  // Đồng bộ tab từ ngoài truyền vào (điều chỉnh ngay khi render, không qua effect)
+  const [syncedTabs, setSyncedTabs] = useState({ tab: initialTab, subTab: initialSubTab });
+  if (initialTab !== syncedTabs.tab || initialSubTab !== syncedTabs.subTab) {
+    setSyncedTabs({ tab: initialTab, subTab: initialSubTab });
+    if (initialTab) setActiveTab(initialTab);
+    if (initialSubTab) setMarketingSubTab(initialSubTab);
+  }
 
   // Báo cho cha biết khi đổi tab
   useEffect(() => {
@@ -158,47 +162,13 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     onSubTabChange?.(marketingSubTab);
   }, [marketingSubTab, onSubTabChange]);
 
-  // Marketing: Đẩy Top tìm kiếm (Sponsored Ads) theo từng Shop
-  const boostStorageKey = `nextshop_seller_boost_${encodeURIComponent(shopName)}`;
-  const [boostCampaigns, setBoostCampaigns] = useState<PromotionCampaign[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem(boostStorageKey);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        }
-      } catch {}
-    }
-    if (products && products.length > 0) {
-      return [
-        {
-          id: `boost-${products[0].id}`,
-          productId: products[0].id,
-          productTitle: products[0].title,
-          productImage: products[0].image || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80',
-          type: 'BOOST_TOP',
-          budgetDaily: 50000,
-          spentAmount: 0,
-          impressionsCount: 0,
-          clicksCount: 0,
-          ordersCount: 0,
-          revenue: 0,
-          status: 'ACTIVE',
-          startDate: '01/11/2026'
-        }
-      ];
-    }
-    return [];
-  });
+  // Vai trò người bán: chỉ khi đó mới gọi các API marketing của shop.
+  const { currentUser } = useAuth();
+  const isSeller = currentUser?.role === 'SELLER';
 
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(boostStorageKey, JSON.stringify(boostCampaigns));
-      } catch {}
-    }
-  }, [boostCampaigns, boostStorageKey]);
+  // Marketing: Đẩy Top tìm kiếm (Sponsored Ads) của shop, lưu trên core
+  const { data: boostCampaigns, refresh: refreshBoosts } = useCoreResource<PromotionCampaign[]>(
+    isSeller ? '/seller/boosts' : null, (data: { boosts: BoostDto[] }) => data.boosts.map(toUiBoost), []);
 
   const [isCreateBoostModalOpen, setIsCreateBoostModalOpen] = useState(false);
   const [boostProductId, setBoostProductId] = useState(products[0]?.id || '');
@@ -231,131 +201,20 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     return { totalViews, totalClicks, totalOrders, totalRevenue, totalCost, ctr, cvr, roas, avgCpc };
   }, [currentChartData]);
 
-  // Marketing: Flash Sale theo Shop (Đăng ký % sale và chờ Admin duyệt)
-  const [flashSaleRegistrations, setFlashSaleRegistrations] = useState<FlashSaleRequest[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('nextshop_flash_sale_requests');
-        if (saved) {
-          const parsed: FlashSaleRequest[] = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            const shopReqs = parsed.filter(r => r.shopName === shopName);
-            if (shopReqs.length > 0) return shopReqs;
-          }
-        }
-      } catch {}
-    }
-    if (products && products.length > 0) {
-      return [
-        {
-          id: `fs-reg-${products[0].id}`,
-          shopName: shopName,
-          productId: products[0].id,
-          productTitle: products[0].title,
-          productImage: products[0].image || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80',
-          slotName: '⚡ Flash Sale Giờ Vàng 12:00 - 14:00 (Hôm nay)',
-          originalPrice: products[0].price,
-          discountPercent: 20,
-          flashPrice: Math.round(products[0].price * 0.8),
-          quantityCommitted: 20,
-          soldCount: 0,
-          status: 'PENDING',
-          createdAt: new Date().toLocaleDateString('vi-VN')
-        }
-      ];
-    }
-    return [];
-  });
+  // Marketing: Flash Sale theo Shop (Đăng ký % sale và chờ Admin duyệt), lưu trên core
+  const { data: flashSaleRegistrations, refresh: refreshFlashSales } = useCoreResource<FlashSaleRequest[]>(
+    isSeller ? '/seller/flash-sales' : null,
+    (data: { flashSales: FlashSaleRequestDto[] }) => data.flashSales.map(toUiFlashSale), []);
   const [isRegisterFsModalOpen, setIsRegisterFsModalOpen] = useState(false);
   const [fsProductId, setFsProductId] = useState(products[0]?.id || '');
   const [fsSlot, setFsSlot] = useState('⚡ Flash Sale Giờ Vàng 12:00 - 14:00 (Hôm nay)');
   const [fsDiscountPercent, setFsDiscountPercent] = useState('20');
   const [fsQuantity, setFsQuantity] = useState('20');
 
-  // Lắng nghe cập nhật Flash Sale từ Admin phê duyệt
-  useEffect(() => {
-    const handleSyncFs = () => {
-      try {
-        const saved = localStorage.getItem('nextshop_flash_sale_requests');
-        if (saved) {
-          const parsed: FlashSaleRequest[] = JSON.parse(saved);
-          if (Array.isArray(parsed)) {
-            setFlashSaleRegistrations(parsed.filter(r => r.shopName === shopName));
-          }
-        }
-      } catch {}
-    };
 
-    handleSyncFs();
-    window.addEventListener('storage', handleSyncFs);
-    return () => window.removeEventListener('storage', handleSyncFs);
-  }, [shopName]);
-
-  // Marketing: Vouchers Của Shop (Hỗ trợ voucher giảm tiền, giảm % và Mã Freeship)
-  const voucherStorageKey = `nextshop_seller_vouchers_${encodeURIComponent(shopName)}`;
-  const [sellerVouchers, setSellerVouchers] = useState<ShopVoucher[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem(voucherStorageKey);
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-        }
-      } catch {}
-    }
-    const cleanPrefix = shopName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6) || 'SHOP';
-    return [
-      {
-        id: `vch-1-${shopName}`,
-        code: `${cleanPrefix}50K`,
-        title: 'Giảm 50.000₫ cho đơn từ 400k',
-        discountType: 'FIXED',
-        discountValue: 50000,
-        minOrderValue: 400000,
-        usageLimit: 100,
-        usedCount: 0,
-        startDate: '01/11/2026',
-        endDate: '31/12/2026',
-        status: 'ACTIVE',
-        shopName: shopName
-      },
-      {
-        id: `vch-2-${shopName}`,
-        code: `${cleanPrefix}SHIP`,
-        title: 'Freeship hỗ trợ 30k cho đơn từ 150k',
-        discountType: 'FREESHIP',
-        discountValue: 30000,
-        minOrderValue: 150000,
-        freeshipMaxAmount: 30000,
-        usageLimit: 300,
-        usedCount: 0,
-        startDate: '01/11/2026',
-        endDate: '31/12/2026',
-        status: 'ACTIVE',
-        shopName: shopName
-      }
-    ];
-  });
-
-  // Tự động lưu vouchers của shop vào localStorage và đồng bộ sang nextshop_all_vouchers
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        localStorage.setItem(voucherStorageKey, JSON.stringify(sellerVouchers));
-        
-        // Đồng bộ các voucher ACTIVE của shop vào danh sách voucher toàn sàn
-        const globalSaved = localStorage.getItem('nextshop_all_vouchers');
-        let globalList: ShopVoucher[] = [];
-        if (globalSaved) {
-          try { globalList = JSON.parse(globalSaved); } catch {}
-        }
-        // Lọc bỏ các voucher cũ của shop này và chèn các voucher mới
-        const remainingOtherShops = globalList.filter(v => v.shopName !== shopName);
-        const combined = [...sellerVouchers, ...remainingOtherShops];
-        localStorage.setItem('nextshop_all_vouchers', JSON.stringify(combined));
-      } catch {}
-    }
-  }, [sellerVouchers, voucherStorageKey, shopName]);
+  // Marketing: Vouchers Của Shop (giảm tiền, giảm % và Mã Freeship), lưu trên core
+  const { data: sellerVouchers, refresh: refreshVouchers } = useCoreResource<ShopVoucher[]>(
+    isSeller ? '/seller/vouchers' : null, (data: { vouchers: VoucherDto[] }) => data.vouchers.map(toUiVoucher), []);
 
   const [isCreateVoucherModalOpen, setIsCreateVoucherModalOpen] = useState(false);
   const [vchCode, setVchCode] = useState('');
@@ -373,6 +232,8 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const [editPrice, setEditPrice] = useState('');
   const [editOriginalPrice, setEditOriginalPrice] = useState('');
   const [editStock, setEditStock] = useState('');
+  // Tồn kho lúc mở form: khi lưu chỉ gửi phần chênh lệch, để không ghi đè hàng vừa được giữ cho đơn mới.
+  const [editStockBase, setEditStockBase] = useState(0);
   const [editBullets, setEditBullets] = useState('');
   const [editShopeeMall, setEditShopeeMall] = useState(true);
   const [editImages, setEditImages] = useState<string[]>([]);
@@ -387,14 +248,48 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const [newProdImages, setNewProdImages] = useState<string[]>([]);
   const [newProdImageUrl, setNewProdImageUrl] = useState('');
 
-  // Lấy dữ liệu đơn hàng từ AuthContext để đồng bộ theo thời gian thực với người mua
-  const { currentUser, buyerOrders, updateOrderStatus } = useAuth();
+  // Đơn của shop từ core API (mỗi đơn chỉ chứa hàng của shop này), tự làm mới định kỳ.
+  const { orders: shopOrders, replaceOrder } = useCoreOrders(currentUser?.role === 'SELLER' ? '/seller/orders' : null);
 
-  // State modal xem chi tiết đơn hàng
-  const [selectedOrderDetail, setSelectedOrderDetail] = useState<SellerOrder | null>(null);
+  // Danh sách đơn hàng của shop ở dạng hiển thị
+  const orders = React.useMemo<SellerOrder[]>(() => shopOrders.map(bo => {
+    const firstItem = bo.items[0];
+    return {
+      id: bo.id,
+      orderNumber: bo.orderNumber,
+      customerName: bo.shippingAddress.receiverName,
+      customerPhone: bo.shippingAddress.phone,
+      customerAddress: `${bo.shippingAddress.addressLine}, ${bo.shippingAddress.ward}, ${bo.shippingAddress.district}, ${bo.shippingAddress.city}`,
+      addressLabel: bo.shippingAddress.label,
+      customerNote: bo.note,
+      productTitle: bo.items.map(it => `${it.product.title}${it.quantity > 1 ? ` (x${it.quantity})` : ''}`).join(' + ') || 'Sản phẩm NextShop',
+      productImage: firstItem?.product.image || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80',
+      variant: bo.items.map(it => it.selectedVariant).filter(Boolean).join(', ') || undefined,
+      quantity: bo.items.reduce((sum, it) => sum + it.quantity, 0) || 1,
+      unitPrice: firstItem?.product.price,
+      totalPrice: bo.totalPrice,
+      shippingFee: bo.shippingFee,
+      taxFee: bo.taxFee,
+      finalPrice: bo.finalPrice,
+      paymentMethod: bo.paymentMethod,
+      status: bo.status,
+      orderDate: bo.createdAt,
+      items: bo.items.map(it => ({
+        title: it.product.title,
+        image: it.product.image,
+        quantity: it.quantity,
+        price: it.product.price,
+        variant: it.selectedVariant,
+      })),
+    };
+  }), [shopOrders]);
+  const shopReturns = React.useMemo(() => shopOrders.flatMap(order => order.returns ?? []), [shopOrders]);
 
-  // Danh sách đơn hàng của shop - Tự động đồng bộ từ đơn của người mua
-  const [orders, setOrders] = useState<SellerOrder[]>([]);
+  // State modal xem chi tiết đơn hàng (lưu id để luôn hiển thị bản mới nhất)
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const selectedOrderDetail = orders.find(order => order.id === selectedOrderId) ?? null;
+  const selectedShopOrder = shopOrders.find(order => order.id === selectedOrderId) ?? null;
+  const setSelectedOrderDetail = (order: SellerOrder | null) => setSelectedOrderId(order?.id ?? null);
   const [orderFilterTab, setOrderFilterTab] = useState<'ALL' | 'PENDING' | 'PACKING' | 'SHIPPED' | 'DELIVERED'>('ALL');
 
   // Thống kê doanh số và đơn hàng của Shop
@@ -408,56 +303,6 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     return orders.filter(o => o.status === orderFilterTab);
   }, [orders, orderFilterTab]);
 
-  // Tự động đồng bộ đơn hàng khi người mua đặt hàng mới (Lọc riêng biệt theo từng Shop)
-  useEffect(() => {
-    if (buyerOrders) {
-      const shopProductIds = new Set(products.map(p => p.id));
-      const relevantOrders = buyerOrders.filter(bo => {
-        return bo.items.some(it => 
-          shopProductIds.has(it.product.id) ||
-          (it.product.sellerId && currentUser?.id && it.product.sellerId === currentUser.id) ||
-          (it.product.shopName && it.product.shopName === shopName) ||
-          (!it.product.sellerId && !it.product.shopName && it.product.brand === shopName)
-        );
-      });
-
-      const mappedSellerOrders: SellerOrder[] = relevantOrders.map(bo => {
-        const shopItems = bo.items.filter(it => 
-          shopProductIds.has(it.product.id) ||
-          (it.product.sellerId && currentUser?.id && it.product.sellerId === currentUser.id) ||
-          (it.product.shopName && it.product.shopName === shopName) ||
-          (!it.product.sellerId && !it.product.shopName && it.product.brand === shopName)
-        );
-        const firstItem = shopItems[0] || bo.items[0];
-        const combinedTitle = shopItems.map(it => `${it.product.title}${it.quantity > 1 ? ` (x${it.quantity})` : ''}`).join(' + ');
-        const combinedVariants = shopItems.map(it => it.selectedVariant).filter(Boolean).join(', ');
-        const totalQty = shopItems.reduce((sum, it) => sum + it.quantity, 0);
-        const shopItemsTotal = shopItems.reduce((sum, it) => sum + (it.product.price * it.quantity), 0);
-
-        return {
-          id: bo.id,
-          orderNumber: bo.orderNumber,
-          customerName: bo.shippingAddress.receiverName,
-          customerPhone: bo.shippingAddress.phone,
-          customerAddress: `${bo.shippingAddress.addressLine}, ${bo.shippingAddress.ward}, ${bo.shippingAddress.district}, ${bo.shippingAddress.city}`,
-          addressLabel: bo.shippingAddress.label,
-          productTitle: combinedTitle || firstItem?.product.title || 'Sản phẩm NextShop',
-          productImage: firstItem?.product.image || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80',
-          variant: combinedVariants || undefined,
-          quantity: totalQty || 1,
-          unitPrice: firstItem?.product.price || bo.totalPrice,
-          totalPrice: shopItemsTotal || bo.finalPrice,
-          shippingFee: bo.shippingFee,
-          taxFee: bo.taxFee,
-          paymentMethod: bo.paymentMethod,
-          status: bo.status,
-          orderDate: bo.createdAt,
-          deliveryEstimate: bo.deliveryEstimate
-        };
-      });
-      setOrders(mappedSellerOrders);
-    }
-  }, [buyerOrders, products, currentUser, shopName]);
 
   // Các hàm xử lý hình ảnh (Thêm từ file, thêm từ link, xóa ảnh, đổi ảnh bìa)
   const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>, isEdit: boolean) => {
@@ -613,10 +458,11 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
   const handleOpenEdit = (p: Product) => {
     setEditingProductId(p.id);
     setEditTitle(p.title);
-    setEditCategory((p.category as any) || 'giadung');
+    setEditCategory((p.category as typeof editCategory) || 'giadung');
     setEditPrice(p.price.toString());
     setEditOriginalPrice(p.originalPrice ? p.originalPrice.toString() : '');
     setEditStock(String(p.stockQuantity ?? (p.inStock ? 50 : 0)));
+    setEditStockBase(p.stockQuantity ?? (p.inStock ? 50 : 0));
     setEditBullets(p.bulletPoints ? p.bulletPoints.join('\n') : '');
     setEditShopeeMall(p.shopeeMall ?? true);
     
@@ -678,8 +524,6 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       categoryName: categoryNames[editCategory] || existing.categoryName,
       price: parseFloat(editPrice),
       originalPrice: editOriginalPrice ? parseFloat(editOriginalPrice) : undefined,
-      inStock: Number(editStock) > 0,
-      stockQuantity: Number(editStock),
       shopeeMall: editShopeeMall,
       bulletPoints: editBullets.split('\n').filter(b => b.trim() !== ''),
       image: primaryImg,
@@ -689,52 +533,61 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
     setCheckingProduct(true);
     const result = await onSubmitProduct(updated, 'edit').finally(() => setCheckingProduct(false));
     if (result === 'failed') return;
+    // Tồn kho không qua kiểm duyệt nội dung: điều chỉnh ngay theo phần chênh lệch.
+    const stockDelta = Number(editStock) - editStockBase;
+    if (Number.isSafeInteger(stockDelta) && stockDelta !== 0) await onAdjustStock(existing.id, stockDelta);
     setIsEditModalOpen(false);
     setEditingProductId(null);
     if (result === 'pending') setProductTab('pending');
     alert(result === 'pending' ? 'Bản chỉnh sửa đang chờ quản trị viên duyệt.' : 'Đã lưu thay đổi sản phẩm.');
   };
 
-  const handleUpdateOrderStatus = (orderId: string, newStatus: SellerOrder['status']) => {
-    setOrders(prev => prev.map(o => o.id === orderId ? { ...o, status: newStatus } : o));
-    updateOrderStatus(orderId, newStatus);
-    const labels: Record<SellerOrder['status'], string> = {
-      PENDING: 'Chờ đóng gói',
-      PACKING: 'Shop bắt đầu đóng gói',
-      SHIPPED: 'Shop bàn giao đơn vị vận chuyển',
-      DELIVERED: 'Giao hàng thành công',
-    };
-    recordOrderEvent(orderId, 'STATUS_CHANGED', labels[newStatus], 'SELLER', newStatus);
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const handleUpdateOrderStatus = async (orderId: string, newStatus: SellerOrder['status']) => {
+    if (updatingOrderId) return;
+    setUpdatingOrderId(orderId);
+    try {
+      const { order } = await coreApi<{ order: OrderDto }>(`/seller/orders/${encodeURIComponent(orderId)}/status`, {
+        method: 'POST', body: { status: newStatus },
+      });
+      replaceOrder(toUiOrder(order));
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Không cập nhật được trạng thái đơn.');
+    } finally {
+      setUpdatingOrderId(null);
+    }
   };
 
-  // Tồn kho: ưu tiên hàm lưu bền từ trang cha, nếu không có thì cập nhật trong phiên
-  const adjustStock = onAdjustStock ?? ((productId: string, delta: number) => {
-    const product = products.find(p => p.id === productId);
-    if (!product) return false;
-    const stockQuantity = Math.max(0, (product.stockQuantity ?? (product.inStock ? 50 : 0)) + delta);
-    onUpdateProduct({ ...product, stockQuantity, inStock: stockQuantity > 0 });
-    return true;
-  });
-
-  // Handlers cho chức năng Marketing & Quảng Bá
-  const handleToggleBoostStatus = (campaignId: string) => {
-    setBoostCampaigns(prev => prev.map(c => {
-      if (c.id === campaignId) {
-        const nextStatus = c.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
-        const targetProd = products.find(p => p.id === c.productId);
-        if (targetProd) {
-          onUpdateProduct({
-            ...targetProd,
-            isSponsored: nextStatus === 'ACTIVE'
-          });
-        }
-        return { ...c, status: nextStatus };
-      }
-      return c;
-    }));
+  // Duyệt / từ chối trả hàng: server hoàn tiền và nhập lại kho.
+  const handleResolveReturn = async (returnId: string, approve: boolean, sellerNote?: string) => {
+    const { order } = await coreApi<{ order: OrderDto }>(`/seller/returns/${encodeURIComponent(returnId)}/resolve`, {
+      method: 'POST', body: { approve, ...(sellerNote ? { sellerNote } : {}) },
+    });
+    replaceOrder(toUiOrder(order));
   };
 
-  const handleConfirmCreateBoost = (e: React.FormEvent) => {
+  const adjustStock = onAdjustStock;
+
+  // Handlers cho chức năng Marketing & Quảng Bá (gọi core; lỗi nghiệp vụ hiện nguyên thông báo của server)
+  const failed = (error: unknown, fallback: string) => alert(error instanceof Error ? error.message : fallback);
+
+  const saveBoost = async (productId: string, budgetDaily: number, status: 'ACTIVE' | 'PAUSED') => {
+    await coreApi(`/seller/boosts/${encodeURIComponent(productId)}`, { method: 'PUT', body: { budgetDaily, status } });
+    await refreshBoosts();
+    onCatalogChanged?.();
+  };
+
+  const handleToggleBoostStatus = async (campaignId: string) => {
+    const campaign = boostCampaigns.find(c => c.id === campaignId);
+    if (!campaign) return;
+    try {
+      await saveBoost(campaign.productId, campaign.budgetDaily ?? 50000, campaign.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE');
+    } catch (error) {
+      failed(error, 'Không đổi được trạng thái chiến dịch.');
+    }
+  };
+
+  const handleConfirmCreateBoost = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetId = boostProductId || products[0]?.id;
     const prod = products.find(p => p.id === targetId);
@@ -742,145 +595,82 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
       alert('Không tìm thấy sản phẩm hợp lệ để Đẩy Top. Vui lòng thử lại.');
       return;
     }
-
     const budgetNum = parseInt(boostBudget, 10) || 50000;
-    const existingIndex = boostCampaigns.findIndex(c => c.productId === prod.id);
-
-    if (existingIndex >= 0) {
-      setBoostCampaigns(prev => prev.map((c, i) => i === existingIndex ? {
-        ...c,
-        budgetDaily: budgetNum,
-        status: 'ACTIVE'
-      } : c));
-    } else {
-      const newCamp: PromotionCampaign = {
-        id: `boost-${Date.now()}`,
-        productId: prod.id,
-        productTitle: prod.title,
-        productImage: prod.image,
-        type: 'BOOST_TOP',
-        budgetDaily: budgetNum,
-        spentAmount: 0,
-        impressionsCount: 0,
-        clicksCount: 0,
-        ordersCount: 0,
-        revenue: 0,
-        status: 'ACTIVE',
-        startDate: new Date().toLocaleDateString('vi-VN')
-      };
-      setBoostCampaigns(prev => [newCamp, ...prev]);
+    try {
+      await saveBoost(prod.id, budgetNum, 'ACTIVE');
+    } catch (error) {
+      failed(error, 'Không kích hoạt được Đẩy Top.');
+      return;
     }
-
-    onUpdateProduct({
-      ...prod,
-      isSponsored: true,
-      boostBudgetDaily: budgetNum
-    });
-
     setIsCreateBoostModalOpen(false);
     alert(`Đã kích hoạt Đẩy Top thành công cho sản phẩm "${prod.title.slice(0, 30)}..."! Sản phẩm đã được gắn huy hiệu [Tài Trợ] và ưu tiên vị trí cao nhất trên sàn.`);
   };
 
-  const handleConfirmRegisterFlashSale = (e: React.FormEvent) => {
+  const handleConfirmRegisterFlashSale = async (e: React.FormEvent) => {
     e.preventDefault();
     const prod = products.find(p => p.id === fsProductId);
     if (!prod) {
       alert('Vui lòng chọn sản phẩm cần đăng ký Flash Sale!');
       return;
     }
-
     const discountPct = parseInt(fsDiscountPercent, 10) || 20;
-    if (discountPct < 5 || discountPct > 90) {
-      alert('Mức % giảm giá Flash Sale phải từ 5% đến 90%!');
-      return;
-    }
-
     const qtyNum = parseInt(fsQuantity, 10) || 10;
-    if (qtyNum <= 0) {
-      alert('Số lượng cam kết bán phải lớn hơn 0!');
+    let created: FlashSaleRequestDto;
+    try {
+      ({ flashSale: created } = await coreApi<{ flashSale: FlashSaleRequestDto }>('/seller/flash-sales', {
+        method: 'POST',
+        body: { productId: prod.id, slotName: fsSlot, discountPercent: discountPct, quantityCommitted: qtyNum },
+      }));
+    } catch (error) {
+      failed(error, 'Không đăng ký được Flash Sale.');
       return;
     }
-
-    const calculatedFlashPrice = Math.round(prod.price * (1 - discountPct / 100));
-
-    const newReg: FlashSaleRequest = {
-      id: `fs-reg-${Date.now()}`,
-      shopName: shopName,
-      productId: prod.id,
-      productTitle: prod.title,
-      productImage: prod.image || '',
-      slotName: fsSlot,
-      originalPrice: prod.price,
-      discountPercent: discountPct,
-      flashPrice: calculatedFlashPrice,
-      quantityCommitted: qtyNum,
-      soldCount: 0,
-      status: 'PENDING', // Bắt buộc ở trạng thái CHỜ ADMIN DUYỆT
-      createdAt: new Date().toLocaleDateString('vi-VN')
-    };
-
-    // Lưu vào danh sách Flash Sale toàn sàn để Admin phê duyệt
-    try {
-      const savedAll = JSON.parse(localStorage.getItem('nextshop_flash_sale_requests') || '[]');
-      const filtered = Array.isArray(savedAll) ? savedAll.filter((r: FlashSaleRequest) => r.id !== newReg.id) : [];
-      localStorage.setItem('nextshop_flash_sale_requests', JSON.stringify([newReg, ...filtered]));
-    } catch {}
-
-    setFlashSaleRegistrations(prev => [newReg, ...prev.filter(r => r.productId !== prod.id)]);
+    await refreshFlashSales().catch(() => {});
     setIsRegisterFsModalOpen(false);
-    alert(`Đăng ký Flash Sale thành công cho "${prod.title.slice(0, 30)}..." giảm ${discountPct}% (${formatVND(calculatedFlashPrice)})!\n\nKhung giờ: ${fsSlot}.\nTrạng thái: ⏳ Chờ Quản Trị Viên (Admin) phê duyệt trước khi lên sàn.`);
+    alert(`Đăng ký Flash Sale thành công cho "${prod.title.slice(0, 30)}..." giảm ${discountPct}% (${formatVND(created.flashPrice)})!\n\nKhung giờ: ${fsSlot}.\nTrạng thái: ⏳ Chờ Quản Trị Viên (Admin) phê duyệt trước khi lên sàn.`);
   };
 
-  const handleConfirmCreateVoucher = (e: React.FormEvent) => {
+  const handleConfirmCreateVoucher = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!vchCode.trim() || !vchTitle.trim()) {
       alert('Vui lòng điền mã voucher và tên chương trình ưu đãi!');
       return;
     }
-
-    const minOrder = parseFloat(vchMinOrder) || 100000;
-    if (minOrder < 0) {
-      alert('Mức chi tiêu tối thiểu không hợp lệ!');
+    const minOrder = parseInt(vchMinOrder, 10) || 0;
+    const val = parseInt(vchValue, 10) || (vchType === 'FREESHIP' ? 30000 : 20000);
+    let created: VoucherDto;
+    try {
+      ({ voucher: created } = await coreApi<{ voucher: VoucherDto }>('/seller/vouchers', {
+        method: 'POST',
+        body: {
+          code: vchCode, title: vchTitle, discountType: vchType, discountValue: val, minOrderValue: minOrder,
+          usageLimit: parseInt(vchLimit, 10) || 100,
+        },
+      }));
+    } catch (error) {
+      failed(error, 'Không tạo được voucher.');
       return;
     }
-
-    const val = parseFloat(vchValue) || (vchType === 'FREESHIP' ? 30000 : 20000);
-    if (val <= 0) {
-      alert('Mức ưu đãi giảm giá phải lớn hơn 0!');
-      return;
-    }
-
-    const newVoucher: ShopVoucher = {
-      id: `vch-${Date.now()}`,
-      code: vchCode.trim().toUpperCase(),
-      title: vchTitle.trim(),
-      discountType: vchType,
-      discountValue: val,
-      minOrderValue: minOrder,
-      freeshipMaxAmount: vchType === 'FREESHIP' ? val : undefined,
-      maxDiscountAmount: vchType === 'PERCENT' ? val * 10000 : undefined,
-      usageLimit: parseInt(vchLimit, 10) || 100,
-      usedCount: 0,
-      startDate: new Date().toLocaleDateString('vi-VN'),
-      endDate: '31/12/2026',
-      status: 'ACTIVE',
-      shopName: shopName
-    };
-
-    setSellerVouchers(prev => [newVoucher, ...prev]);
+    await refreshVouchers().catch(() => {});
     setIsCreateVoucherModalOpen(false);
     setVchCode('');
     setVchTitle('');
     setVchValue('');
     setVchMinOrder('');
-    alert(`Tạo mã Voucher "${newVoucher.code}" (${vchType === 'FREESHIP' ? 'Mã Freeship' : 'Voucher giảm giá'}) thành công!\nĐơn tối thiểu: ${formatVND(minOrder)}.\nKhách hàng có thể nhập mã này tại bước giỏ hàng & thanh toán.`);
+    alert(`Tạo mã Voucher "${created.code}" (${vchType === 'FREESHIP' ? 'Mã Freeship' : 'Voucher giảm giá'}) thành công!\nĐơn tối thiểu: ${formatVND(created.minOrderValue)}.\nHiệu lực đến ${toUiVoucher(created).endDate}. Khách hàng có thể nhập mã này tại bước giỏ hàng & thanh toán.`);
   };
 
-  const handleToggleVoucherStatus = (voucherId: string) => {
-    setSellerVouchers(prev => prev.map(v => v.id === voucherId ? {
-      ...v,
-      status: v.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE'
-    } : v));
+  const handleToggleVoucherStatus = async (voucherId: string) => {
+    const voucher = sellerVouchers.find(v => v.id === voucherId);
+    if (!voucher || voucher.status === 'EXPIRED') return;
+    try {
+      await coreApi(`/seller/vouchers/${encodeURIComponent(voucher.code)}/status`, {
+        method: 'POST', body: { status: voucher.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE' },
+      });
+      await refreshVouchers();
+    } catch (error) {
+      failed(error, 'Không đổi được trạng thái voucher.');
+    }
   };
 
   return (
@@ -1090,7 +880,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
         {/* TAB 2: DANH SÁCH SẢN PHẨM (PRODUCTS LISTING) */}
         {activeTab === 'products' && (
           <div className="bg-white p-6 rounded-b-2xl border-x border-b border-slate-200 shadow-xs space-y-4">
-            <LowStockPanel products={products} onAdjustStock={adjustStock} />
+            <LowStockPanel products={products} onAdjustStock={adjustStock} onSetThreshold={onSetLowStockThreshold} />
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="font-bold text-base text-slate-900">Danh sách sản phẩm</h2>
@@ -1350,7 +1140,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   <label className="font-bold text-slate-700 block mb-1">Ngành hàng *</label>
                   <select 
                     value={newProdCategory}
-                    onChange={(e) => setNewProdCategory(e.target.value as any)}
+                    onChange={(e) => setNewProdCategory(e.target.value as typeof newProdCategory)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-amber-400 outline-none font-medium bg-white"
                   >
                     <option value="giadung">🍳 Gia Dụng & Bếp</option>
@@ -1420,7 +1210,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
         {/* TAB 4: QUẢN LÝ ĐƠN HÀNG (ORDERS) */}
         {activeTab === 'orders' && (
           <div className="bg-white p-6 rounded-b-2xl border-x border-b border-slate-200 shadow-xs space-y-4">
-            <ReturnRequestsPanel products={products} onAdjustStock={adjustStock} />
+            <ReturnRequestsPanel returns={shopReturns} onResolve={handleResolveReturn} />
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
@@ -1523,6 +1313,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                           o.status === 'DELIVERED' ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
                           'bg-slate-100 text-slate-700'
                         }`}>
+                          {o.status === 'CANCELLED' && '✕ Đã hủy'}
                           {o.status === 'PENDING' && '⏳ Chờ đóng gói'}
                           {o.status === 'PACKING' && '📦 Đang chuẩn bị hàng'}
                           {o.status === 'SHIPPED' && '🚚 Đang giao NextPass 2h'}
@@ -1987,6 +1778,14 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                                 <span>✕ Bị Từ Chối</span>
                               </span>
                             )}
+                            {fs.status === 'REJECTED' && fs.rejectReason && (
+                              <div className="mt-1 text-[10px] text-rose-700">Lý do: {fs.rejectReason}</div>
+                            )}
+                            {fs.status === 'ENDED' && (
+                              <span className="px-2.5 py-1 rounded-full font-bold text-[10px] bg-slate-100 text-slate-600 border border-slate-300 inline-flex items-center gap-1">
+                                <span>Đã kết thúc</span>
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -2043,7 +1842,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
                           v.status === 'ACTIVE' ? 'bg-emerald-100 text-emerald-800' : 'bg-slate-100 text-slate-500'
                         }`}>
-                          {v.status === 'ACTIVE' ? 'Đang mở' : 'Tạm dừng'}
+                          {v.status === 'ACTIVE' ? 'Đang mở' : v.status === 'EXPIRED' ? 'Hết hạn' : 'Tạm dừng'}
                         </span>
                       </div>
 
@@ -2092,12 +1891,14 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
 
                       <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
                         <span className="text-slate-400">Hạn: {v.endDate}</span>
-                        <button
-                          onClick={() => handleToggleVoucherStatus(v.id)}
-                          className="font-bold text-amber-600 hover:text-amber-800 cursor-pointer"
-                        >
-                          {v.status === 'ACTIVE' ? 'Tạm Dừng' : 'Mở Lại'}
-                        </button>
+                        {v.status !== 'EXPIRED' && (
+                          <button
+                            onClick={() => handleToggleVoucherStatus(v.id)}
+                            className="font-bold text-amber-600 hover:text-amber-800 cursor-pointer"
+                          >
+                            {v.status === 'ACTIVE' ? 'Tạm Dừng' : 'Mở Lại'}
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -2127,8 +1928,10 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                     <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
                       selectedOrderDetail.status === 'PENDING' ? 'bg-amber-100 text-amber-900' :
                       selectedOrderDetail.status === 'PACKING' ? 'bg-blue-100 text-blue-900' :
+                      selectedOrderDetail.status === 'CANCELLED' ? 'bg-slate-200 text-slate-700' :
                       'bg-emerald-100 text-emerald-900'
                     }`}>
+                      {selectedOrderDetail.status === 'CANCELLED' && '✕ Đã hủy'}
                       {selectedOrderDetail.status === 'PENDING' && '⏳ Chờ đóng gói'}
                       {selectedOrderDetail.status === 'PACKING' && '📦 Đang chuẩn bị hàng'}
                       {selectedOrderDetail.status === 'SHIPPED' && '🚚 Đã bàn giao NextPass'}
@@ -2183,7 +1986,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                 </div>
               </div>
 
-              <OrderTimeline order={{ id: selectedOrderDetail.id, status: selectedOrderDetail.status, createdAt: selectedOrderDetail.orderDate }} />
+              {selectedShopOrder && <OrderTimeline order={selectedShopOrder} />}
 
               {/* 2. Thông Tin Khách Hàng & Địa Chỉ Nhận Hàng */}
               <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
@@ -2318,7 +2121,6 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   <button 
                     onClick={() => {
                       handleUpdateOrderStatus(selectedOrderDetail.id, 'PACKING');
-                      setSelectedOrderDetail(prev => prev ? { ...prev, status: 'PACKING' } : null);
                     }}
                     className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold rounded-xl transition cursor-pointer shadow-sm"
                   >
@@ -2330,7 +2132,6 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   <button 
                     onClick={() => {
                       handleUpdateOrderStatus(selectedOrderDetail.id, 'SHIPPED');
-                      setSelectedOrderDetail(prev => prev ? { ...prev, status: 'SHIPPED' } : null);
                     }}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-bold rounded-xl transition cursor-pointer shadow-sm"
                   >
@@ -2342,7 +2143,6 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   <button 
                     onClick={() => {
                       handleUpdateOrderStatus(selectedOrderDetail.id, 'DELIVERED');
-                      setSelectedOrderDetail(prev => prev ? { ...prev, status: 'DELIVERED' } : null);
                     }}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition cursor-pointer shadow-sm flex items-center gap-1.5"
                   >
@@ -2510,7 +2310,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   <label className="font-bold text-slate-700 block mb-1">Ngành hàng *</label>
                   <select 
                     value={editCategory}
-                    onChange={(e) => setEditCategory(e.target.value as any)}
+                    onChange={(e) => setEditCategory(e.target.value as typeof editCategory)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 focus:border-amber-400 outline-none font-medium bg-white"
                   >
                     <option value="giadung">🍳 Gia Dụng & Bếp</option>
@@ -2907,7 +2707,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                   <select
                     value={vchType}
                     onChange={(e) => {
-                      const newType = e.target.value as any;
+                      const newType = e.target.value as typeof vchType;
                       setVchType(newType);
                       if (newType === 'FREESHIP' && !vchValue) {
                         setVchValue('30000');

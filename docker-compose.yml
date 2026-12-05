@@ -54,6 +54,14 @@ services:
       REDIS_URL: redis://redis:6379
       # Chạy qua http://localhost nên không đặt cờ Secure cho cookie. Bật lại khi có HTTPS.
       COOKIE_SECURE: "false"
+      # Kiểm duyệt nội dung bằng OpenAI; bỏ trống thì core dùng bộ lọc từ khóa.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # Đăng nhập Google + OTP qua email; bỏ trống GOOGLE_* thì dùng tài khoản Google demo (ngoài production).
+      GOOGLE_AUTH_ORIGIN: ${GOOGLE_AUTH_ORIGIN:-http://localhost:3000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      OTP_FROM_EMAIL: ${OTP_FROM_EMAIL:-}
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]

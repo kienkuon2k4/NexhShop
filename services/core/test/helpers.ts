@@ -1,6 +1,6 @@
 import pg from 'pg';
 import { buildApp } from '../src/app.ts';
-import { loadConfig } from '../src/config.ts';
+import { loadConfig, type Config } from '../src/config.ts';
 import { createDb, migrate, type Db } from '../src/db.ts';
 import { createRedis, type RedisClient } from '../src/redis.ts';
 
@@ -25,24 +25,28 @@ async function ensureDatabase(url: string) {
 
 export type TestContext = Awaited<ReturnType<typeof createTestContext>>;
 
-export async function createTestContext() {
+export async function createTestContext(options: { config?: Partial<Config>; fetch?: typeof fetch } = {}) {
   await ensureDatabase(TEST_DATABASE_URL);
-  const config = {
+  const config: Config = {
     ...loadConfig({ NODE_ENV: 'test' }),
     databaseUrl: TEST_DATABASE_URL,
     redisUrl: TEST_REDIS_URL,
+    ...options.config,
   };
   const db: Db = createDb(config.databaseUrl);
   await migrate(db);
   const redis: RedisClient = await createRedis(config.redisUrl);
-  const app = await buildApp({ config, db, redis });
+  const app = await buildApp({ config, db, redis, fetch: options.fetch });
 
   return {
     app,
     db,
     redis,
     async reset() {
-      await db.query('TRUNCATE identity.users, identity.user_emails, identity.shipping_addresses CASCADE');
+      await db.query(`TRUNCATE identity.users, identity.user_emails, identity.shipping_addresses, catalog.products,
+        promotions.vouchers, promotions.flash_sale_requests, promotions.boosts, ordering.checkouts, ordering.orders,
+        shops.shops, shops.applications, reviews.reviews, moderation.entries, support.conversations CASCADE`);
+      await db.query(`UPDATE finance.settings SET commission_rate = 8`);
       await redis.flushDb();
     },
     async close() {

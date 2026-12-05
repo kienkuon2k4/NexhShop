@@ -17,6 +17,17 @@ const nextConfig: NextConfig = {
   async rewrites() {
     return [{ source: "/api/v1/:path*", destination: `${coreApiUrl}/:path*` }];
   },
+  // Link cũ dạng /?view=... (trước khi tách route) chuyển sang trang tương ứng; query cũ được giữ nguyên kèm theo.
+  async redirects() {
+    const view = (value: string) => ({ type: "query" as const, key: "view", value });
+    return [
+      { source: "/", has: [view("pdp"), { type: "query", key: "slug", value: "(?<slug>.+)" }], destination: "/san-pham/:slug", permanent: false },
+      { source: "/", has: [view("cart")], destination: "/gio-hang", permanent: false },
+      { source: "/", has: [view("buyer")], destination: "/tai-khoan", permanent: false },
+      { source: "/", has: [view("seller")], destination: "/kenh-nguoi-ban", permanent: false },
+      { source: "/", has: [view("admin")], destination: "/quan-tri", permanent: false },
+    ];
+  },
   // Build ra .next/standalone để đóng gói Docker. Trong monorepo phải trỏ tracing về thư mục gốc repo.
   output: "standalone",
   outputFileTracingRoot: path.join(__dirname, "../.."),

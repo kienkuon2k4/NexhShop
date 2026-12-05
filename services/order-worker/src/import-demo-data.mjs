@@ -6,6 +6,7 @@ import { MOCK_PRODUCTS } from '../../../apps/web/src/data/mockData.ts';
 import { OrderStore } from './order-store.mjs';
 
 const store = new OrderStore(resolve(process.env.NEXTSHOP_DB_PATH ?? '.nextshop.sqlite'));
+const DEMO_PASSWORD = '123456';
 const seller = INITIAL_USERS['seller@nextshop.vn'];
 const buyer = INITIAL_USERS['customer@nextshop.vn'];
 const shopId = 'demo-catalog-shop';
@@ -33,7 +34,7 @@ try {
     for (const user of Object.values(INITIAL_USERS)) {
       if (!userExists.get(user.id)) {
         const salt = randomBytes(16).toString('hex');
-        const hash = scryptSync(user.password, salt, 64).toString('hex');
+        const hash = scryptSync(DEMO_PASSWORD, salt, 64).toString('hex');
         addUser.run(user.id, user.email, user.name, `scrypt:${salt}:${hash}`, user.role, user.phone ?? null);
       }
       for (const address of user.savedAddresses ?? []) {

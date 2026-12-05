@@ -30,7 +30,7 @@ export const AccessDeniedView: React.FC<AccessDeniedViewProps> = ({
   const { currentUser, pendingShops } = useAuth();
 
   // Tìm đơn đăng ký gần nhất của user hiện tại
-  const myPendingShop = pendingShops.find(s => s.userEmail === currentUser?.email);
+  const myPendingShop = pendingShops.find(s => s.userEmail === currentUser?.email && s.status === 'PENDING');
 
   if (type === 'admin_forbidden') {
     return (

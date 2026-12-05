@@ -1,21 +1,43 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ShieldCheck, Check, Copy, ArrowRight, RefreshCw, Sparkles, Mail } from 'lucide-react';
+import { CoreApiError, coreApi } from '@/lib/core-api';
 
-interface GoogleOtpFormProps {
-  initialCode?: string;
-  email?: string;
-  ticket?: string;
-}
+const START_URL = '/api/v1/auth/google/start';
 
-export function GoogleOtpForm({ initialCode = '', email = '', ticket = '' }: GoogleOtpFormProps) {
-  const [code, setCode] = useState(initialCode);
+type Challenge = { email: string; devCode: string | null };
+
+/**
+ * Mã OTP đang chờ xác minh gắn với cookie httpOnly của core; form hỏi core email nhận mã
+ * (và mã hiển thị sẵn, chỉ khi môi trường dev không gửi email được).
+ */
+export function GoogleOtpForm() {
+  const [challenge, setChallenge] = useState<Challenge | null>(null);
+  const [code, setCode] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [success, setSuccess] = useState(false);
   const [expired, setExpired] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    coreApi<{ challenge: Challenge | null }>('/auth/google/challenge')
+      .then(result => {
+        if (!active) return;
+        if (result.challenge) setChallenge(result.challenge);
+        else {
+          setExpired(true);
+          setMessage('Phiên xác minh đã hết hạn. Vui lòng tạo mã OTP mới.');
+        }
+      })
+      .catch(error => { if (active) setMessage(error instanceof Error ? error.message : 'Không tải được phiên xác minh.'); });
+    return () => { active = false; };
+  }, []);
+
+  const email = challenge?.email ?? '';
+  const initialCode = challenge?.devCode ?? '';
 
   // Xử lý sao chép mã OTP
   const handleCopyCode = () => {
@@ -47,29 +69,17 @@ export function GoogleOtpForm({ initialCode = '', email = '', ticket = '' }: Goo
     setMessage('');
 
     try {
-      const response = await fetch('/api/auth/google', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, ticket }),
-      });
-      const result = await response.json();
-
-      if (response.ok && result.success) {
-        setSuccess(true);
-        if (result.user?.email) {
-          sessionStorage.setItem('nextshop_auth_email', result.user.email);
-          sessionStorage.setItem('nextshop_auth_user', JSON.stringify(result.user));
-        }
-        setTimeout(() => {
-          window.location.replace('/');
-        }, 800);
-        return;
+      await coreApi('/auth/google/verify', { method: 'POST', body: { code } });
+      setSuccess(true);
+      setTimeout(() => window.location.replace('/'), 800);
+    } catch (error) {
+      if (error instanceof CoreApiError) {
+        // Hết hạn / đã dùng (410) hoặc khóa do sai nhiều lần (429): phải tạo mã mới.
+        setExpired(error.status === 410 || error.status === 429);
+        setMessage(error.message);
+      } else {
+        setMessage('Không thể kết nối đến máy chủ. Vui lòng kiểm tra lại mạng.');
       }
-
-      setExpired(result.restart === true);
-      setMessage(result.message || 'Mã xác minh không đúng.');
-    } catch {
-      setMessage('Không thể kết nối đến máy chủ. Vui lòng kiểm tra lại mạng.');
     } finally {
       setBusy(false);
     }
@@ -186,7 +196,7 @@ export function GoogleOtpForm({ initialCode = '', email = '', ticket = '' }: Goo
 
         {expired && (
           <a
-            href={email ? `/api/auth/google?email=${encodeURIComponent(email)}` : '/api/auth/google'}
+            href={START_URL}
             className="w-full py-2.5 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold text-xs flex items-center justify-center gap-1.5 transition text-center"
           >
             <RefreshCw className="w-3.5 h-3.5" />

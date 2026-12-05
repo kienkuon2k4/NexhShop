@@ -53,19 +53,20 @@ export const requireRole = (...roles: UserRole[]) => async (request: FastifyRequ
   if (!roles.includes(user.role)) throw forbidden();
 };
 
-export async function identityRoutes(app: FastifyInstance, deps: IdentityDeps) {
-  const { config, db, sessions, throttle } = deps;
+/** Tạo phiên đăng nhập mới và đặt cookie phiên. */
+export async function startSession(reply: FastifyReply, { config, sessions }: Pick<IdentityDeps, 'config' | 'sessions'>, userId: string) {
+  const token = await sessions.create(userId);
+  reply.setCookie(SESSION_COOKIE, token, {
+    path: '/',
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: config.cookieSecure,
+    maxAge: config.sessionTtlSeconds,
+  });
+}
 
-  async function startSession(reply: FastifyReply, userId: string) {
-    const token = await sessions.create(userId);
-    reply.setCookie(SESSION_COOKIE, token, {
-      path: '/',
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: config.cookieSecure,
-      maxAge: config.sessionTtlSeconds,
-    });
-  }
+export async function identityRoutes(app: FastifyInstance, deps: IdentityDeps) {
+  const { db, sessions, throttle } = deps;
 
   app.post('/auth/register', async (request, reply) => {
     const input = registerRequestSchema.parse(request.body);
@@ -74,7 +75,7 @@ export async function identityRoutes(app: FastifyInstance, deps: IdentityDeps) {
       name: input.name ?? input.email.split('@')[0],
       passwordHash: await hashPassword(input.password),
     });
-    await startSession(reply, user.id);
+    await startSession(reply, deps, user.id);
     return reply.status(201).send({ user });
   });
 
@@ -90,7 +91,7 @@ export async function identityRoutes(app: FastifyInstance, deps: IdentityDeps) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Email hoặc mật khẩu không đúng.');
     }
     await throttle.reset(email, request.ip);
-    await startSession(reply, credentials.id);
+    await startSession(reply, deps, credentials.id);
     return { user: await repo.findUserById(db, credentials.id) };
   });
 

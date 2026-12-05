@@ -4,6 +4,7 @@ export type ModerationEntry = {
   id: string;
   categories: string[];
   submittedAt: string;
+  submittedByName?: string;
   decidedAt?: string;
   decidedBy?: string;
   reason?: string;
@@ -28,7 +29,7 @@ export function ModerationPanel({ entries, onDecision }: {
           </p>
           <p className="whitespace-pre-wrap break-words text-sm">
             {entry.kind === 'product'
-              ? [entry.product.fullDescription, ...entry.product.bulletPoints].filter(Boolean).join('\n')
+              ? [entry.product.fullDescription, ...(entry.product.bulletPoints ?? [])].filter(Boolean).join('\n')
               : entry.review.comment}
           </p>
           {entry.kind === 'product' && (
@@ -39,7 +40,11 @@ export function ModerationPanel({ entries, onDecision }: {
               ))}
             </div>
           )}
-          <p className="text-sm text-slate-600">AI gắn cờ · {entry.categories.join(', ') || 'Cần xem xét'}</p>
+          <p className="text-sm text-slate-600">
+            AI gắn cờ · {entry.categories.join(', ') || 'Cần xem xét'}
+            {entry.submittedByName && ` · Gửi bởi ${entry.submittedByName}`}
+            {' · '}{new Date(entry.submittedAt).toLocaleString('vi-VN')}
+          </p>
           {entry.status === 'pending' ? (
             <form className="flex flex-wrap gap-2" onSubmit={event => {
               event.preventDefault();

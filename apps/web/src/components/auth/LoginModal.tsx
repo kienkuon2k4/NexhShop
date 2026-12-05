@@ -47,7 +47,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
   // Xóa sạch thông tin nhập sẵn mỗi khi mở modal
-  React.useEffect(() => {
+  const [wasOpen, setWasOpen] = useState(isOpen);
+  if (isOpen !== wasOpen) {
+    setWasOpen(isOpen);
     if (isOpen) {
       setEmailInput('');
       setPasswordInput('');
@@ -55,7 +57,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setErrorMsg('');
       setSuccessNotice(null);
     }
-  }, [isOpen]);
+  }
 
   if (!isOpen) return null;
 
@@ -288,7 +290,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               </div>
 
               <a
-                href="/api/auth/google"
+                href="/api/v1/auth/google/start"
                 className="flex w-full items-center justify-center gap-2.5 rounded-xl border-2 border-slate-200 bg-white hover:bg-slate-50 hover:border-slate-300 py-2.5 px-4 font-bold text-slate-700 transition shadow-xs text-xs group cursor-pointer"
               >
                 <svg className="w-4 h-4 shrink-0 transition group-hover:scale-110" viewBox="0 0 24 24">

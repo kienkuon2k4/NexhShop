@@ -13,6 +13,15 @@ const configSchema = z.object({
   // Mặc định false: rewrite /api/v1 của Next.js chuyển nguyên X-Forwarded-For do client tự gửi,
   // tin header đó thì kẻ tấn công đổi IP giả để né giới hạn đăng nhập.
   TRUST_PROXY: z.union([z.literal('false'), z.coerce.number().int().min(1)]).default('false'),
+  // Đăng nhập Google + OTP. GOOGLE_AUTH_ORIGIN: origin công khai của web (callback đi qua /api/v1 của web).
+  GOOGLE_CLIENT_ID: z.string().trim().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().trim().optional(),
+  GOOGLE_AUTH_ORIGIN: z.url().default('http://localhost:3000'),
+  // Gửi mã OTP qua email bằng Resend.
+  RESEND_API_KEY: z.string().trim().optional(),
+  OTP_FROM_EMAIL: z.string().trim().optional(),
+  // Kiểm duyệt nội dung bằng OpenAI; bỏ trống thì dùng bộ lọc từ khóa nội bộ.
+  OPENAI_API_KEY: z.string().trim().optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
@@ -26,6 +35,10 @@ export type Config = {
   cookieSecure: boolean;
   trustProxy: false | number;
   logLevel: string;
+  openaiApiKey: string | null;
+  google: { clientId: string; clientSecret: string } | null;
+  publicOrigin: string;
+  otpEmail: { apiKey: string; from: string } | null;
 };
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -44,5 +57,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     cookieSecure: c.COOKIE_SECURE ? c.COOKIE_SECURE === 'true' : c.NODE_ENV === 'production',
     trustProxy: c.TRUST_PROXY === 'false' ? false : c.TRUST_PROXY,
     logLevel: c.LOG_LEVEL,
+    openaiApiKey: c.OPENAI_API_KEY || null,
+    google: c.GOOGLE_CLIENT_ID && c.GOOGLE_CLIENT_SECRET
+      ? { clientId: c.GOOGLE_CLIENT_ID, clientSecret: c.GOOGLE_CLIENT_SECRET } : null,
+    publicOrigin: new URL(c.GOOGLE_AUTH_ORIGIN).origin,
+    otpEmail: c.RESEND_API_KEY && c.OTP_FROM_EMAIL ? { apiKey: c.RESEND_API_KEY, from: c.OTP_FROM_EMAIL } : null,
   };
 }
