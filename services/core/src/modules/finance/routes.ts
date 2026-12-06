@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { commissionRateRequestSchema } from '@nextshop/contracts';
 import type { Db } from '../../db.ts';
-import { requireRole, requireUser } from '../identity/routes.ts';
+import { requireRole, requireUser } from '@nextshop/platform/auth';
 import * as repo from './repository.ts';
 
 export async function financeRoutes(app: FastifyInstance, { db }: { db: Db }) {

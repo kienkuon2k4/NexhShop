@@ -4,7 +4,7 @@ import {
   adjustStockRequestSchema, lowStockThresholdRequestSchema, productInputSchema, productModerationContent,
 } from '@nextshop/contracts';
 import type { Db } from '../../db.ts';
-import { requireRole, requireUser } from '../identity/routes.ts';
+import { requireRole, requireUser } from '@nextshop/platform/auth';
 import type { ContentChecker } from '../moderation/checker.ts';
 import * as moderation from '../moderation/repository.ts';
 import * as repo from './repository.ts';
@@ -30,8 +30,8 @@ export async function catalogRoutes(app: FastifyInstance, { db, check }: { db: D
       if (await moderation.hasPending(db, 'product', id, actor.id)) throw moderation.alreadyPending();
       const result = await check(productModerationContent(input));
       if (result.flagged) {
-        const entry = await moderation.enqueue(db, {
-          kind: 'product', action, targetId: id, submittedBy: actor.id, payload: input, categories: result.categories,
+        const entry = await moderation.enqueue(db, actor, {
+          kind: 'product', action, targetId: id, payload: input, categories: result.categories,
         });
         return reply.status(202).send({ pending: true, entry });
       }

@@ -1,8 +1,8 @@
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { AppError } from '../../http/errors.ts';
-import type { RedisClient } from '../../redis.ts';
+import { AppError } from '@nextshop/platform/http';
+import type { RedisClient } from '@nextshop/platform/redis';
 import { findOrCreateGoogleUser } from './repository.ts';
 import { startSession, type IdentityDeps } from './routes.ts';
 

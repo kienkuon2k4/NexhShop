@@ -16,7 +16,7 @@ jobs:
   verify:
     name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
-    # Test tích hợp của core chạy với Postgres và Redis thật.
+    # Test tích hợp của các service chạy với Postgres, Redis và RabbitMQ thật.
     services:
       postgres:
         image: postgres:17-alpine
@@ -32,6 +32,14 @@ jobs:
         ports: ["6379:6379"]
         options: >-
           --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
+      rabbitmq:
+        image: rabbitmq:4-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: nextshop
+          RABBITMQ_DEFAULT_PASS: nextshop
+        ports: ["5672:5672"]
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity" --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,7 +68,7 @@ jobs:
       - run: docker compose --profile app build
       - name: Smoke test
         run: |
-          docker compose --profile app up -d --wait postgres redis rabbitmq core
+          docker compose --profile app up -d --wait postgres redis rabbitmq identity core gateway
           docker compose --profile app up -d web order-worker
           for i in $(seq 1 30); do
             curl -sf -o /dev/null http://127.0.0.1:3000/ && break
@@ -71,11 +79,15 @@ jobs:
             "/xac-minh-google?status=wait"; do curl -sf -o /dev/null "http://127.0.0.1:3000$page"; done
           # Link cũ /?view=... chuyển sang trang mới.
           curl -s -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:3000/?view=cart" | grep -q '/gio-hang'
-          # Core chạy production, chưa cấu hình Google: không có chế độ demo, chuyển về trang báo chưa cấu hình.
+          # Identity chạy production, chưa cấu hình Google: không có chế độ demo, chuyển về trang báo chưa cấu hình.
           curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:3000/api/v1/auth/google/start | grep -q 'xac-minh-google?status=config'
           test "$(docker compose ps order-worker --format '{{.State}}')" = running
-          # Web chuyển /api/v1 sang core; đăng nhập tài khoản demo và dùng lại cookie phiên.
-          curl -sf http://127.0.0.1:3000/api/v1/health
+          # Web chuyển /api/v1 sang gateway; gateway báo cả identity và core đều chạy.
+          curl -sf http://127.0.0.1:3000/api/v1/health | grep -q '"identity":"up","core":"up"'
+          # API nội bộ không mở ra ngoài.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/v1/internal/users/lookup)" = 404
+          # Tài khoản demo nằm ở identity, shop và sản phẩm demo ở core. Đăng nhập và dùng lại cookie phiên.
+          docker compose exec -T identity node src/scripts/seed-demo.ts
           docker compose exec -T core node src/scripts/seed-demo.ts
           curl -sf -c jar.txt -H 'content-type: application/json' \
             -d '{"email":"customer@nextshop.vn","password":"123456"}' http://127.0.0.1:3000/api/v1/auth/login
@@ -86,11 +98,16 @@ jobs:
             -d "{\"checkoutId\":\"$(cat /proc/sys/kernel/random/uuid)\",\"addressId\":\"addr-01\",\"paymentMethod\":\"COD\",\"items\":[{\"productId\":\"shopee-philips-hd9280\",\"quantity\":1}]}" \
             http://127.0.0.1:3000/api/v1/orders/checkout | grep -q '"status":"PENDING"'
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/me/orders | grep -q 'NX-'
-          # Gian hàng: hồ sơ demo chờ duyệt, quản trị viên duyệt thì người mua thành SELLER.
+          # Gian hàng: hồ sơ demo chờ duyệt; duyệt xong core phát sự kiện shop.approved qua RabbitMQ,
+          # identity nhận và nâng người mua thành SELLER (bất đồng bộ, nên chờ tối đa 20 giây).
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/me/shop-applications | grep -q '"status":"PENDING"'
           curl -sf -c admin.txt -H 'content-type: application/json' \
             -d '{"email":"admin@nextshop.vn","password":"123456"}' http://127.0.0.1:3000/api/v1/auth/login
           curl -sf -b admin.txt -X POST http://127.0.0.1:3000/api/v1/admin/shop-applications/req-01/approve | grep -q APPROVED
+          for i in $(seq 1 20); do
+            curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/auth/me | grep -q '"role":"SELLER"' && break
+            sleep 1
+          done
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/auth/me | grep -q '"role":"SELLER"'
           # Flash sale demo chờ duyệt; duyệt xong sản phẩm có giá flash sale.
           FS_ID=$(curl -sf -b admin.txt http://127.0.0.1:3000/api/v1/admin/flash-sales | grep -o '"id":"fs-[^"]*"' | head -1 | cut -d'"' -f4)

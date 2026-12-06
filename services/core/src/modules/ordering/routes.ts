@@ -7,21 +7,22 @@ import {
   updateOrderStatusRequestSchema,
 } from '@nextshop/contracts';
 import type { Db } from '../../db.ts';
-import { requireRole, requireUser } from '../identity/routes.ts';
+import type { UserDirectory } from '../../users.ts';
+import { requireRole, requireUser } from '@nextshop/platform/auth';
 import { listActiveVouchers } from '../promotions/repository.ts';
 import * as repo from './repository.ts';
 
 const params = z.object({ id: z.string().min(1).max(100) });
 const cancelSchema = z.object({ note: z.string().trim().max(500).optional() }).default({});
 
-export async function orderingRoutes(app: FastifyInstance, { db }: { db: Db }) {
+export async function orderingRoutes(app: FastifyInstance, { db, users }: { db: Db; users: UserDirectory }) {
   app.get('/vouchers', async () => ({ vouchers: await listActiveVouchers(db) }));
 
   // ---- Người mua ----
   app.post('/orders/checkout', async (request, reply) => {
     const buyer = requireUser(request);
     const input = checkoutRequestSchema.parse(request.body);
-    return reply.status(201).send({ orders: await repo.checkout(db, buyer, input) });
+    return reply.status(201).send({ orders: await repo.checkout(db, users, buyer, input) });
   });
 
   app.get('/me/orders', async request => ({ orders: await repo.listBuyerOrders(db, requireUser(request).id) }));

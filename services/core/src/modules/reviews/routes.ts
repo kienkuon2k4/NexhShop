@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { createReviewRequestSchema } from '@nextshop/contracts';
 import type { Db } from '../../db.ts';
-import { requireUser } from '../identity/routes.ts';
+import { requireUser } from '@nextshop/platform/auth';
 import type { ContentChecker } from '../moderation/checker.ts';
 import * as repo from './repository.ts';
 

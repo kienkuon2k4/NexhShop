@@ -1,7 +1,7 @@
 import type { ModerationEntryDto, ProductDto, ProductInput, UserDto } from '@nextshop/contracts';
 import { withTransaction, type Db, type Queryable } from '../../db.ts';
 import { AppError, forbidden, notFound } from '../../http/errors.ts';
-import { findUserById } from '../identity/repository.ts';
+import type { UserDirectory } from '../../users.ts';
 import { findShop } from '../shops/repository.ts';
 
 export type ProductRow = {
@@ -138,8 +138,8 @@ export async function assertCanSubmit(db: Queryable, actor: UserDto, id: string)
 }
 
 /** Đăng sản phẩm đã được quản trị viên duyệt, với quyền của người bán đã gửi. */
-export async function publishApproved(db: Db, entry: ModerationEntryDto) {
-  const seller = await findUserById(db, entry.submittedBy);
+export async function publishApproved(db: Db, users: UserDirectory, entry: ModerationEntryDto) {
+  const seller = (await users.findUsers([entry.submittedBy])).get(entry.submittedBy);
   if (!seller) throw notFound('người bán');
   return upsertProduct(db, seller, entry.targetId, entry.payload as ProductInput & Record<string, unknown>);
 }

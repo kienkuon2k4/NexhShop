@@ -1,7 +1,7 @@
 import type { SupportConversationDto, SupportMessageDto, UserDto } from '@nextshop/contracts';
 import { withTransaction, type Db, type Queryable } from '../../db.ts';
 import { notFound } from '../../http/errors.ts';
-import { findUsersByIds } from '../identity/repository.ts';
+import type { UserDirectory } from '../../users.ts';
 import { findShop } from '../shops/repository.ts';
 
 type ConversationRow = { user_id: string; agent_requested: boolean; unread_for_admin: number; updated_at: Date };
@@ -11,10 +11,10 @@ const MESSAGES_PER_CONVERSATION = 200;
 export const AGENT_NAME = '🛡️ Quản Trị Viên Sàn (Admin Support)';
 const AGENT_NOTICE = '🔔 Đã kết nối với Tổng Đài Quản Trị Viên trực ca! Mọi tin nhắn của bạn sẽ được chuyển thẳng tới màn hình Quản Trị Viên Sàn.';
 
-async function toConversations(db: Queryable, rows: ConversationRow[]): Promise<SupportConversationDto[]> {
+async function toConversations(db: Queryable, directory: UserDirectory, rows: ConversationRow[]): Promise<SupportConversationDto[]> {
   if (!rows.length) return [];
   const ids = rows.map(row => row.user_id);
-  const users = await findUsersByIds(db, ids);
+  const users = await directory.findUsers(ids);
   // N tin gần nhất của mỗi hội thoại, theo thứ tự thời gian.
   const { rows: messages } = await db.query<MessageRow>(`
     SELECT * FROM (
@@ -46,15 +46,15 @@ async function toConversations(db: Queryable, rows: ConversationRow[]): Promise<
 }
 
 /** Hội thoại của người dùng; null nếu chưa nhắn lần nào. */
-export async function findConversation(db: Queryable, userId: string) {
+export async function findConversation(db: Queryable, users: UserDirectory, userId: string) {
   const { rows } = await db.query<ConversationRow>(`SELECT * FROM support.conversations WHERE user_id = $1`, [userId]);
-  return (await toConversations(db, rows))[0] ?? null;
+  return (await toConversations(db, users, rows))[0] ?? null;
 }
 
-export async function listConversations(db: Queryable) {
+export async function listConversations(db: Queryable, users: UserDirectory) {
   const { rows } = await db.query<ConversationRow>(
     `SELECT * FROM support.conversations ORDER BY updated_at DESC LIMIT 200`);
-  return toConversations(db, rows);
+  return toConversations(db, users, rows);
 }
 
 async function addMessage(client: Queryable, userId: string, message: {
@@ -70,7 +70,7 @@ async function ensureConversation(client: Queryable, userId: string) {
 }
 
 /** Người dùng nhắn cho ban quản trị: hội thoại chuyển sang chờ quản trị viên. */
-export async function sendUserMessage(db: Db, user: UserDto, text: string) {
+export async function sendUserMessage(db: Db, users: UserDirectory, user: UserDto, text: string) {
   await withTransaction(db, async client => {
     await ensureConversation(client, user.id);
     await addMessage(client, user.id, { sender: 'user', senderId: user.id, senderName: user.name, text });
@@ -78,10 +78,10 @@ export async function sendUserMessage(db: Db, user: UserDto, text: string) {
       UPDATE support.conversations SET agent_requested = true, unread_for_admin = unread_for_admin + 1, updated_at = now()
       WHERE user_id = $1`, [user.id]);
   });
-  return (await findConversation(db, user.id))!;
+  return (await findConversation(db, users, user.id))!;
 }
 
-export async function requestAgent(db: Db, user: UserDto) {
+export async function requestAgent(db: Db, users: UserDirectory, user: UserDto) {
   await withTransaction(db, async client => {
     await ensureConversation(client, user.id);
     const { rows: [row] } = await client.query<{ agent_requested: boolean }>(
@@ -92,15 +92,15 @@ export async function requestAgent(db: Db, user: UserDto) {
       UPDATE support.conversations SET agent_requested = true, unread_for_admin = unread_for_admin + 1, updated_at = now()
       WHERE user_id = $1`, [user.id]);
   });
-  return (await findConversation(db, user.id))!;
+  return (await findConversation(db, users, user.id))!;
 }
 
-export async function switchToBot(db: Db, user: UserDto) {
+export async function switchToBot(db: Db, users: UserDirectory, user: UserDto) {
   await db.query(`UPDATE support.conversations SET agent_requested = false WHERE user_id = $1`, [user.id]);
-  return findConversation(db, user.id);
+  return findConversation(db, users, user.id);
 }
 
-export async function sendAgentMessage(db: Db, admin: UserDto, userId: string, text: string) {
+export async function sendAgentMessage(db: Db, users: UserDirectory, admin: UserDto, userId: string, text: string) {
   await withTransaction(db, async client => {
     const { rowCount } = await client.query(
       `SELECT 1 FROM support.conversations WHERE user_id = $1 FOR UPDATE`, [userId]);
@@ -109,7 +109,7 @@ export async function sendAgentMessage(db: Db, admin: UserDto, userId: string, t
     await client.query(`
       UPDATE support.conversations SET unread_for_admin = 0, updated_at = now() WHERE user_id = $1`, [userId]);
   });
-  return (await findConversation(db, userId))!;
+  return (await findConversation(db, users, userId))!;
 }
 
 export async function markReadByAdmin(db: Queryable, userId: string) {

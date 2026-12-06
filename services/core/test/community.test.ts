@@ -2,32 +2,22 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import type { UserRole } from '@nextshop/contracts';
-import { hashPassword } from '../src/modules/identity/passwords.ts';
-import { createAddress, createUser } from '../src/modules/identity/repository.ts';
 import { createShop } from '../src/modules/shops/repository.ts';
-import { createTestContext, sessionCookie, type TestContext } from './helpers.ts';
+import { createTestContext, type Session, type TestContext } from './helpers.ts';
 
 let ctx: TestContext;
-let passwordHash: string;
 before(async () => {
   ctx = await createTestContext();
-  passwordHash = await hashPassword('matkhau123');
 });
 after(async () => { await ctx.close(); });
 
-type Session = { id: string; cookies: Record<string, string> };
 let admin: Session, seller: Session, buyer: Session, otherBuyer: Session;
 let addressId: string;
 
-async function account(id: string, role: UserRole): Promise<Session> {
-  const email = `${id}@test.vn`;
-  await createUser(ctx.db, { id, email, name: `Tài khoản ${id}`, role, passwordHash });
-  const res = await ctx.app.inject({ method: 'POST', url: '/auth/login', payload: { email, password: 'matkhau123' } });
-  return { id, cookies: sessionCookie(res) };
-}
+const account = (id: string, role: UserRole): Promise<Session> => ctx.signIn(id, role);
 
 const call = (who: Session | null, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
-  ctx.app.inject({ method, url, payload, cookies: who?.cookies });
+  ctx.app.inject({ method, url, payload, headers: who?.headers });
 
 const product = (extra: object = {}) => ({
   title: 'Nồi chiên không dầu', slug: 'noi-chien', category: 'giadung', price: 100_000, stockQuantity: 10,
@@ -44,7 +34,7 @@ beforeEach(async () => {
   buyer = await account('buyer', 'CUSTOMER');
   otherBuyer = await account('buyer-2', 'CUSTOMER');
   await createShop(ctx.db, { sellerId: 'seller', shopName: 'Shop Test', category: 'giadung' });
-  addressId = (await createAddress(ctx.db, 'buyer', {
+  addressId = (await ctx.users.addAddress('buyer', {
     receiverName: 'Người Mua', phone: '0988123456', addressLine: 'Số 1 Cầu Giấy', ward: 'Quan Hoa',
     district: 'Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
   }))[0].id;

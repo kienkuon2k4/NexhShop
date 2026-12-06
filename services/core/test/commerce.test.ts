@@ -2,34 +2,23 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import type { UserRole } from '@nextshop/contracts';
-import { hashPassword } from '../src/modules/identity/passwords.ts';
-import { createAddress, createUser } from '../src/modules/identity/repository.ts';
 import { upsertVoucher } from '../src/modules/promotions/repository.ts';
 import { createShop } from '../src/modules/shops/repository.ts';
-import { createTestContext, sessionCookie, type TestContext } from './helpers.ts';
+import { createTestContext, type Session, type TestContext } from './helpers.ts';
 
 let ctx: TestContext;
-let passwordHash: string;
 before(async () => {
   ctx = await createTestContext();
-  passwordHash = await hashPassword('matkhau123');
 });
 after(async () => { await ctx.close(); });
 
-type Session = { id: string; cookies: Record<string, string> };
 let admin: Session, shopA: Session, shopB: Session, buyer: Session, otherBuyer: Session;
 let addressId: string;
 
-async function account(id: string, role: UserRole): Promise<Session> {
-  const email = `${id}@test.vn`;
-  await createUser(ctx.db, { id, email, name: `Tài khoản ${id}`, role, passwordHash });
-  const res = await ctx.app.inject({ method: 'POST', url: '/auth/login', payload: { email, password: 'matkhau123' } });
-  assert.equal(res.statusCode, 200);
-  return { id, cookies: sessionCookie(res) };
-}
+const account = (id: string, role: UserRole): Promise<Session> => ctx.signIn(id, role);
 
 const call = (who: Session | null, method: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, payload?: object) =>
-  ctx.app.inject({ method, url, payload, cookies: who?.cookies });
+  ctx.app.inject({ method, url, payload, headers: who?.headers });
 
 const product = (extra: object = {}) => ({
   title: 'Nồi chiên thử nghiệm', slug: 'noi-chien', category: 'giadung', price: 100_000, stockQuantity: 5,
@@ -54,7 +43,7 @@ beforeEach(async () => {
   shopB = await account('shop-b', 'SELLER');
   buyer = await account('buyer', 'CUSTOMER');
   otherBuyer = await account('buyer-2', 'CUSTOMER');
-  const address = await createAddress(ctx.db, 'buyer', {
+  const address = await ctx.users.addAddress('buyer', {
     receiverName: 'Người Mua', phone: '0988123456', addressLine: 'Số 1 Cầu Giấy', ward: 'Quan Hoa',
     district: 'Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
   });
@@ -145,7 +134,7 @@ describe('đặt hàng', () => {
   test('không bán vượt tồn kho khi nhiều người đặt cùng lúc', async () => {
     const results = await Promise.all([buyer, otherBuyer, buyer, otherBuyer].map(async who => {
       if (who === otherBuyer) {
-        const [address] = await createAddress(ctx.db, 'buyer-2', {
+        const [address] = await ctx.users.addAddress('buyer-2', {
           receiverName: 'Người Thứ Hai', phone: '0988123457', addressLine: 'Số 2 Cầu Giấy', ward: 'Quan Hoa',
           district: 'Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
         }).then(list => list.filter(a => a.isDefault));
@@ -174,7 +163,7 @@ describe('đặt hàng', () => {
   test('từ chối địa chỉ của người khác, sản phẩm của chính mình và khách chưa đăng nhập', async () => {
     assert.equal((await checkout(otherBuyer, [{ productId: 'p-a', quantity: 1 }])).json().error.code, 'ADDRESS_NOT_FOUND');
     assert.equal((await call(null, 'POST', '/orders/checkout', {})).statusCode, 401);
-    await createAddress(ctx.db, 'shop-a', {
+    await ctx.users.addAddress('shop-a', {
       receiverName: 'Chủ Shop', phone: '0988123458', addressLine: 'Số 3 Cầu Giấy', ward: 'Quan Hoa',
       district: 'Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
     }).then(([address]) => { addressId = address.id; });

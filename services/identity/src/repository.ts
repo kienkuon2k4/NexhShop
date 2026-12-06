@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { AddressDto, UserDto, UserRole } from '@nextshop/contracts';
-import { withTransaction, type Db, type Queryable } from '../../db.ts';
-import { AppError, notFound } from '../../http/errors.ts';
+import { withTransaction, type Db, type Queryable } from '@nextshop/platform/db';
+import { AppError, notFound } from '@nextshop/platform/http';
 
 type UserRow = {
   id: string;

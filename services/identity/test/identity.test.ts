@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { hashPassword, verifyPassword } from '../src/modules/identity/passwords.ts';
-import { createUser } from '../src/modules/identity/repository.ts';
+import { hashPassword, verifyPassword } from '../src/passwords.ts';
+import { createUser } from '../src/repository.ts';
 import { createTestContext, sessionCookie, type TestContext } from './helpers.ts';
 
 let ctx: TestContext;
@@ -84,6 +84,25 @@ describe('đăng ký và đăng nhập', () => {
     // Email khác không bị ảnh hưởng.
     await register({ email: 'c@b.vn', password: 'matkhau123' });
     assert.equal((await login({ email: 'c@b.vn', password: 'matkhau123' })).statusCode, 200);
+  });
+
+  test('sau gateway (tin X-Forwarded-For): khóa theo IP, và trần theo email khi IP bị đổi liên tục', async () => {
+    const behindGateway = await createTestContext({ config: { trustProxy: 1 } });
+    try {
+      const attempt = (password: string, ip: string) => behindGateway.app.inject({
+        method: 'POST', url: '/auth/login', payload: { email: 'a@b.vn', password }, headers: { 'x-forwarded-for': ip },
+      });
+      await behindGateway.app.inject({ method: 'POST', url: '/auth/register', payload: { email: 'a@b.vn', password: 'matkhau123' } });
+      for (let i = 0; i < 5; i++) assert.equal((await attempt('sai', '10.0.0.1')).statusCode, 401);
+      assert.equal((await attempt('matkhau123', '10.0.0.1')).statusCode, 429);
+      // Chủ tài khoản ở IP khác vẫn đăng nhập được.
+      assert.equal((await attempt('matkhau123', '10.0.0.2')).statusCode, 200);
+      // Đổi IP giả mỗi lần: tổng 20 lần sai thì khóa email ở mọi IP.
+      for (let i = 0; i < 15; i++) assert.equal((await attempt('sai', `10.1.0.${i}`)).statusCode, 401);
+      assert.equal((await attempt('matkhau123', '10.2.0.1')).statusCode, 429);
+    } finally {
+      await behindGateway.close();
+    }
   });
 
   test('đăng xuất hủy phiên phía server', async () => {

@@ -1,14 +1,12 @@
-// Nạp dữ liệu demo cho môi trường dev: tài khoản (mật khẩu 123456), sản phẩm, voucher và một đơn đã giao.
+// Nạp dữ liệu demo của core cho môi trường dev: shop, sản phẩm, voucher, marketing, hội thoại và một đơn đã giao.
+// Tài khoản và sổ địa chỉ thuộc service identity: chạy `npm run seed:demo -w @nextshop/identity` (hoặc `npm run db:seed`).
 // Chạy lại nhiều lần không tạo bản trùng và không ghi đè dữ liệu đã sửa.
-// Giữ nguyên id cũ (usr-seller-01...) vì dữ liệu sản phẩm demo gắn sellerId theo các id này.
+// Id tài khoản demo (usr-seller-01...) cố định, khớp với seed của identity.
 import { randomUUID } from 'node:crypto';
-import { FLASH_SALE_SLOTS, type VoucherDto } from '@nextshop/contracts';
-import type { AddressFields } from '../modules/identity/repository.ts';
+import { FLASH_SALE_SLOTS, type AddressDto, type UserDto, type VoucherDto } from '@nextshop/contracts';
 import { loadConfig } from '../config.ts';
 import { createDb, migrate, withTransaction, type Db } from '../db.ts';
 import { displayData, lockProducts, setSponsored, toProductDto } from '../modules/catalog/repository.ts';
-import { hashPassword } from '../modules/identity/passwords.ts';
-import { createAddress, createUser, findUserById, listAddresses } from '../modules/identity/repository.ts';
 import { requestFlashSale, upsertVoucher } from '../modules/promotions/repository.ts';
 import { createShop } from '../modules/shops/repository.ts';
 import { seedConversation } from '../modules/support/repository.ts';
@@ -29,53 +27,31 @@ type DemoShopApplication = {
 const ACCOUNTS_DATA = new URL('../../../../apps/web/src/data/demo-accounts.ts', import.meta.url).href;
 const { DEMO_SHOP_APPLICATIONS } = await import(ACCOUNTS_DATA) as { DEMO_SHOP_APPLICATIONS: DemoShopApplication[] };
 
-const DEMO_PASSWORD = '123456';
-
-const users = [
-  { id: 'usr-admin-01', name: 'Quản Trị Viên Tối Cao', role: 'ADMIN', phone: '0901 888 999', emails: ['admin@nextshop.vn'] },
-  { id: 'usr-seller-01', name: 'Shop Gia Dụng Việt', role: 'SELLER', phone: '0912 888 777', emails: ['seller@nextshop.vn'] },
-  { id: 'usr-seller-02', name: 'NextStreet Fashion Store', role: 'SELLER', phone: '0933 666 888', emails: ['fashion@nextshop.vn', 'thoitrang@nextshop.vn'] },
-  { id: 'usr-seller-03', name: 'TechZone Phụ Kiện Store', role: 'SELLER', phone: '0977 111 222', emails: ['tech@nextshop.vn', 'dientu@nextshop.vn'] },
-  { id: 'usr-seller-04', name: 'NextTravel Balo Store', role: 'SELLER', phone: '0944 555 333', emails: ['travel@nextshop.vn', 'phukien@nextshop.vn'] },
-  { id: 'usr-cust-01', name: 'Nguyễn Văn Mua', role: 'CUSTOMER', phone: '0988 123 456', emails: ['customer@nextshop.vn'] },
-] as const;
-
-const customerAddresses: Array<AddressFields & { id: string }> = [
-  {
-    id: 'addr-01', receiverName: 'Nguyễn Văn Mua', phone: '0988 123 456', addressLine: 'Số 18, Ngõ 86 Cầu Giấy',
-    ward: 'Phường Quan Hoa', district: 'Quận Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
-  },
-  {
-    id: 'addr-02', receiverName: 'Nguyễn Văn Mua (Văn Phòng Tech)', phone: '0912 345 678',
-    addressLine: 'Tầng 5, Tòa Nhà Keangnam Landmark 72, Đường Phạm Hùng', ward: 'Phường Mễ Trì',
-    district: 'Quận Nam Từ Liêm', city: 'Hà Nội', label: 'WORK', isDefault: false,
-  },
-];
+// Tài khoản demo mà dữ liệu của core tham chiếu tới (seed của identity tạo các tài khoản này với cùng id).
+const DEMO_ACCOUNT_IDS: Record<string, string> = {
+  'admin@nextshop.vn': 'usr-admin-01',
+  'seller@nextshop.vn': 'usr-seller-01',
+  'customer@nextshop.vn': 'usr-cust-01',
+};
+const DEMO_SELLER: UserDto = {
+  id: 'usr-seller-01', email: 'seller@nextshop.vn', name: 'Shop Gia Dụng Việt', role: 'SELLER', phone: '0912 888 777',
+};
+// Địa chỉ chụp vào đơn đã giao (giống địa chỉ addr-01 trong seed của identity).
+const DEMO_DELIVERY_ADDRESS: AddressDto = {
+  id: 'addr-01', receiverName: 'Nguyễn Văn Mua', phone: '0988 123 456', addressLine: 'Số 18, Ngõ 86 Cầu Giấy',
+  ward: 'Phường Quan Hoa', district: 'Quận Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
+};
 
 const db = createDb(loadConfig().databaseUrl);
 try {
   await migrate(db, console.log);
-  const passwordHash = await hashPassword(DEMO_PASSWORD);
-  for (const user of users) {
-    if (await findUserById(db, user.id)) continue;
-    const [primary, ...aliases] = user.emails;
-    await createUser(db, { id: user.id, email: primary, name: user.name, role: user.role, phone: user.phone, passwordHash });
-    for (const alias of aliases) {
-      await db.query(`INSERT INTO identity.user_emails (email, user_id) VALUES ($1, $2)`, [alias, user.id]);
-    }
-    console.log(`Tạo tài khoản ${user.emails.join(', ')} (${user.role})`);
-  }
-  for (const { id, ...address } of customerAddresses) {
-    const exists = await db.query(`SELECT 1 FROM identity.shipping_addresses WHERE id = $1`, [id]);
-    if (!exists.rowCount) await createAddress(db, 'usr-cust-01', address, id);
-  }
   await seedShops(db);
   await seedCatalog(db);
   await seedVouchers(db);
   await seedMarketing(db);
   await seedSupport(db);
   await seedDeliveredOrder(db);
-  console.log(`Xong. Mật khẩu mọi tài khoản demo: ${DEMO_PASSWORD}`);
+  console.log('Core: xong.');
 } finally {
   await db.end();
 }
@@ -107,7 +83,7 @@ async function seedMarketing(db: Db) {
     if (rowCount) await setSponsored(db, product.id, true);
   }
   const { rowCount } = await db.query(`SELECT 1 FROM promotions.flash_sale_requests LIMIT 1`);
-  const seller = await findUserById(db, 'usr-seller-01');
+  const seller = DEMO_SELLER;
   const candidate = MOCK_PRODUCTS.find(entry => entry.sellerId === 'usr-seller-01' && !entry.isFlashSale && entry.inStock);
   if (!rowCount && seller && candidate) {
     await requestFlashSale(db, seller, {
@@ -175,8 +151,7 @@ async function seedVouchers(db: Db) {
 async function seedDeliveredOrder(db: Db) {
   const orderId = 'ord-init-01';
   if ((await db.query(`SELECT 1 FROM ordering.orders WHERE id = $1`, [orderId])).rowCount) return;
-  const address = (await listAddresses(db, 'usr-cust-01')).find(entry => entry.id === 'addr-01');
-  if (!address) return;
+  const address = DEMO_DELIVERY_ADDRESS;
   await withTransaction(db, async client => {
     const product = (await lockProducts(client, ['shopee-philips-hd9280'])).get('shopee-philips-hd9280');
     if (!product) return;
@@ -229,10 +204,8 @@ async function seedShops(db: Db) {
   ] as const;
   for (const shop of shops) await createShop(db, shop);
 
-  const emails = await db.query<{ email: string; user_id: string }>(`SELECT email, user_id FROM identity.user_emails`);
-  const userByEmail = new Map(emails.rows.map(row => [row.email, row.user_id]));
   for (const application of DEMO_SHOP_APPLICATIONS) {
-    const userId = userByEmail.get(application.userEmail);
+    const userId = DEMO_ACCOUNT_IDS[application.userEmail];
     if (!userId) continue;
     await db.query(`
       INSERT INTO shops.applications (id, user_id, shop_name, description, category, phone, tax_or_id, address,

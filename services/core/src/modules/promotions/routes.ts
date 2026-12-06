@@ -8,7 +8,7 @@ import {
   voucherStatusRequestSchema,
 } from '@nextshop/contracts';
 import type { Db } from '../../db.ts';
-import { requireRole, requireUser } from '../identity/routes.ts';
+import { requireRole, requireUser } from '@nextshop/platform/auth';
 import * as repo from './repository.ts';
 
 const idParams = z.object({ id: z.string().min(1).max(100) });

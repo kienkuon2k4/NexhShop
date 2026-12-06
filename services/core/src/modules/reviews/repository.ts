@@ -82,8 +82,8 @@ export async function createReview(
   };
   const result = await check({ text: `${payload.userName}\n${payload.comment}` });
   if (result.flagged) {
-    const entry = await moderation.enqueue(db, {
-      kind: 'review', targetId: productId, submittedBy: user.id, payload, categories: result.categories,
+    const entry = await moderation.enqueue(db, user, {
+      kind: 'review', targetId: productId, payload, categories: result.categories,
     });
     return { pending: true, entry };
   }

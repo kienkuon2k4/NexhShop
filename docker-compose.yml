@@ -1,7 +1,9 @@
 # Hạ tầng dev cho NextShop.
 #   npm run infra:up              -> chỉ chạy hạ tầng (Postgres, Redis, RabbitMQ), app chạy bằng npm run dev
-#   docker compose --profile app up -d --build  -> chạy cả core, web và order-worker trong container
-#   docker compose exec core node src/scripts/seed-demo.ts  -> nạp tài khoản demo
+#   docker compose --profile app up -d --build  -> chạy cả identity, core, gateway, web và order-worker trong container
+#   docker compose exec identity node src/scripts/seed-demo.ts && docker compose exec core node src/scripts/seed-demo.ts
+#                                                -> nạp tài khoản demo (identity) và shop, sản phẩm demo (core)
+# Chỉ web mở cổng ra máy chủ; gateway, identity, core chỉ nằm trong mạng nội bộ của compose.
 name: nextshop
 
 x-healthcheck: &healthcheck
@@ -44,18 +46,20 @@ services:
       <<: *healthcheck
       test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
 
-  core:
+  identity:
     profiles: [app]
     build:
       context: .
-      dockerfile: services/core/Dockerfile
+      dockerfile: services/identity/Dockerfile
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/${POSTGRES_DB:-nextshop}
+      IDENTITY_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_identity
       REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key}
+      # Khóa ký token nội bộ; bỏ trống thì identity tự tạo và lưu trong database của nó.
+      JWT_PRIVATE_KEY: ${JWT_PRIVATE_KEY:-}
       # Chạy qua http://localhost nên không đặt cờ Secure cho cookie. Bật lại khi có HTTPS.
       COOKIE_SECURE: "false"
-      # Kiểm duyệt nội dung bằng OpenAI; bỏ trống thì core dùng bộ lọc từ khóa.
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       # Đăng nhập Google + OTP qua email; bỏ trống GOOGLE_* thì dùng tài khoản Google demo (ngoài production).
       GOOGLE_AUTH_ORIGIN: ${GOOGLE_AUTH_ORIGIN:-http://localhost:3000}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
@@ -64,9 +68,50 @@ services:
       OTP_FROM_EMAIL: ${OTP_FROM_EMAIL:-}
     healthcheck:
       <<: *healthcheck
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4100/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  core:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: services/core/Dockerfile
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/${POSTGRES_DB:-nextshop}
+      REDIS_URL: redis://redis:6379
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
+      IDENTITY_URL: http://identity:4100
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key}
+      # Kiểm duyệt nội dung bằng OpenAI; bỏ trống thì core dùng bộ lọc từ khóa.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    healthcheck:
+      <<: *healthcheck
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
     depends_on:
       postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      # Core khởi động được khi identity chưa lên (khóa JWKS lấy khi có request đầu tiên); chỉ cần thứ tự khởi động.
+      identity: { condition: service_started }
+
+  gateway:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    environment:
+      CORE_URL: http://core:4000
+      IDENTITY_URL: http://identity:4100
+      REDIS_URL: redis://redis:6379
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key}
+    healthcheck:
+      <<: *healthcheck
+      # Gateway sống là đủ; /health của nó báo cả service phía sau, có thể 503 khi một service tắt.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(() => process.exit(0), () => process.exit(1))"]
+    depends_on:
       redis: { condition: service_healthy }
 
   web:
@@ -75,14 +120,14 @@ services:
       context: .
       dockerfile: apps/web/Dockerfile
       args:
-        CORE_API_URL: http://core:4000
+        API_GATEWAY_URL: http://gateway:8080
     env_file:
       - path: .env
         required: false
     ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
     volumes: [web-data:/app/apps/web/data]
     depends_on:
-      core: { condition: service_healthy }
+      gateway: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
 
   order-worker:

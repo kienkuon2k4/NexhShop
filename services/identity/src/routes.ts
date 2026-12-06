@@ -1,22 +1,20 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   addressInputSchema,
   loginRequestSchema,
   registerRequestSchema,
   updateProfileRequestSchema,
-  type UserDto,
-  type UserRole,
 } from '@nextshop/contracts';
-import type { Config } from '../../config.ts';
-import type { Db } from '../../db.ts';
-import { AppError, forbidden, unauthorized } from '../../http/errors.ts';
+import type { Config } from './config.ts';
+import type { Db } from '@nextshop/platform/db';
+import { requireUser } from '@nextshop/platform/auth';
+import { AppError } from '@nextshop/platform/http';
 import { getDummyHash, hashPassword, verifyPassword } from './passwords.ts';
 import * as repo from './repository.ts';
 import { LoginThrottle, SESSION_COOKIE, SessionStore } from './sessions.ts';
 
 declare module 'fastify' {
   interface FastifyRequest {
-    user: UserDto | null;
     sessionToken: string | null;
   }
 }
@@ -28,7 +26,10 @@ export type IdentityDeps = {
   throttle: LoginThrottle;
 };
 
-/** Gắn request.user từ cookie phiên. Đăng ký ở cấp app để mọi module dùng được. */
+/**
+ * Gắn request.user từ cookie phiên. Identity là service duy nhất đọc cookie phiên;
+ * service khác nhận người dùng qua token nội bộ do gateway đổi từ phiên này (xem internal.ts).
+ */
 export function registerAuthentication(app: FastifyInstance, { db, sessions }: IdentityDeps) {
   app.decorateRequest('user', null);
   app.decorateRequest('sessionToken', null);
@@ -41,17 +42,6 @@ export function registerAuthentication(app: FastifyInstance, { db, sessions }: I
     request.user = await repo.findUserById(db, userId);
   });
 }
-
-export function requireUser(request: FastifyRequest): UserDto {
-  if (!request.user) throw unauthorized();
-  return request.user;
-}
-
-/** preHandler kiểm tra quyền, dùng cho route của các module khác. */
-export const requireRole = (...roles: UserRole[]) => async (request: FastifyRequest) => {
-  const user = requireUser(request);
-  if (!roles.includes(user.role)) throw forbidden();
-};
 
 /** Tạo phiên đăng nhập mới và đặt cookie phiên. */
 export async function startSession(reply: FastifyReply, { config, sessions }: Pick<IdentityDeps, 'config' | 'sessions'>, userId: string) {

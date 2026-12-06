@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { ModerationEntryDto, ModerationKind, ModerationStatus, UserDto } from '@nextshop/contracts';
 import type { Queryable } from '../../db.ts';
 import { AppError, notFound } from '../../http/errors.ts';
-import { findUsersByIds } from '../identity/repository.ts';
+import type { UserDirectory } from '../../users.ts';
 
 type EntryRow = {
   id: string; kind: ModerationKind; action: 'create' | 'edit' | null; target_id: string; submitted_by: string;
@@ -10,8 +10,8 @@ type EntryRow = {
   created_at: Date; decided_at: Date | null; decided_by: string | null;
 };
 
-async function toEntries(db: Queryable, rows: EntryRow[]): Promise<ModerationEntryDto[]> {
-  const users = await findUsersByIds(db, rows.flatMap(row => [row.submitted_by, ...(row.decided_by ? [row.decided_by] : [])]));
+/** Tên người gửi / người duyệt lấy từ `users` (đã tra trước). */
+function toEntries(rows: EntryRow[], users: Map<string, UserDto>): ModerationEntryDto[] {
   return rows.map(row => ({
     id: row.id,
     kind: row.kind,
@@ -29,13 +29,15 @@ async function toEntries(db: Queryable, rows: EntryRow[]): Promise<ModerationEnt
   }));
 }
 
-export async function listEntries(db: Queryable, filter: { submittedBy?: string; kind?: ModerationKind; id?: string } = {}) {
+export async function listEntries(db: Queryable, users: UserDirectory,
+  filter: { submittedBy?: string; kind?: ModerationKind; id?: string } = {}) {
   const { rows } = await db.query<EntryRow>(`
     SELECT * FROM moderation.entries
     WHERE ($1::text IS NULL OR submitted_by = $1) AND ($2::text IS NULL OR kind = $2) AND ($3::text IS NULL OR id = $3)
     ORDER BY (status = 'PENDING') DESC, created_at DESC LIMIT 300`,
   [filter.submittedBy ?? null, filter.kind ?? null, filter.id ?? null]);
-  return toEntries(db, rows);
+  const names = await users.findUsers(rows.flatMap(row => [row.submitted_by, ...(row.decided_by ? [row.decided_by] : [])]));
+  return toEntries(rows, names);
 }
 
 /** Có bản chờ duyệt của người này cho cùng nội dung chưa. */
@@ -49,21 +51,20 @@ export async function hasPending(db: Queryable, kind: ModerationKind, targetId: 
 const alreadyPending = () => new AppError(409, 'MODERATION_PENDING', 'Nội dung này đang chờ quản trị viên duyệt.');
 
 /** Đưa nội dung bị gắn cờ vào hàng đợi; mỗi người một bản chờ duyệt cho cùng nội dung. */
-export async function enqueue(db: Queryable, entry: {
-  kind: ModerationKind; action?: 'create' | 'edit'; targetId: string; submittedBy: string;
+export async function enqueue(db: Queryable, submitter: UserDto, entry: {
+  kind: ModerationKind; action?: 'create' | 'edit'; targetId: string;
   payload: ModerationEntryDto['payload']; categories: string[];
 }) {
-  const id = `mod-${randomUUID()}`;
   try {
-    await db.query(`
+    const { rows } = await db.query<EntryRow>(`
       INSERT INTO moderation.entries (id, kind, action, target_id, submitted_by, payload, categories)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-    [id, entry.kind, entry.action ?? null, entry.targetId, entry.submittedBy, entry.payload, entry.categories]);
+      VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+    [`mod-${randomUUID()}`, entry.kind, entry.action ?? null, entry.targetId, submitter.id, entry.payload, entry.categories]);
+    return toEntries(rows, new Map([[submitter.id, submitter]]))[0];
   } catch (error) {
     if ((error as { code?: string }).code === '23505') throw alreadyPending();
     throw error;
   }
-  return (await listEntries(db, { id }))[0];
 }
 
 export { alreadyPending };
@@ -76,7 +77,8 @@ export async function claim(db: Queryable, admin: UserDto, id: string, status: E
   const { rows: [row] } = await db.query<EntryRow>(`
     UPDATE moderation.entries SET status = $2, reason = $3, decided_at = now(), decided_by = $4
     WHERE id = $1 AND status = 'PENDING' RETURNING *`, [id, status, reason || null, admin.id]);
-  if (row) return (await toEntries(db, [row]))[0];
+  // Tên người gửi không cần ở đây: nơi gọi chỉ dùng nội dung để áp dụng.
+  if (row) return toEntries([row], new Map([[admin.id, admin]]))[0];
   const exists = await db.query(`SELECT 1 FROM moderation.entries WHERE id = $1`, [id]);
   if (!exists.rowCount) throw notFound('nội dung kiểm duyệt');
   throw new AppError(409, 'MODERATION_DECIDED', 'Nội dung này đã được xử lý.');

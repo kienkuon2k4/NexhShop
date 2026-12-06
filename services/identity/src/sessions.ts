@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
-import type { RedisClient } from '../../redis.ts';
+import type { RedisClient } from '@nextshop/platform/redis';
 
-export const SESSION_COOKIE = 'nextshop_session';
+export { SESSION_COOKIE } from '@nextshop/platform/auth';
 
 // Redis chỉ giữ hash của token: lộ dữ liệu Redis cũng không dùng được để đăng nhập.
 const sessionKey = (token: string) => `sess:${createHash('sha256').update(token).digest('hex')}`;
@@ -43,12 +43,14 @@ export class SessionStore {
 }
 
 const MAX_FAILURES = 5;
+const MAX_FAILURES_PER_EMAIL = 20;
 const WINDOW_SECONDS = 15 * 60;
 
 /**
- * Khóa tạm đăng nhập sau nhiều lần sai, theo cặp email + IP.
- * Khi TRUST_PROXY=false, IP là địa chỉ của web server nên thực tế khóa theo email:
- * chặn dò mật khẩu, đổi lại ai biết email có thể làm chủ tài khoản bị khóa 15 phút.
+ * Khóa tạm đăng nhập sau nhiều lần sai: 5 lần theo cặp email + IP, hoặc 20 lần theo email từ mọi IP.
+ * IP lấy từ X-Forwarded-For do gateway đặt; nếu web mở thẳng ra internet mà không có reverse proxy ghi đè header này,
+ * kẻ dò mật khẩu có thể đổi IP giả, nên trần theo email vẫn giới hạn số lần thử. Đổi lại ai biết email
+ * có thể làm chủ tài khoản bị khóa tối đa 15 phút.
  */
 export class LoginThrottle {
   private readonly redis: RedisClient;
@@ -57,22 +59,25 @@ export class LoginThrottle {
     this.redis = redis;
   }
 
-  private key(email: string, ip: string) {
-    return `login-fail:${email}:${ip}`;
+  private keys(email: string, ip: string) {
+    return { pair: `login-fail:${email}:${ip}`, email: `login-fail-email:${email}` };
   }
 
   async isBlocked(email: string, ip: string): Promise<boolean> {
-    const count = Number(await this.redis.get(this.key(email, ip)) ?? 0);
-    return count >= MAX_FAILURES;
+    const keys = this.keys(email, ip);
+    const [pair, total] = await this.redis.mGet([keys.pair, keys.email]);
+    return Number(pair ?? 0) >= MAX_FAILURES || Number(total ?? 0) >= MAX_FAILURES_PER_EMAIL;
   }
 
   async recordFailure(email: string, ip: string): Promise<void> {
-    const key = this.key(email, ip);
-    const count = await this.redis.incr(key);
-    if (count === 1) await this.redis.expire(key, WINDOW_SECONDS);
+    for (const key of Object.values(this.keys(email, ip))) {
+      const count = await this.redis.incr(key);
+      if (count === 1) await this.redis.expire(key, WINDOW_SECONDS);
+    }
   }
 
+  /** Đăng nhập đúng: xóa đếm của IP này; đếm theo email giữ lại để kẻ dò từ IP khác không được làm lại từ đầu. */
   async reset(email: string, ip: string): Promise<void> {
-    await this.redis.del(this.key(email, ip));
+    await this.redis.del(this.keys(email, ip).pair);
   }
 }

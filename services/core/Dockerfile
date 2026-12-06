@@ -6,10 +6,14 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/
 COPY services/core/package.json services/core/
+COPY services/identity/package.json services/identity/
+COPY services/gateway/package.json services/gateway/
 COPY services/order-worker/package.json services/order-worker/
 COPY packages/contracts/package.json packages/contracts/
+COPY packages/platform/package.json packages/platform/
 RUN npm ci --omit=dev --workspace @nextshop/core
 COPY packages/contracts packages/contracts
+COPY packages/platform packages/platform
 COPY services/core services/core
 # Dữ liệu demo cho src/scripts/seed-demo.ts (danh mục sản phẩm vẫn khai báo trong web).
 COPY apps/web/src/data apps/web/src/data

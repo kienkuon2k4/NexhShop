@@ -26,7 +26,7 @@ import { withTransaction, type Db, type Queryable } from '../../db.ts';
 import { AppError, notFound } from '../../http/errors.ts';
 import * as catalog from '../catalog/repository.ts';
 import { getCommissionRate } from '../finance/repository.ts';
-import { listAddresses } from '../identity/repository.ts';
+import type { UserDirectory } from '../../users.ts';
 import { consumeVoucher, lockVoucher, recordFlashSaleSold } from '../promotions/repository.ts';
 
 type OrderRow = {
@@ -220,8 +220,9 @@ type CheckoutInput = z.output<typeof checkoutRequestSchema>;
  * Giỏ có sản phẩm của nhiều shop được tách thành một đơn cho mỗi shop.
  * Gửi lại cùng checkoutId trả về các đơn đã tạo, không tạo đơn trùng.
  */
-export async function checkout(db: Db, buyer: UserDto, input: CheckoutInput, now = new Date()): Promise<OrderDto[]> {
-  const address = (await listAddresses(db, buyer.id)).find(entry => entry.id === input.addressId);
+export async function checkout(db: Db, users: UserDirectory, buyer: UserDto, input: CheckoutInput, now = new Date()): Promise<OrderDto[]> {
+  // Địa chỉ thuộc service identity; chụp lại vào đơn để đơn không đổi khi người mua sửa sổ địa chỉ.
+  const address = await users.findAddress(buyer.id, input.addressId);
   if (!address) throw new AppError(400, 'ADDRESS_NOT_FOUND', 'Không tìm thấy địa chỉ nhận hàng. Vui lòng chọn lại.');
 
   const orderIds = await withTransaction(db, async client => {

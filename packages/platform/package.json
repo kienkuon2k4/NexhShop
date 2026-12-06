@@ -1,0 +1,32 @@
+{
+  "name": "@nextshop/platform",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./auth": "./src/auth.ts",
+    "./db": "./src/db.ts",
+    "./http": "./src/http.ts",
+    "./internal": "./src/internal.ts",
+    "./messaging": "./src/messaging.ts",
+    "./redis": "./src/redis.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --env-file-if-exists=../../.env --test --test-concurrency=1 test/*.test.ts"
+  },
+  "dependencies": {
+    "@nextshop/contracts": "*",
+    "amqplib": "^2.4.3",
+    "fastify": "^5.12.8",
+    "jose": "^6.3.0",
+    "pg": "^8.23.1",
+    "redis": "^6.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/pg": "^8.23.1",
+    "typescript": "^5.9.3"
+  }
+}

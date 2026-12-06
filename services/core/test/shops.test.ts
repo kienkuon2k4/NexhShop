@@ -1,31 +1,21 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import type { UserRole } from '@nextshop/contracts';
-import { hashPassword } from '../src/modules/identity/passwords.ts';
-import { createUser } from '../src/modules/identity/repository.ts';
 import { createShop } from '../src/modules/shops/repository.ts';
-import { createTestContext, sessionCookie, type TestContext } from './helpers.ts';
+import { createTestContext, type Session, type TestContext } from './helpers.ts';
 
 let ctx: TestContext;
-let passwordHash: string;
 before(async () => {
   ctx = await createTestContext();
-  passwordHash = await hashPassword('matkhau123');
 });
 after(async () => { await ctx.close(); });
 
-type Session = { id: string; cookies: Record<string, string> };
 let admin: Session, buyer: Session, otherBuyer: Session, seller: Session;
 
-async function account(id: string, role: UserRole): Promise<Session> {
-  const email = `${id}@test.vn`;
-  await createUser(ctx.db, { id, email, name: `Tài khoản ${id}`, role, passwordHash });
-  const res = await ctx.app.inject({ method: 'POST', url: '/auth/login', payload: { email, password: 'matkhau123' } });
-  return { id, cookies: sessionCookie(res) };
-}
+const account = (id: string, role: UserRole): Promise<Session> => ctx.signIn(id, role);
 
 const call = (who: Session | null, method: 'GET' | 'POST' | 'PUT', url: string, payload?: object) =>
-  ctx.app.inject({ method, url, payload, cookies: who?.cookies });
+  ctx.app.inject({ method, url, payload, headers: who?.headers });
 
 const application = (extra: object = {}) => ({
   shopName: 'Thời Trang Hub', description: 'Chuyên áo thun unisex chất lượng cao.', category: 'thoitrang',
@@ -68,7 +58,7 @@ describe('hồ sơ mở shop', () => {
     assert.equal((await call(otherBuyer, 'GET', '/me/shop-applications')).json().applications.length, 0);
   });
 
-  test('duyệt tạo gian hàng và cấp quyền SELLER ngay trong phiên đang mở', async () => {
+  test('duyệt tạo gian hàng và ghi sự kiện shop.approved vào outbox để identity cấp quyền SELLER', async () => {
     const { application: created } = (await call(buyer, 'POST', '/shop-applications', application())).json();
     assert.equal((await call(buyer, 'POST', `/admin/shop-applications/${created.id}/approve`)).statusCode, 403);
     assert.equal((await call(buyer, 'GET', '/admin/shop-applications')).statusCode, 403);
@@ -78,8 +68,15 @@ describe('hồ sơ mở shop', () => {
     assert.equal(approved.json().application.status, 'APPROVED');
     assert.equal((await call(admin, 'POST', `/admin/shop-applications/${created.id}/approve`)).statusCode, 409);
 
-    // Cùng cookie phiên cũ: vai trò mới có hiệu lực ngay.
-    assert.equal((await call(buyer, 'GET', '/auth/me')).json().user.role, 'SELLER');
+    // Sự kiện nằm trong outbox, ghi cùng transaction với gian hàng; relay sẽ đẩy lên RabbitMQ.
+    const { rows: events } = await ctx.db.query(`SELECT type, envelope FROM messaging.outbox`);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, 'shop.approved');
+    assert.deepEqual(events[0].envelope.payload, { applicationId: created.id, sellerId: 'buyer', shopName: 'Thời Trang Hub' });
+    assert.equal(events[0].envelope.producer, 'core');
+
+    // Identity xử lý sự kiện xong thì token kế tiếp của người này mang vai trò SELLER.
+    buyer = await ctx.signIn('buyer', 'SELLER');
     const shop = (await call(buyer, 'GET', '/me/shop')).json().shop;
     assert.equal(shop.shopName, 'Thời Trang Hub');
     assert.equal(shop.pickupAddress, 'Số 25 Phố Huế, Hà Nội');
@@ -102,8 +99,21 @@ describe('hồ sơ mở shop', () => {
     assert.equal(rejected.json().application.status, 'REJECTED');
     assert.equal(rejected.json().application.rejectReason, 'Thiếu giấy tờ');
     assert.equal((await call(admin, 'POST', `/admin/shop-applications/${created.id}/approve`)).statusCode, 409);
-    assert.equal((await call(buyer, 'GET', '/auth/me')).json().user.role, 'CUSTOMER');
+    const { rowCount } = await ctx.db.query(`SELECT 1 FROM messaging.outbox`);
+    assert.equal(rowCount, 0, 'từ chối không phát sự kiện cấp quyền');
     assert.equal((await call(buyer, 'POST', '/shop-applications', application())).statusCode, 201);
+  });
+
+  test('identity không trả lời thì không duyệt được và không đổi gì', async () => {
+    const { application: created } = (await call(buyer, 'POST', '/shop-applications', application())).json();
+    ctx.users.down = true;
+    const res = await call(admin, 'POST', `/admin/shop-applications/${created.id}/approve`);
+    assert.equal(res.statusCode, 503);
+    assert.equal(res.json().error.code, 'SERVICE_UNAVAILABLE');
+    ctx.users.down = false;
+    const { rows } = await ctx.db.query(`SELECT status FROM shops.applications WHERE id = $1`, [created.id]);
+    assert.equal(rows[0].status, 'PENDING');
+    assert.equal((await ctx.db.query(`SELECT 1 FROM messaging.outbox`)).rowCount, 0);
   });
 
   test('người bán chưa có gian hàng không đăng được sản phẩm', async () => {

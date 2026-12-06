@@ -24,3 +24,14 @@ export type EventEnvelope<TType extends string, TPayload> = {
   correlationId?: string;
   payload: TPayload;
 };
+
+// ---------- Sự kiện giữa các service (routing key = type) ----------
+
+/** Shop được duyệt (core/shops): identity nâng tài khoản người nộp lên SELLER. */
+export const SHOP_APPROVED = 'shop.approved';
+export const shopApprovedPayloadSchema = z.object({
+  applicationId: z.string().min(1),
+  sellerId: z.string().min(1),
+  shopName: z.string().min(1),
+});
+export type ShopApprovedPayload = z.infer<typeof shopApprovedPayloadSchema>;

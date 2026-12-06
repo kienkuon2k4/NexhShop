@@ -6,8 +6,11 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/
 COPY services/core/package.json services/core/
+COPY services/identity/package.json services/identity/
+COPY services/gateway/package.json services/gateway/
 COPY services/order-worker/package.json services/order-worker/
 COPY packages/contracts/package.json packages/contracts/
+COPY packages/platform/package.json packages/platform/
 RUN npm ci --omit=dev --workspace @nextshop/order-worker
 COPY packages/contracts packages/contracts
 COPY services/order-worker services/order-worker

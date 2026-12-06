@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { hashPassword } from '../src/modules/identity/passwords.ts';
-import { createUser } from '../src/modules/identity/repository.ts';
+import { hashPassword } from '../src/passwords.ts';
+import { createUser } from '../src/repository.ts';
 import { createTestContext, sessionCookie, type TestContext } from './helpers.ts';
 
 const ORIGIN = 'https://shop.test';

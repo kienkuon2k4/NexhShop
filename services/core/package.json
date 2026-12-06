@@ -18,10 +18,9 @@
   },
   "dependencies": {
     "@nextshop/contracts": "*",
-    "@fastify/cookie": "^11.1.5",
+    "@nextshop/platform": "*",
     "fastify": "^5.12.8",
     "pg": "^8.23.1",
-    "redis": "^6.4.0",
     "zod": "^4.6.7"
   }
 }

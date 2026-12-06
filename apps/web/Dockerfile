@@ -4,15 +4,18 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/
 COPY services/core/package.json services/core/
+COPY services/identity/package.json services/identity/
+COPY services/gateway/package.json services/gateway/
 COPY services/order-worker/package.json services/order-worker/
 COPY packages/contracts/package.json packages/contracts/
+COPY packages/platform/package.json packages/platform/
 RUN npm ci --workspace @nextshop/web
 
 FROM deps AS build
-# Rewrite /api/v1 -> core được ghi vào bản build, nên địa chỉ core phải có lúc build.
-ARG CORE_API_URL=http://core:4000
+# Rewrite /api/v1 -> gateway được ghi vào bản build, nên địa chỉ gateway phải có lúc build.
+ARG API_GATEWAY_URL=http://gateway:8080
 ENV NEXT_TELEMETRY_DISABLED=1 \
-    CORE_API_URL=$CORE_API_URL
+    API_GATEWAY_URL=$API_GATEWAY_URL
 COPY packages packages
 COPY apps/web apps/web
 RUN npm run build -w @nextshop/web
