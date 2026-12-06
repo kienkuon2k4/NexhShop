@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { FLASH_SALE_SLOTS, type UserRole } from '@nextshop/contracts';
+import { randomUUID } from 'node:crypto';
+import {
+  CHECKOUT_REQUESTED, FLASH_SALE_ENDED, FLASH_SALE_SLOTS, FLASH_SALE_STARTED, STOCK_RESERVED, type UserRole,
+} from '@nextshop/contracts';
 import { createShop } from '../src/modules/shops/repository.ts';
 import { createTestContext, type Session, type TestContext } from './helpers.ts';
 
@@ -12,7 +14,6 @@ before(async () => {
 after(async () => { await ctx.close(); });
 
 let admin: Session, shopA: Session, shopB: Session, buyer: Session;
-let addressId: string;
 
 const account = (id: string, role: UserRole): Promise<Session> => ctx.signIn(id, role);
 
@@ -23,8 +24,11 @@ const product = (extra: object = {}) => ({
   title: 'Nồi chiên thử nghiệm', slug: 'noi-chien', category: 'giadung', price: 100_000, stockQuantity: 20, ...extra,
 });
 
-const checkout = (items: object[], extra: object = {}) =>
-  call(buyer, 'POST', '/orders/checkout', { checkoutId: randomUUID(), items, addressId, paymentMethod: 'COD', ...extra });
+/** Người mua đặt hàng: kho trả về các shop đã giữ hàng, hoặc lỗi nếu từ chối. */
+const checkout = async (items: object[], extra: { voucherCode?: string } = {}) => {
+  const reply = await ctx.reserve('buyer', items, extra);
+  return reply.type === STOCK_RESERVED ? { shops: reply.payload.shops, error: null } : { shops: [], error: reply.payload };
+};
 
 const productOf = async (id: string) =>
   (await call(null, 'GET', '/catalog/products')).json().products.find((p: { id: string }) => p.id === id);
@@ -35,10 +39,6 @@ beforeEach(async () => {
   shopA = await account('shop-a', 'SELLER');
   shopB = await account('shop-b', 'SELLER');
   buyer = await account('buyer', 'CUSTOMER');
-  addressId = (await ctx.users.addAddress('buyer', {
-    receiverName: 'Người Mua', phone: '0988123456', addressLine: 'Số 1 Cầu Giấy', ward: 'Quan Hoa',
-    district: 'Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
-  }))[0].id;
   await createShop(ctx.db, { sellerId: 'shop-a', shopName: 'Shop A', category: 'giadung' });
   await createShop(ctx.db, { sellerId: 'shop-b', shopName: 'Shop B', category: 'thoitrang' });
   await call(shopA, 'PUT', '/catalog/products/p-a', product());
@@ -62,16 +62,16 @@ describe('voucher của shop', () => {
     assert.ok(codes.includes('SHOPA20K'));
 
     // Giỏ hai shop: chỉ đơn của shop A được giảm.
-    const orders = (await checkout([{ productId: 'p-a', quantity: 1 }, { productId: 'p-b', quantity: 1 }],
-      { voucherCode: 'SHOPA20K' })).json().orders;
-    assert.equal(orders.find((o: { sellerId: string }) => o.sellerId === 'shop-a').discount, 20_000);
-    assert.equal(orders.find((o: { sellerId: string }) => o.sellerId === 'shop-b').discount, 0);
+    const { shops } = await checkout([{ productId: 'p-a', quantity: 1 }, { productId: 'p-b', quantity: 1 }],
+      { voucherCode: 'SHOPA20K' });
+    assert.equal(shops.find(shop => shop.sellerId === 'shop-a')!.discount, 20_000);
+    assert.equal(shops.find(shop => shop.sellerId === 'shop-b')!.discount, 0);
 
     assert.equal((await call(shopB, 'POST', '/seller/vouchers/SHOPA20K/status', { status: 'PAUSED' })).statusCode, 404);
     const paused = await call(shopA, 'POST', '/seller/vouchers/SHOPA20K/status', { status: 'PAUSED' });
     assert.equal(paused.json().voucher.status, 'PAUSED');
     assert.equal(paused.json().voucher.usedCount, 1);
-    assert.equal((await checkout([{ productId: 'p-a', quantity: 1 }], { voucherCode: 'SHOPA20K' })).json().error.code,
+    assert.equal((await checkout([{ productId: 'p-a', quantity: 1 }], { voucherCode: 'SHOPA20K' })).error?.code,
       'VOUCHER_INVALID');
   });
 });
@@ -100,24 +100,34 @@ describe('flash sale', () => {
     assert.equal(live.flashSalePrice, 96_000);
     assert.equal(live.flashSaleSlot, FLASH_SALE_SLOTS[0]);
     assert.equal(live.flashSaleRemaining, 3);
+    // Ordering nhận số suất để chặn trước lúc cao điểm.
+    const { rows: [started] } = await ctx.db.query(`SELECT envelope FROM messaging.outbox WHERE envelope->>'type' = $1`,
+      [FLASH_SALE_STARTED]);
+    assert.equal(started.envelope.payload.quota, 3);
+    assert.equal(started.envelope.payload.productId, 'p-a');
 
     // Người bán sửa sản phẩm không làm mất flash sale.
     await call(shopA, 'PUT', '/catalog/products/p-a', product({ price: 120_000, title: 'Nồi chiên mới' }));
     assert.equal((await productOf('p-a')).flashSalePrice, 96_000);
 
-    assert.equal((await checkout([{ productId: 'p-a', quantity: 4 }])).json().error.code, 'FLASH_SALE_LIMIT');
-    const first = (await checkout([{ productId: 'p-a', quantity: 2 }])).json().orders[0];
-    assert.equal(first.items[0].unitPrice, 96_000);
+    assert.equal((await checkout([{ productId: 'p-a', quantity: 4 }])).error?.code, 'FLASH_SALE_LIMIT');
+    const [first] = (await checkout([{ productId: 'p-a', quantity: 2 }])).shops;
+    assert.equal(first.lines[0].unitPrice, 96_000);
     assert.equal((await productOf('p-a')).flashSaleRemaining, 1);
-    await checkout([{ productId: 'p-a', quantity: 1 }]);
+    const last = await ctx.deliver(CHECKOUT_REQUESTED, {
+      checkoutId: randomUUID(), buyerId: 'buyer', items: [{ productId: 'p-a', quantity: 1 }], requestedAt: new Date().toISOString(),
+    });
+    const endedEvent = last.find(event => event.type === FLASH_SALE_ENDED);
+    assert.equal(endedEvent?.payload.productId, 'p-a');
+    assert.ok(Date.parse(String(endedEvent?.payload.endedAt)) > Date.parse(started.envelope.payload.startedAt));
 
     live = await productOf('p-a');
     assert.equal(live.isFlashSale, false);
     const [ended] = (await call(shopA, 'GET', '/seller/flash-sales')).json().flashSales;
     assert.equal(ended.status, 'ENDED');
     assert.equal(ended.soldCount, 3);
-    const after = (await checkout([{ productId: 'p-a', quantity: 1 }])).json().orders[0];
-    assert.equal(after.items[0].unitPrice, 120_000);
+    const [after] = (await checkout([{ productId: 'p-a', quantity: 1 }])).shops;
+    assert.equal(after.lines[0].unitPrice, 120_000);
   });
 
   test('từ chối, dừng flash sale đang chạy', async () => {
@@ -153,19 +163,11 @@ describe('đẩy top', () => {
 });
 
 describe('phí sàn', () => {
-  test('đơn chốt tỉ lệ phí sàn lúc đặt', async () => {
+  test('chỉ quản trị viên đổi được tỉ lệ phí sàn', async () => {
     assert.equal((await call(null, 'GET', '/finance/commission')).json().rate, 8);
-    const before = (await checkout([{ productId: 'p-b', quantity: 1 }])).json().orders[0];
-    assert.equal(before.commissionRate, 8);
-    assert.equal(before.commissionFee, 24_000);
-
     assert.equal((await call(shopA, 'PUT', '/admin/finance/commission', { rate: 1 })).statusCode, 403);
     assert.equal((await call(admin, 'PUT', '/admin/finance/commission', { rate: 7.25 })).statusCode, 400);
     assert.equal((await call(admin, 'PUT', '/admin/finance/commission', { rate: 10.5 })).json().rate, 10.5);
-
-    const later = (await checkout([{ productId: 'p-b', quantity: 1 }])).json().orders[0];
-    assert.equal(later.commissionFee, 31_500);
-    const mine = (await call(buyer, 'GET', '/me/orders')).json().orders;
-    assert.equal(mine.find((o: { id: string }) => o.id === before.id).commissionRate, 8);
+    assert.equal((await call(null, 'GET', '/finance/commission')).json().rate, 10.5);
   });
 });

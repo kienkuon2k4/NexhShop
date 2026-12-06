@@ -1,7 +1,10 @@
-import { Broker, OutboxRelay } from '@nextshop/platform/messaging';
+import { Broker, EventConsumer, OutboxRelay } from '@nextshop/platform/messaging';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { createDb, migrate } from './db.ts';
+import { productReviewHandlers } from './modules/catalog/review.ts';
+import { inventoryEventHandlers } from './modules/inventory/repository.ts';
+import { createProductReviewer } from './modules/moderation/checker.ts';
 import { createRedis } from './redis.ts';
 
 const config = loadConfig();
@@ -11,9 +14,18 @@ const app = await buildApp({ config, db, redis });
 
 await migrate(db, message => app.log.info(message));
 
-// Đẩy sự kiện trong outbox (shop.approved...) lên RabbitMQ. Broker tắt thì sự kiện nằm chờ, gửi khi nối lại.
+// Đẩy sự kiện trong outbox (shop.approved, stock.reserved...) lên RabbitMQ. Broker tắt thì sự kiện nằm chờ, gửi khi nối lại.
 const broker = new Broker(config.rabbitmqUrl, app.log).start();
 const relay = new OutboxRelay(db, broker, { log: app.log }).start();
+// Kho tham gia saga đặt hàng: giữ hàng, trả lại, xuất kho, nhập lại hàng trả theo sự kiện của service ordering.
+await new EventConsumer({ db, broker, queue: 'core', handlers: inventoryEventHandlers, log: app.log }).start();
+// Kiểm duyệt AI chạy nền cho sản phẩm người bán đăng (chữ và ảnh), hàng đợi riêng vì mỗi lần gọi AI có thể mất vài giây.
+const reviewer = createProductReviewer(config.openaiApiKey, config.mediaUrl);
+if (reviewer) {
+  await new EventConsumer({
+    db, broker, queue: 'core.review', handlers: productReviewHandlers(reviewer, app.log), prefetch: 4, log: app.log,
+  }).start();
+}
 
 await app.listen({ host: config.host, port: config.port });
 

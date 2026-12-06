@@ -10,7 +10,7 @@ import { ProductSlider } from '@/components/home/ProductSlider';
 import { useMarketplace } from '@/components/marketplace/MarketplaceContext';
 import { StoreFrame } from '@/components/marketplace/StoreFrame';
 import { routes } from '@/components/marketplace/routes';
-import { searchRankedProducts } from '@/utils/search-ranker';
+import { useProductSearch } from '@/lib/use-product-search';
 
 export function HomeView() {
   const router = useRouter();
@@ -19,13 +19,12 @@ export function HomeView() {
   const searchQuery = params.get('q') ?? '';
   const selectedCategory = params.get('cat') || 'all';
 
-  // Lọc theo ngành hàng, rồi xếp theo mức khớp từ khóa (khớp chính xác trước, tương tự sau).
+  // Có từ khóa: thứ tự theo service search (dự phòng: xếp hạng cục bộ). Sau đó lọc theo ngành hàng.
+  const { results: searchResults } = useProductSearch(shop.productsList, searchQuery);
   const filteredProducts = useMemo(() => {
-    const list = selectedCategory === 'all'
-      ? shop.productsList
-      : shop.productsList.filter(p => p.category === selectedCategory);
-    return searchQuery.trim() ? searchRankedProducts(list, searchQuery) : list;
-  }, [shop.productsList, selectedCategory, searchQuery]);
+    const list = searchQuery.trim() ? searchResults : shop.productsList;
+    return selectedCategory === 'all' ? list : list.filter(p => p.category === selectedCategory);
+  }, [shop.productsList, searchResults, selectedCategory, searchQuery]);
 
   return (
     <StoreFrame searchQuery={searchQuery}>

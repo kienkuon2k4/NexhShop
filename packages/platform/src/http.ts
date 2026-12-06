@@ -1,5 +1,6 @@
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
+import { isTransientError } from './transient.ts';
 
 /** Lỗi nghiệp vụ có chủ đích; message được trả nguyên cho client nên phải an toàn để hiển thị. */
 export class AppError extends Error {
@@ -39,6 +40,13 @@ export function errorHandler(error: FastifyError | Error, request: FastifyReques
   if (status < 500) {
     // Lỗi do Fastify phát hiện từ request (JSON hỏng, sai content-type...).
     return reply.status(status).send({ error: { code: 'BAD_REQUEST', message: error.message } });
+  }
+  if (isTransientError(error)) {
+    // Postgres/Redis tạm mất: báo 503 để người dùng thử lại, không phải lỗi của hệ thống.
+    request.log.warn({ err: error }, 'Hạ tầng tạm gián đoạn');
+    return reply.status(503).send({
+      error: { code: 'SERVICE_UNAVAILABLE', message: 'Hệ thống đang tạm gián đoạn. Vui lòng thử lại sau ít phút.' },
+    });
   }
   request.log.error({ err: error }, 'Lỗi không xử lý được');
   return reply.status(500).send({ error: { code: 'INTERNAL', message: 'Hệ thống đang gặp sự cố. Vui lòng thử lại sau.' } });

@@ -8,7 +8,19 @@ import { AppError, notFound } from '../../http/errors.ts';
 import * as catalog from '../catalog/repository.ts';
 import type { ContentChecker } from '../moderation/checker.ts';
 import * as moderation from '../moderation/repository.ts';
-import { hasDeliveredPurchase } from '../ordering/repository.ts';
+
+// Ai đã nhận thành công sản phẩm nào: bản chiếu từ sự kiện order.delivered của service ordering.
+export async function recordPurchases(client: Queryable, buyerId: string, productIds: string[]) {
+  await client.query(`
+    INSERT INTO reviews.purchases (buyer_id, product_id) SELECT $1, unnest($2::text[]) ON CONFLICT DO NOTHING`,
+  [buyerId, [...new Set(productIds)]]);
+}
+
+async function hasDeliveredPurchase(db: Queryable, buyerId: string, productId: string) {
+  const { rowCount } = await db.query(
+    `SELECT 1 FROM reviews.purchases WHERE buyer_id = $1 AND product_id = $2`, [buyerId, productId]);
+  return !!rowCount;
+}
 
 type ReviewRow = {
   id: string; product_id: string; user_id: string; user_name: string; rating: number; comment: string; created_at: Date;

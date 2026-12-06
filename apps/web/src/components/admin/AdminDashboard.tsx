@@ -54,13 +54,15 @@ import {
 import { useChat } from '@/context/ChatContext';
 import { Product, FlashSaleRequest } from '@/types';
 import { formatVND } from '@/utils/format';
+import PaymentIssuesPanel from './PaymentIssuesPanel';
+import PayoutsPanel from './PayoutsPanel';
 
 interface AdminDashboardProps {
   moderation: React.ReactNode;
   onBackToMarketplace: () => void;
   onOpenLoginModal?: () => void;
-  initialTab?: 'pending' | 'active_shops' | 'analytics' | 'live_chat' | 'moderation' | 'flash_sales';
-  onTabChange?: (tab: 'pending' | 'active_shops' | 'analytics' | 'live_chat' | 'moderation' | 'flash_sales') => void;
+  initialTab?: 'pending' | 'active_shops' | 'analytics' | 'live_chat' | 'moderation' | 'flash_sales' | 'payments';
+  onTabChange?: (tab: 'pending' | 'active_shops' | 'analytics' | 'live_chat' | 'moderation' | 'flash_sales' | 'payments') => void;
   products?: Product[];
   /** Gọi sau khi duyệt/dừng flash sale để tải lại danh mục (giá flash sale do core đặt). */
   onCatalogChanged?: () => void;
@@ -597,6 +599,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <span>Kiểm duyệt nội dung</span>
           </button>
           <button
+            onClick={() => setActiveTab('payments')}
+            className={`pb-3 font-bold text-xs flex items-center gap-2 border-b-2 transition cursor-pointer ${
+              activeTab === 'payments' ? 'border-sky-600 text-sky-600' : 'border-transparent text-slate-500'
+            }`}
+          >
+            <span>Thanh toán &amp; chi trả</span>
+          </button>
+          <button
             onClick={() => setActiveTab('live_chat')}
             className={`pb-3 font-bold text-xs flex items-center gap-2 border-b-2 transition cursor-pointer ${
               activeTab === 'live_chat'
@@ -794,6 +804,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {/* TAB 2: TRUNG TÂM HỖ TRỢ CSKH TRỰC TUYẾN (LIVE CHAT QUẢN TRỊ VIÊN) */}
         {activeTab === 'moderation' && <div className="p-4">{moderation}</div>}
+        {activeTab === 'payments' && <><PayoutsPanel /><PaymentIssuesPanel /></>}
         {activeTab === 'live_chat' && (
           <div className="bg-white rounded-b-2xl border-x border-b border-slate-200 shadow-xs flex flex-col md:flex-row min-h-[640px] overflow-hidden">
             

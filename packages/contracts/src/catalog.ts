@@ -4,6 +4,9 @@ export const productCategorySchema = z.enum(['giadung', 'thoitrang', 'dientu', '
 
 const money = z.number().int('Giá phải là số nguyên (đồng).').positive('Giá phải lớn hơn 0.').max(10_000_000_000);
 const stock = z.number().int().min(0, 'Tồn kho không được âm.').max(1_000_000);
+// Ảnh là URL (ảnh tải lên đi qua service media); không nhận ảnh nhúng data: làm phình dữ liệu sản phẩm.
+const imageUrl = z.string().trim().max(2000)
+  .refine(url => /^(https?:\/\/|\/)/i.test(url), 'Ảnh phải là đường dẫn (tải ảnh lên bằng nút "Tải ảnh từ máy tính").');
 
 /**
  * Sản phẩm người bán (hoặc quản trị viên khi duyệt) gửi lên.
@@ -20,6 +23,8 @@ export const productInputSchema = z.looseObject({
   stockQuantity: stock.optional(),
   shopName: z.string().trim().min(1).max(120).optional(),
   sellerId: z.string().min(1).max(100).optional(),
+  image: imageUrl.optional(),
+  gallery: z.array(imageUrl).max(12, 'Tối đa 12 ảnh cho một sản phẩm.').optional(),
 });
 export type ProductInput = z.input<typeof productInputSchema>;
 
@@ -55,3 +60,44 @@ export const lowStockThresholdRequestSchema = z.object({
 });
 
 export const DEFAULT_LOW_STOCK_THRESHOLD = 5;
+
+// ---------- Tìm kiếm (service search) ----------
+
+/** Dữ liệu một sản phẩm cần cho tìm kiếm, do core cung cấp qua API nội bộ. */
+export type SearchProductDto = {
+  id: string;
+  title: string;
+  brand: string;
+  category: string;
+  categoryName: string;
+  shopName: string;
+  sellerId: string;
+  bulletPoints: string[];
+  description: string;
+  /** Giá đang bán (giá flash sale nếu đang chạy). */
+  price: number;
+  rating: number;
+  isSponsored: boolean;
+  isFlashSale: boolean;
+  updatedAt: string;
+};
+
+export const searchQuerySchema = z.object({
+  q: z.string().trim().max(200).default(''),
+  category: z.string().trim().max(50).optional(),
+  minPrice: z.coerce.number().int().min(0).optional(),
+  maxPrice: z.coerce.number().int().min(0).optional(),
+  sort: z.enum(['relevance', 'price_asc', 'price_desc', 'rating']).default('relevance'),
+  limit: z.coerce.number().int().min(1).max(100).default(40),
+  offset: z.coerce.number().int().min(0).max(10_000).default(0),
+});
+export type SearchQuery = z.infer<typeof searchQuerySchema>;
+
+/** Kết quả tìm kiếm: id sản phẩm theo thứ tự liên quan; web lấy dữ liệu hiển thị từ danh mục. */
+export type SearchResultDto = {
+  query: string;
+  ids: string[];
+  total: number;
+  /** Số kết quả theo ngành hàng (để lọc). */
+  categories: Record<string, number>;
+};

@@ -3,11 +3,13 @@ import type { AddressDto } from './identity.ts';
 
 // ---------- Đơn hàng của sàn (mỗi đơn thuộc một shop) ----------
 
-export const shopOrderStatusSchema = z.enum(['PENDING', 'PACKING', 'SHIPPED', 'DELIVERED', 'CANCELLED']);
+/** AWAITING_PAYMENT: đơn trả trước (VietQR, thẻ) đã giữ hàng, chờ người mua thanh toán; quá hạn thì tự hủy. */
+export const shopOrderStatusSchema = z.enum(['AWAITING_PAYMENT', 'PENDING', 'PACKING', 'SHIPPED', 'DELIVERED', 'CANCELLED']);
 export type ShopOrderStatus = z.infer<typeof shopOrderStatusSchema>;
 
 /** Các bước chuyển trạng thái hợp lệ. Hủy chỉ được trước khi giao cho đơn vị vận chuyển. */
 export const ORDER_TRANSITIONS: Record<ShopOrderStatus, readonly ShopOrderStatus[]> = {
+  AWAITING_PAYMENT: ['PENDING', 'CANCELLED'],
   PENDING: ['PACKING', 'CANCELLED'],
   PACKING: ['SHIPPED', 'CANCELLED'],
   SHIPPED: ['DELIVERED'],
@@ -65,7 +67,9 @@ export type OrderEventType =
   | 'RETURN_REQUESTED'
   | 'RETURN_APPROVED'
   | 'RETURN_REJECTED'
-  | 'RESTOCKED';
+  | 'RESTOCKED'
+  | 'PAYMENT_SUCCEEDED'
+  | 'PAYMENT_EXPIRED';
 
 export type OrderEventDto = {
   id: string;
@@ -137,11 +141,29 @@ export type OrderDto = {
   commissionRate: number;
   commissionFee: number;
   deliveryEstimate: string;
+  /** Hạn thanh toán của đơn trả trước (null với COD hoặc đơn đã thanh toán xong). */
+  paymentDueAt: string | null;
+  paidAt: string | null;
   createdAt: string;
   updatedAt: string;
   items: OrderItemDto[];
   events: OrderEventDto[];
   returns: ReturnDto[];
+};
+
+/**
+ * Một lần bấm đặt hàng. Service đơn hàng nhận yêu cầu ngay (PROCESSING), kho xác nhận giữ hàng bất đồng bộ:
+ * COMPLETED kèm các đơn (mỗi shop một đơn), hoặc REJECTED kèm lý do (hết hàng, giá đổi, voucher...).
+ */
+export type CheckoutStatus = 'PROCESSING' | 'COMPLETED' | 'REJECTED';
+
+export type CheckoutDto = {
+  id: string;
+  status: CheckoutStatus;
+  paymentMethod: PaymentMethod;
+  error: { code: string; message: string; details?: unknown } | null;
+  orders: OrderDto[];
+  createdAt: string;
 };
 
 // ---------- Voucher ----------

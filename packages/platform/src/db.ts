@@ -8,23 +8,53 @@ export type Db = pg.Pool;
 export type Queryable = pg.Pool | pg.PoolClient;
 export type TxClient = pg.PoolClient;
 
-export function createDb(databaseUrl: string): Db {
-  return new pg.Pool({ connectionString: databaseUrl, max: 10 });
+export function createDb(databaseUrl: string, log: (error: Error) => void = defaultPoolErrorLog): Db {
+  const pool = new pg.Pool({ connectionString: databaseUrl, max: 10, connectionTimeoutMillis: 5000 });
+  // Kết nối đang rảnh bị đóng (Postgres khởi động lại, mất mạng): pool tự bỏ kết nối đó và mở kết nối mới lần sau.
+  // Không có listener thì Node coi là lỗi không ai bắt và dừng cả tiến trình.
+  pool.on('error', log);
+  return pool;
+}
+
+const defaultPoolErrorLog = (error: Error) => console.warn('Postgres: mất một kết nối rảnh:', error.message);
+
+/**
+ * Mượn một kết nối. Khi đang mượn, pool không nghe lỗi của kết nối nữa: nếu Postgres cắt kết nối
+ * lúc nó đang chờ giữa hai câu lệnh thì lỗi phải có người nghe, không thì tiến trình dừng.
+ * Câu lệnh tiếp theo trên kết nối đó sẽ báo lỗi như bình thường.
+ */
+async function checkout(db: Db): Promise<{ client: pg.PoolClient; done: (broken?: boolean) => void }> {
+  const client = await db.connect();
+  let lost = false;
+  const onError = (error: Error) => {
+    lost = true;
+    console.warn('Postgres: mất kết nối đang dùng:', error.message);
+  };
+  client.on('error', onError);
+  return {
+    client,
+    done: broken => {
+      client.removeListener('error', onError);
+      client.release(broken || lost);
+    },
+  };
 }
 
 /** Chạy `run` trong một transaction; tự ROLLBACK khi lỗi. */
 export async function withTransaction<T>(db: Db, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
-  const client = await db.connect();
+  const { client, done } = await checkout(db);
+  let broken = false;
   try {
     await client.query('BEGIN');
     const result = await run(client);
     await client.query('COMMIT');
     return result;
   } catch (error) {
-    await client.query('ROLLBACK');
+    // Mất kết nối giữa chừng thì ROLLBACK cũng lỗi: giữ lỗi gốc và bỏ kết nối hỏng khỏi pool.
+    await client.query('ROLLBACK').catch(() => { broken = true; });
     throw error;
   } finally {
-    client.release();
+    done(broken);
   }
 }
 
@@ -58,7 +88,7 @@ export async function ensureDatabase(url: string) {
 export async function migrate(db: Db, options: { dir: URL; lockId: number; log?: (message: string) => void }): Promise<string[]> {
   const { dir, lockId, log = () => {} } = options;
   const files = (await readdir(dir)).filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
-  const client = await db.connect();
+  const { client, done } = await checkout(db);
   const applied: string[] = [];
   try {
     await client.query('SELECT pg_advisory_lock($1)', [lockId]);
@@ -85,8 +115,9 @@ export async function migrate(db: Db, options: { dir: URL; lockId: number; log?:
       log(`Đã áp migration ${name}`);
     }
   } finally {
-    await client.query('SELECT pg_advisory_unlock($1)', [lockId]).catch(() => {});
-    client.release();
+    let broken = false;
+    await client.query('SELECT pg_advisory_unlock($1)', [lockId]).catch(() => { broken = true; });
+    done(broken);
   }
   return applied;
 }

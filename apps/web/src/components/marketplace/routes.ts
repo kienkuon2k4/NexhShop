@@ -1,7 +1,7 @@
 export const BUYER_TABS = ['orders', 'addresses', 'profile', 'settings'] as const;
 export const SELLER_TABS = ['overview', 'products', 'add', 'orders', 'marketing'] as const;
 export const SELLER_SUBTABS = ['boost', 'flashsale', 'vouchers'] as const;
-export const ADMIN_TABS = ['pending', 'active_shops', 'analytics', 'live_chat', 'moderation', 'flash_sales'] as const;
+export const ADMIN_TABS = ['pending', 'active_shops', 'analytics', 'live_chat', 'moderation', 'flash_sales', 'payments'] as const;
 
 export type BuyerTab = typeof BUYER_TABS[number];
 export type SellerTab = typeof SELLER_TABS[number];

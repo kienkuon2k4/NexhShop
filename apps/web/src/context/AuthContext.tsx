@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import type { AddressDto, CheckoutRequest, OrderDto, ShopApplicationDto, ShopDto, UserDto } from '@nextshop/contracts';
+import type { AddressDto, CheckoutDto, CheckoutRequest, OrderDto, ShopApplicationDto, ShopDto, UserDto } from '@nextshop/contracts';
 import { User, ShopRegistrationRequest, ShippingAddress, BuyerOrder } from '@/types';
 
 import { CoreApiError, coreApi, formatDate, toAddressInput, toUiAddress, toUiOrder, toUiUser } from '@/lib/core-api';
@@ -30,8 +30,13 @@ interface AuthContextType {
   // Đơn mua hàng của người đang đăng nhập (core API). Các hàm ném CoreApiError khi server từ chối.
   buyerOrders: BuyerOrder[];
   updateUserProfile: (data: { name?: string; phone?: string; email?: string }) => Promise<void>;
-  /** Đặt hàng; giỏ nhiều shop trả về nhiều đơn. */
+  /**
+   * Đặt hàng; giỏ nhiều shop trả về nhiều đơn. Trả về mảng rỗng nếu kho chưa xác nhận kịp (đơn vẫn đang xử lý,
+   * sẽ hiện trong Đơn mua khi xong). Kho từ chối (hết hàng, giá đổi...) thì ném CoreApiError.
+   */
   placeOrder: (request: CheckoutRequest) => Promise<BuyerOrder[]>;
+  /** Thanh toán (giả lập) các đơn trả trước của một lần đặt hàng. */
+  payCheckout: (checkoutId: string) => Promise<BuyerOrder[]>;
   cancelOrder: (orderId: string) => Promise<void>;
   requestReturn: (orderId: string, input: {
     items: { productId: string; quantity: number }[];
@@ -204,10 +209,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const placeOrder = async (request: CheckoutRequest): Promise<BuyerOrder[]> => {
-    const { orders } = await coreApi<{ orders: OrderDto[] }>('/orders/checkout', { method: 'POST', body: request });
-    const placed = orders.map(toUiOrder);
+    let { checkout } = await coreApi<{ checkout: CheckoutDto }>('/orders/checkout', { method: 'POST', body: request });
+    // Kho giữ hàng bất đồng bộ (thường dưới 1 giây): hỏi lại kết quả, tối đa khoảng 20 giây.
+    for (let waited = 0; checkout.status === 'PROCESSING' && waited < 20_000; waited += 500) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      ({ checkout } = await coreApi<{ checkout: CheckoutDto }>(`/me/checkouts/${encodeURIComponent(checkout.id)}`));
+    }
+    if (checkout.status === 'REJECTED') {
+      throw new CoreApiError(409, checkout.error?.code ?? 'CHECKOUT_REJECTED',
+        checkout.error?.message ?? 'Không đặt được hàng. Vui lòng thử lại.');
+    }
+    const placed = checkout.orders.map(toUiOrder);
     mergeOrders(placed);
     return placed;
+  };
+
+  const payCheckout = async (checkoutId: string): Promise<BuyerOrder[]> => {
+    const { checkout } = await coreApi<{ checkout: CheckoutDto }>(
+      `/me/checkouts/${encodeURIComponent(checkoutId)}/pay`, { method: 'POST' });
+    const paid = checkout.orders.map(toUiOrder);
+    mergeOrders(paid);
+    return paid;
   };
 
   const cancelOrder = async (orderId: string) => {
@@ -341,6 +363,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       buyerOrders,
       updateUserProfile,
       placeOrder,
+      payCheckout,
       cancelOrder,
       requestReturn
     }}>

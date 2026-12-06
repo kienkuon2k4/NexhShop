@@ -9,6 +9,8 @@ const configSchema = z.object({
   RABBITMQ_URL: z.string().default('amqp://nextshop:nextshop@localhost:5672'),
   // Service identity (mạng nội bộ): JWKS để xác minh token, API nội bộ để tra người dùng và địa chỉ.
   IDENTITY_URL: z.url().default('http://localhost:4100'),
+  // Service media (mạng nội bộ): đọc ảnh sản phẩm đã tải lên để kiểm duyệt AI.
+  MEDIA_URL: z.url().default('http://localhost:4400'),
   // Khóa cho API nội bộ (/internal/*) giữa các service. Bắt buộc ở production.
   INTERNAL_API_KEY: z.string().trim().optional(),
   // Kiểm duyệt nội dung bằng OpenAI; bỏ trống thì dùng bộ lọc từ khóa nội bộ.
@@ -24,6 +26,7 @@ export type Config = {
   redisUrl: string;
   rabbitmqUrl: string;
   identityUrl: string;
+  mediaUrl: string;
   internalApiKey: string;
   logLevel: string;
   openaiApiKey: string | null;
@@ -48,6 +51,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     redisUrl: c.REDIS_URL,
     rabbitmqUrl: c.RABBITMQ_URL,
     identityUrl: c.IDENTITY_URL.replace(/\/+$/, ''),
+    mediaUrl: c.MEDIA_URL.replace(/\/+$/, ''),
     internalApiKey: c.INTERNAL_API_KEY || DEV_INTERNAL_API_KEY,
     logLevel: c.LOG_LEVEL,
     openaiApiKey: c.OPENAI_API_KEY || null,

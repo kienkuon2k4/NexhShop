@@ -1,0 +1,212 @@
+import {
+  CHECKOUT_REQUESTED,
+  ORDER_CANCELLED,
+  ORDER_DELIVERED,
+  ORDER_RETURN_APPROVED,
+  ORDER_SHIPPED,
+  STOCK_REJECTED,
+  STOCK_RESERVED,
+  STOCK_RESTOCKED,
+  checkoutRequestedPayloadSchema,
+  effectiveUnitPrice,
+  orderCancelledPayloadSchema,
+  orderDeliveredPayloadSchema,
+  orderReturnApprovedPayloadSchema,
+  orderShippedPayloadSchema,
+  priceCheckout,
+  voucherIneligibility,
+  type CheckoutRequestedPayload,
+  type StockReservedPayload,
+  type VoucherDto,
+} from '@nextshop/contracts';
+import { enqueueEvent, type EventHandler } from '@nextshop/platform/messaging';
+import type { Queryable } from '../../db.ts';
+import { AppError } from '../../http/errors.ts';
+import * as catalog from '../catalog/repository.ts';
+import { getCommissionRate } from '../finance/repository.ts';
+import { consumeVoucher, lockVoucher, recordFlashSaleSold } from '../promotions/repository.ts';
+import { recordPurchases } from '../reviews/repository.ts';
+
+const PRODUCER = 'core';
+
+type Line = { productId: string; quantity: number };
+
+/**
+ * Kiểm tra và giữ hàng cho một lần đặt hàng, trong transaction của nơi gọi: giá lấy từ danh mục (giá flash sale nếu
+ * đang chạy), trừ voucher và suất flash sale, giữ hàng theo từng shop. Lỗi nghiệp vụ (hết hàng, giá đổi, voucher...)
+ * ném AppError; nơi gọi hoàn tác phần đã làm.
+ */
+export async function reserveForCheckout(client: Queryable, request: CheckoutRequestedPayload)
+  : Promise<StockReservedPayload> {
+  const now = new Date(request.requestedAt);
+  const products = await catalog.lockProducts(client, request.items.map(item => item.productId));
+  const demand = new Map<string, number>();
+  for (const item of request.items) {
+    const product = products.get(item.productId);
+    if (!product || product.deleted_at || product.hidden_at) {
+      throw new AppError(409, 'PRODUCT_UNAVAILABLE', 'Có sản phẩm trong giỏ không còn bán. Vui lòng xóa khỏi giỏ hàng.',
+        { productId: item.productId });
+    }
+    if (product.seller_id === request.buyerId) {
+      throw new AppError(400, 'OWN_PRODUCT', 'Bạn không thể mua sản phẩm của chính shop mình.', { productId: item.productId });
+    }
+    demand.set(item.productId, (demand.get(item.productId) ?? 0) + item.quantity);
+  }
+  for (const [productId, quantity] of demand) {
+    const product = products.get(productId)!;
+    const available = product.on_hand - product.reserved;
+    if (available < quantity) {
+      throw new AppError(409, 'OUT_OF_STOCK',
+        available <= 0 ? `"${product.title}" đã hết hàng.` : `"${product.title}" chỉ còn ${available} sản phẩm.`,
+        { productId, available: Math.max(available, 0) });
+    }
+    if (product.flash_sale_price !== null && product.flash_sale_quota !== null && quantity > product.flash_sale_quota) {
+      throw new AppError(409, 'FLASH_SALE_LIMIT',
+        `"${product.title}" chỉ còn ${product.flash_sale_quota} suất giá flash sale. Vui lòng giảm số lượng.`,
+        { productId, available: product.flash_sale_quota });
+    }
+  }
+
+  const lines = request.items.map(item => {
+    const product = products.get(item.productId)!;
+    return {
+      item,
+      product,
+      sellerId: product.seller_id,
+      quantity: item.quantity,
+      unitPrice: effectiveUnitPrice({
+        price: product.price, isFlashSale: product.flash_sale_price !== null, flashSalePrice: product.flash_sale_price,
+      }),
+    };
+  });
+
+  let voucher: VoucherDto | null = null;
+  if (request.voucherCode) {
+    voucher = await lockVoucher(client, request.voucherCode);
+    if (!voucher) throw new AppError(400, 'VOUCHER_INVALID', `Mã "${request.voucherCode}" không hợp lệ hoặc đã hết hạn.`);
+    const reason = voucherIneligibility(voucher, lines, now);
+    if (reason) throw new AppError(400, 'VOUCHER_INVALID', reason);
+    await consumeVoucher(client, voucher.code);
+  }
+
+  const pricing = priceCheckout(lines, voucher);
+  if (request.expectedTotal !== undefined && request.expectedTotal !== pricing.total) {
+    throw new AppError(409, 'PRICE_CHANGED',
+      'Giá hoặc khuyến mãi vừa thay đổi. Vui lòng kiểm tra lại giỏ hàng trước khi đặt.', { total: pricing.total });
+  }
+
+  for (const [productId, quantity] of demand) {
+    await catalog.reserveStock(client, productId, quantity);
+    if (products.get(productId)!.flash_sale_price !== null) {
+      const ended = await catalog.consumeFlashSaleQuota(client, productId, quantity);
+      await recordFlashSaleSold(client, productId, quantity, ended);
+    }
+  }
+
+  const shops = pricing.shops.map(shop => {
+    const shopLines = lines.filter(line => line.sellerId === shop.sellerId);
+    const reserved = new Map<string, number>();
+    for (const line of shopLines) reserved.set(line.product.id, (reserved.get(line.product.id) ?? 0) + line.quantity);
+    return {
+      shop,
+      reserved: [...reserved].sort(([a], [b]) => a.localeCompare(b)).map(([productId, quantity]) => ({ productId, quantity })),
+      payload: {
+        ...shop,
+        shopName: shopLines[0].product.shop_name,
+        voucherCode: voucher && (shop.discount > 0 || shop.shippingDiscount > 0) ? voucher.code : null,
+        lines: shopLines.map(line => {
+          const snapshot = catalog.toProductDto(line.product);
+          return {
+            productId: line.product.id,
+            title: line.product.title,
+            image: typeof snapshot.image === 'string' ? snapshot.image : null,
+            variant: line.item.variant ?? null,
+            unitPrice: line.unitPrice,
+            quantity: line.quantity,
+            product: snapshot as Record<string, unknown>,
+          };
+        }),
+      },
+    };
+  });
+  for (const { shop, reserved } of shops) {
+    await client.query(`INSERT INTO catalog.reservations (checkout_id, seller_id, items, status) VALUES ($1, $2, $3, 'RESERVED')`,
+      [request.checkoutId, shop.sellerId, JSON.stringify(reserved)]);
+  }
+  return {
+    checkoutId: request.checkoutId,
+    commissionRate: await getCommissionRate(client),
+    shops: shops.map(entry => entry.payload),
+  };
+}
+
+/** Khóa phần đã giữ của một đơn; null nếu kho chưa từng giữ (sự kiện lạ, bỏ qua). */
+async function lockReservation(client: Queryable, checkoutId: string, sellerId: string) {
+  const { rows } = await client.query<{ items: Line[]; status: 'RESERVED' | 'RELEASED' | 'SHIPPED' }>(
+    `SELECT items, status FROM catalog.reservations WHERE checkout_id = $1 AND seller_id = $2 FOR UPDATE`,
+    [checkoutId, sellerId]);
+  return rows[0] ?? null;
+}
+
+async function settleReservation(client: Queryable, ref: { checkoutId: string; sellerId: string }, to: 'RELEASED' | 'SHIPPED') {
+  const reservation = await lockReservation(client, ref.checkoutId, ref.sellerId);
+  // Đã trả lại hoặc đã xuất kho thì không làm lại (an toàn khi sự kiện đến trùng hoặc trễ).
+  if (!reservation || reservation.status !== 'RESERVED') return;
+  await catalog.lockProducts(client, reservation.items.map(line => line.productId));
+  for (const line of reservation.items) {
+    if (to === 'RELEASED') await catalog.releaseStock(client, line.productId, line.quantity);
+    else await catalog.shipStock(client, line.productId, line.quantity);
+  }
+  await client.query(`UPDATE catalog.reservations SET status = $3, updated_at = now() WHERE checkout_id = $1 AND seller_id = $2`,
+    [ref.checkoutId, ref.sellerId, to]);
+}
+
+/** Sự kiện core (kho) nhận từ service ordering. */
+export const inventoryEventHandlers: Record<string, EventHandler> = {
+  [CHECKOUT_REQUESTED]: async (event, client) => {
+    const request = checkoutRequestedPayloadSchema.parse(event.payload);
+    const correlationId = request.checkoutId;
+    // Lỗi nghiệp vụ hoàn tác phần đã giữ (savepoint) rồi báo từ chối; lỗi khác ném ra để thử lại.
+    await client.query('SAVEPOINT reserve');
+    try {
+      const reserved = await reserveForCheckout(client, request);
+      await client.query('RELEASE SAVEPOINT reserve');
+      await enqueueEvent(client, { producer: PRODUCER, type: STOCK_RESERVED, payload: reserved, correlationId });
+    } catch (error) {
+      if (!(error instanceof AppError) || error.status >= 500) throw error;
+      await client.query('ROLLBACK TO SAVEPOINT reserve');
+      await enqueueEvent(client, {
+        producer: PRODUCER,
+        type: STOCK_REJECTED,
+        payload: { checkoutId: request.checkoutId, code: error.code, message: error.message, details: error.details },
+        correlationId,
+      });
+    }
+  },
+
+  [ORDER_CANCELLED]: async (event, client) => {
+    await settleReservation(client, orderCancelledPayloadSchema.parse(event.payload), 'RELEASED');
+  },
+
+  [ORDER_SHIPPED]: async (event, client) => {
+    await settleReservation(client, orderShippedPayloadSchema.parse(event.payload), 'SHIPPED');
+  },
+
+  // Hàng trả được nhập lại kho đúng một lần (inbox chặn sự kiện trùng); sản phẩm đã xóa khỏi danh mục thì bỏ qua.
+  [ORDER_RETURN_APPROVED]: async (event, client) => {
+    const { orderId, returnId, items } = orderReturnApprovedPayloadSchema.parse(event.payload);
+    await catalog.lockProducts(client, items.map(item => item.productId));
+    const restocked = [];
+    for (const item of items) {
+      if (await catalog.restockReturned(client, item.productId, item.quantity)) restocked.push(item);
+    }
+    await enqueueEvent(client, {
+      producer: PRODUCER, type: STOCK_RESTOCKED, payload: { orderId, returnId, items: restocked }, correlationId: orderId,
+    });
+  },
+
+  [ORDER_DELIVERED]: async (event, client) => {
+    const { buyerId, productIds } = orderDeliveredPayloadSchema.parse(event.payload);
+    await recordPurchases(client, buyerId, productIds);
+  },
+};

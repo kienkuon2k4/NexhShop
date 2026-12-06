@@ -16,7 +16,7 @@ jobs:
   verify:
     name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
-    # Test tích hợp của các service chạy với Postgres, Redis và RabbitMQ thật.
+    # Test tích hợp của các service chạy với Postgres, Redis, RabbitMQ và Meilisearch thật.
     services:
       postgres:
         image: postgres:17-alpine
@@ -40,6 +40,14 @@ jobs:
         ports: ["5672:5672"]
         options: >-
           --health-cmd "rabbitmq-diagnostics -q check_port_connectivity" --health-interval 5s --health-timeout 5s --health-retries 30
+      meilisearch:
+        image: getmeili/meilisearch:v1.13
+        env:
+          MEILI_MASTER_KEY: dev-meili-master-key
+          MEILI_NO_ANALYTICS: "true"
+        ports: ["7700:7700"]
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:7700/health" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -47,6 +55,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # Kho S3 cho test của service media (service container không truyền được tham số lệnh nên chạy bằng docker run).
+      - name: SeaweedFS
+        run: |
+          docker run -d --name seaweedfs -p 8333:8333 -v "$PWD/infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro" \
+            chrislusf/seaweedfs:latest server -dir=/data -s3 -s3.port=8333 -s3.config=/etc/seaweedfs/s3.json -volume.max=0
+          for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:8333/ && break; sleep 1; done
       - run: npm run lint
       - run: npm run typecheck
       - run: npm test
@@ -68,7 +82,7 @@ jobs:
       - run: docker compose --profile app build
       - name: Smoke test
         run: |
-          docker compose --profile app up -d --wait postgres redis rabbitmq identity core gateway
+          docker compose --profile app up -d --wait postgres redis rabbitmq meilisearch seaweedfs identity core ordering search media payment notification gateway
           docker compose --profile app up -d web order-worker
           for i in $(seq 1 30); do
             curl -sf -o /dev/null http://127.0.0.1:3000/ && break
@@ -82,22 +96,115 @@ jobs:
           # Identity chạy production, chưa cấu hình Google: không có chế độ demo, chuyển về trang báo chưa cấu hình.
           curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:3000/api/v1/auth/google/start | grep -q 'xac-minh-google?status=config'
           test "$(docker compose ps order-worker --format '{{.State}}')" = running
-          # Web chuyển /api/v1 sang gateway; gateway báo cả identity và core đều chạy.
-          curl -sf http://127.0.0.1:3000/api/v1/health | grep -q '"identity":"up","core":"up"'
+          # Web chuyển /api/v1 sang gateway; gateway báo các service phía sau đều chạy.
+          curl -sf http://127.0.0.1:3000/api/v1/health | grep -q '"identity":"up","ordering":"up","search":"up","media":"up","payment":"up","notification":"up","core":"up"'
           # API nội bộ không mở ra ngoài.
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/v1/internal/users/lookup)" = 404
-          # Tài khoản demo nằm ở identity, shop và sản phẩm demo ở core. Đăng nhập và dùng lại cookie phiên.
+          # Tài khoản demo ở identity, shop và sản phẩm ở core, đơn ở ordering. Đăng nhập và dùng lại cookie phiên.
           docker compose exec -T identity node src/scripts/seed-demo.ts
           docker compose exec -T core node src/scripts/seed-demo.ts
+          docker compose exec -T ordering node src/scripts/seed-demo.ts
           curl -sf -c jar.txt -H 'content-type: application/json' \
             -d '{"email":"customer@nextshop.vn","password":"123456"}' http://127.0.0.1:3000/api/v1/auth/login
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/auth/me | grep -q usr-cust-01
-          # Danh mục từ core và đặt hàng: server tính giá, tách đơn theo shop.
+          # Tìm kiếm: seed của core phát product.changed, service search nạp vào Meilisearch (bất đồng bộ).
+          # Không dấu và sai chính tả nhẹ vẫn ra nồi chiên Philips đầu tiên.
+          for i in $(seq 1 30); do
+            curl -sf 'http://127.0.0.1:3000/api/v1/search?q=noi%20chien%20philps' | grep -q '"ids":\["shopee-philips-hd9280"' && break
+            sleep 1
+          done
+          curl -sf 'http://127.0.0.1:3000/api/v1/search?q=noi%20chien%20philps' | grep -q '"ids":\["shopee-philips-hd9280"'
+          # Search tắt: trang chủ vẫn chạy (web tự xếp hạng cục bộ), API tìm kiếm báo 503.
+          docker compose stop search
+          curl -sf -o /dev/null 'http://127.0.0.1:3000/?q=noi%20chien'
+          test "$(curl -s -o /dev/null -w '%{http_code}' 'http://127.0.0.1:3000/api/v1/search?q=noi')" = 503
+          docker compose start search
+          # Ảnh sản phẩm: người bán xin vé, PUT thẳng lên kho S3 (presigned URL), service media kiểm tra và tạo thumbnail.
+          curl -sf -c seller.txt -H 'content-type: application/json' \
+            -d '{"email":"seller@nextshop.vn","password":"123456"}' http://127.0.0.1:3000/api/v1/auth/login
+          echo 'iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAQ0lEQVRo3u3PQQkAAAgEsAthf4xoBCv4FQYrsEzXaxEQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQuFrVSbEe/8nVCwAAAABJRU5ErkJggg==' | base64 -d > sample.png
+          TICKET=$(curl -sf -b seller.txt -H 'content-type: application/json' \
+            -d "{\"contentType\":\"image/png\",\"size\":$(stat -c %s sample.png)}" http://127.0.0.1:3000/api/v1/media/uploads)
+          UPLOAD_ID=$(echo "$TICKET" | grep -o '"uploadId":"[^"]*"' | cut -d'"' -f4)
+          UPLOAD_URL=$(echo "$TICKET" | grep -o '"uploadUrl":"[^"]*"' | cut -d'"' -f4)
+          curl -sf -X PUT -H 'content-type: image/png' --data-binary @sample.png "$UPLOAD_URL"
+          curl -sf -b seller.txt -X POST "http://127.0.0.1:3000/api/v1/media/uploads/$UPLOAD_ID/complete" | grep -q thumb.webp
+          test "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "http://127.0.0.1:3000/api/v1/media/files/$UPLOAD_ID/thumb.webp")" = '200 image/webp'
+          # Đặt hàng (saga): ordering nhận ngay (202), kho của core giữ hàng và tính giá qua RabbitMQ, ordering tạo đơn.
           test "$(curl -sf http://127.0.0.1:3000/api/v1/catalog/products | grep -o '"id":"' | wc -l)" -ge 40
-          curl -sf -b jar.txt -H 'content-type: application/json' \
-            -d "{\"checkoutId\":\"$(cat /proc/sys/kernel/random/uuid)\",\"addressId\":\"addr-01\",\"paymentMethod\":\"COD\",\"items\":[{\"productId\":\"shopee-philips-hd9280\",\"quantity\":1}]}" \
-            http://127.0.0.1:3000/api/v1/orders/checkout | grep -q '"status":"PENDING"'
+          checkout() {
+            id=$(cat /proc/sys/kernel/random/uuid)
+            curl -sf -b jar.txt -H 'content-type: application/json' \
+              -d "{\"checkoutId\":\"$id\",\"addressId\":\"addr-01\",\"paymentMethod\":\"$1\",\"items\":[{\"productId\":\"shopee-philips-hd9280\",\"quantity\":1}]}" \
+              http://127.0.0.1:3000/api/v1/orders/checkout > /dev/null
+            echo "$id"
+          }
+          wait_checkout() {
+            for i in $(seq 1 ${2:-20}); do
+              curl -sf -b jar.txt "http://127.0.0.1:3000/api/v1/me/checkouts/$1" | grep -q '"status":"COMPLETED"' && return 0
+              sleep 1
+            done
+            return 1
+          }
+          COD=$(checkout COD)
+          wait_checkout "$COD"
+          curl -sf -b jar.txt "http://127.0.0.1:3000/api/v1/me/checkouts/$COD" | grep -q '"status":"PENDING"'
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/me/orders | grep -q 'NX-'
+          # Trả trước: đơn chờ thanh toán, thanh toán giả lập xong thì chờ shop xác nhận.
+          QR=$(checkout VIETQR)
+          wait_checkout "$QR"
+          curl -sf -b jar.txt "http://127.0.0.1:3000/api/v1/me/checkouts/$QR" | grep -q '"status":"AWAITING_PAYMENT"'
+          # VietQR: service payment tạo mã chuyển khoản; tiền về (sandbox: webhook ký như payOS) thì ordering nhận đơn.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -b jar.txt -X POST "http://127.0.0.1:3000/api/v1/me/checkouts/$QR/pay")" = 409
+          for i in $(seq 1 30); do
+            curl -sf -b jar.txt "http://127.0.0.1:3000/api/v1/payments/checkouts/$QR" | grep -q '"status":"PENDING"' && break
+            sleep 1
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' -b jar.txt "http://127.0.0.1:3000/api/v1/payments/checkouts/$QR/qr.svg")" = '200 image/svg+xml'
+          # Mở luồng thông báo (SSE qua web → gateway → notification) trước khi trả tiền: thông báo phải đến ngay.
+          curl -sN -b jar.txt --max-time 20 http://127.0.0.1:3000/api/v1/notifications/stream > sse.txt &
+          SSE=$!
+          sleep 1
+          curl -sf -b jar.txt -X POST "http://127.0.0.1:3000/api/v1/payments/sandbox/checkouts/$QR/pay" | grep -q '"status":"PAID"'
+          for i in $(seq 1 30); do
+            curl -sf -b jar.txt "http://127.0.0.1:3000/api/v1/me/checkouts/$QR" | grep -q '"paidAt":"' && break
+            sleep 1
+          done
+          curl -sf -b jar.txt "http://127.0.0.1:3000/api/v1/me/checkouts/$QR" | grep -q '"paidAt":"'
+          for i in $(seq 1 15); do grep -q 'Đã thanh toán' sse.txt && break; sleep 1; done
+          kill "$SSE" 2>/dev/null || true
+          grep -q '^retry: 3000' sse.txt
+          grep -q '^event: notification' sse.txt
+          grep -q 'Đã thanh toán' sse.txt
+          curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/notifications | grep -q 'Đã thanh toán'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/v1/notifications/stream)" = 401
+          # Webhook giả (sai chữ ký) bị từ chối.
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
+            -d '{"code":"00","success":true,"data":{"orderCode":1,"amount":1,"reference":"x"},"signature":"'"$(printf '0%.0s' $(seq 1 64))"'"}' \
+            http://127.0.0.1:3000/api/v1/payments/webhook/payos)" = 400
+          # Kho (core) tắt: đơn vẫn được nhận và chờ; core chạy lại thì đơn được xử lý tiếp.
+          docker compose stop core
+          LATE=$(checkout COD)
+          sleep 3
+          curl -sf -b jar.txt "http://127.0.0.1:3000/api/v1/me/checkouts/$LATE" | grep -q '"status":"PROCESSING"'
+          docker compose start core
+          wait_checkout "$LATE" 60
+          # Ordering tắt: trang chủ và danh mục vẫn chạy, đơn hàng báo 503; chạy lại thì xem được đơn.
+          docker compose stop ordering
+          curl -sf -o /dev/null http://127.0.0.1:3000/
+          curl -sf -o /dev/null http://127.0.0.1:3000/api/v1/catalog/products
+          test "$(curl -s -o /dev/null -w '%{http_code}' -b jar.txt http://127.0.0.1:3000/api/v1/me/orders)" = 503
+          docker compose start ordering
+          for i in $(seq 1 30); do curl -sf -o /dev/null -b jar.txt http://127.0.0.1:3000/api/v1/me/orders && break; sleep 1; done
+          curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/me/orders | grep -q "$LATE"
+          # Postgres khởi động lại: các service không dừng (không cần Docker chạy lại), đặt hàng chạy tiếp.
+          docker compose restart postgres
+          for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:3000/api/v1/catalog/products && break; sleep 1; done
+          AGAIN=$(checkout COD)
+          wait_checkout "$AGAIN" 30
+          for service in identity core ordering search media payment notification gateway; do
+            test "$(docker inspect -f '{{.RestartCount}}' "$(docker compose ps -q $service)")" = 0
+          done
           # Gian hàng: hồ sơ demo chờ duyệt; duyệt xong core phát sự kiện shop.approved qua RabbitMQ,
           # identity nhận và nâng người mua thành SELLER (bất đồng bộ, nên chờ tối đa 20 giây).
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/me/shop-applications | grep -q '"status":"PENDING"'
@@ -111,8 +218,27 @@ jobs:
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/auth/me | grep -q '"role":"SELLER"'
           # Flash sale demo chờ duyệt; duyệt xong sản phẩm có giá flash sale.
           FS_ID=$(curl -sf -b admin.txt http://127.0.0.1:3000/api/v1/admin/flash-sales | grep -o '"id":"fs-[^"]*"' | head -1 | cut -d'"' -f4)
-          curl -sf -b admin.txt -X POST "http://127.0.0.1:3000/api/v1/admin/flash-sales/$FS_ID/approve" | grep -q '"status":"APPROVED"'
+          APPROVED=$(curl -sf -b admin.txt -X POST "http://127.0.0.1:3000/api/v1/admin/flash-sales/$FS_ID/approve")
+          echo "$APPROVED" | grep -q '"status":"APPROVED"'
+          # Cổng suất flash sale của ordering (Redis + Lua): 10 suất, 15 lần đặt cùng lúc → đúng 10 được nhận, 5 bị 409.
+          FS_PRODUCT=$(echo "$APPROVED" | grep -o '"productId":"[^"]*"' | head -1 | cut -d'"' -f4)
+          for i in $(seq 1 30); do
+            test "$(docker compose exec -T redis redis-cli HGET "ordering:flash:$FS_PRODUCT" remaining)" = 10 && break
+            sleep 1
+          done
+          test "$(docker compose exec -T redis redis-cli HGET "ordering:flash:$FS_PRODUCT" remaining)" = 10
+          for i in $(seq 1 15); do
+            curl -s -o /dev/null -w '%{http_code}\n' -b jar.txt -H 'content-type: application/json' \
+              -d "{\"checkoutId\":\"$(cat /proc/sys/kernel/random/uuid)\",\"addressId\":\"addr-01\",\"paymentMethod\":\"COD\",\"items\":[{\"productId\":\"$FS_PRODUCT\",\"quantity\":1}]}" \
+              http://127.0.0.1:3000/api/v1/orders/checkout >> flash.txt &
+          done
+          wait
+          sort flash.txt | uniq -c
+          test "$(grep -c '^202$' flash.txt)" = 10
+          test "$(grep -c '^409$' flash.txt)" = 5
           curl -sf http://127.0.0.1:3000/api/v1/finance/commission | grep -q '"rate":8'
+          curl -sf -b admin.txt http://127.0.0.1:3000/api/v1/admin/payouts | grep -q '"balances"'
+          curl -sf -b admin.txt http://127.0.0.1:3000/api/v1/admin/payments/issues | grep -q '"issues"'
           # Chat hỗ trợ: phải đăng nhập, mỗi người chỉ thấy hội thoại của mình.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/v1/support/conversation)" = 401
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/support/conversation | grep -q 'customer@nextshop.vn'

@@ -73,7 +73,10 @@ export async function buildApp({ config, redis }: AppDeps) {
   app.addContentTypeParser('*', (_request, payload, done) => done(null, payload));
   await app.register(replyFrom, { disableRequestLogging: true });
 
-  const upstreams: Record<ServiceName, string> = { identity: config.identityUrl, core: config.coreUrl };
+  const upstreams: Record<ServiceName, string> = {
+    identity: config.identityUrl, ordering: config.orderingUrl, search: config.searchUrl, media: config.mediaUrl, payment: config.paymentUrl,
+    notification: config.notificationUrl, core: config.coreUrl,
+  };
   const exchanger = new SessionTokenExchanger({
     call: createInternalClient({ name: SERVICE_LABELS.identity, baseUrl: config.identityUrl, key: config.internalApiKey }),
     log: app.log,

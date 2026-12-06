@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "nextshop-media",
+      "credentials": [{ "accessKey": "nextshop", "secretKey": "nextshop-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

@@ -1,0 +1,244 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after, beforeEach, describe, test } from 'node:test';
+import { SignJWT, exportJWK, generateKeyPair } from 'jose';
+import { ORDER_STATUS_CHANGED, type OrderStatusChangedPayload, type UserDto } from '@nextshop/contracts';
+import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } from '@nextshop/platform/auth';
+import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
+import { AppError } from '@nextshop/platform/http';
+import { buildApp } from '../src/app.ts';
+import { loadConfig } from '../src/config.ts';
+import { migrate } from '../src/db.ts';
+import { sendDueEmails, type EmailMessage, type SendResult } from '../src/email.ts';
+import { notificationHandlers } from '../src/handlers.ts';
+import { NotificationHub } from '../src/hub.ts';
+import { draftsFor, emailHtml } from '../src/templates.ts';
+
+const TEST_DATABASE_URL = process.env.TEST_NOTIFICATION_DATABASE_URL
+  ?? 'postgres://nextshop:nextshop@localhost:5432/nextshop_notification_test';
+await ensureDatabase(TEST_DATABASE_URL);
+const config = { ...loadConfig({ NODE_ENV: 'test' }), databaseUrl: TEST_DATABASE_URL, webUrl: 'https://shop.test' };
+const db = createDb(TEST_DATABASE_URL);
+await migrate(db);
+const quiet = { info: () => {}, warn: () => {} };
+const hub = new NotificationHub(TEST_DATABASE_URL, quiet).start();
+const { privateKey, publicKey } = await generateKeyPair(JWT_ALGORITHM);
+const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: JWT_ALGORITHM };
+const app = await buildApp({ config, db, hub, keySet: localKeySet({ keys: [jwk] }), heartbeatMs: 200 });
+await app.listen({ host: '127.0.0.1', port: 0 });
+const address = app.server.address();
+const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
+const handlers = notificationHandlers(config.webUrl);
+
+async function as(id: string, expiresIn = '5m') {
+  const user: UserDto = { id, email: `${id}@test.vn`, name: id, role: 'CUSTOMER', phone: null };
+  const token = await new SignJWT(claimsFromUser(user)).setProtectedHeader({ alg: JWT_ALGORITHM, kid: 'test' })
+    .setSubject(id).setIssuer(JWT_ISSUER).setAudience(JWT_AUDIENCE).setIssuedAt().setExpirationTime(expiresIn).sign(privateKey);
+  return { authorization: `Bearer ${token}` };
+}
+
+const event = (overrides: Partial<OrderStatusChangedPayload> = {}): OrderStatusChangedPayload => ({
+  orderId: 'o1', orderNumber: 'NX1001', buyerId: 'buyer', sellerId: 'shop', shopName: 'Shop A', type: 'STATUS_CHANGED',
+  label: 'Đang giao', status: 'SHIPPED', actor: 'SELLER', total: 250_000, note: null, ...overrides,
+});
+
+const deliver = (payload: OrderStatusChangedPayload) => withTransaction(db, client => handlers[ORDER_STATUS_CHANGED]!(
+  { id: randomUUID(), type: ORDER_STATUS_CHANGED, version: 1, occurredAt: new Date().toISOString(), producer: 'ordering', payload }, client));
+
+/** Đọc luồng SSE, trả các sự kiện đã nhận (đọc đến khi `until` thỏa hoặc luồng đóng). */
+async function readStream(response: Response, until: (events: { event: string; id?: string; data: string }[]) => boolean) {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  const events: { event: string; id?: string; data: string }[] = [];
+  let buffer = '';
+  let ended = false;
+  while (!until(events)) {
+    const { value, done } = await reader.read();
+    if (done) {
+      ended = true;
+      break;
+    }
+    buffer += value;
+    let split: number;
+    while ((split = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, split);
+      buffer = buffer.slice(split + 2);
+      const fields: Record<string, string> = {};
+      for (const line of block.split('\n')) {
+        const colon = line.indexOf(':');
+        if (colon === 0) fields.comment = line.slice(1).trim();
+        else if (colon > 0) fields[line.slice(0, colon)] = line.slice(colon + 1).trim();
+      }
+      if (fields.comment !== undefined) events.push({ event: 'comment', data: fields.comment });
+      else if (fields.data !== undefined) events.push({ event: fields.event ?? 'message', id: fields.id, data: fields.data });
+      else if (fields.retry) events.push({ event: 'retry', data: fields.retry });
+    }
+  }
+  if (!ended) await reader.cancel();
+  return { events, ended };
+}
+
+beforeEach(async () => {
+  await db.query('TRUNCATE notification.emails, notification.notifications RESTART IDENTITY CASCADE');
+});
+after(async () => {
+  await app.close();
+  await hub.close();
+  await db.end();
+});
+
+describe('mẫu thông báo', () => {
+  test('không báo cho chính người thao tác; email chỉ ở các mốc quan trọng', () => {
+    assert.deepEqual(draftsFor(event({ status: 'CANCELLED', actor: 'BUYER', note: 'Đổi ý' })).map(d => [d.userId, d.email]),
+      [['shop', false]]);
+    assert.deepEqual(draftsFor(event({ status: 'CANCELLED', actor: 'SELLER' })).map(d => d.userId), ['buyer']);
+    assert.deepEqual(draftsFor(event({ status: 'CONFIRMED', label: 'Đã xác nhận' })).map(d => [d.userId, d.email]), [['buyer', false]]);
+    assert.deepEqual(draftsFor(event({ type: 'CREATED', status: 'PENDING' })).map(d => d.userId), ['buyer', 'shop']);
+    assert.deepEqual(draftsFor(event({ type: 'CREATED', status: 'AWAITING_PAYMENT' })).map(d => d.userId), ['buyer']);
+    assert.deepEqual(draftsFor(event({ type: 'RESTOCKED' })), []);
+  });
+
+  test('email escape nội dung', () => {
+    const html = emailHtml({ title: '<script>x</script>', body: 'a & "b"', link: '/x?a=1&b=2' }, 'https://shop.test');
+    assert.ok(!html.includes('<script>'));
+    assert.ok(html.includes('&lt;script&gt;') && html.includes('a &amp; &quot;b&quot;'));
+    assert.ok(html.includes('href="https://shop.test/x?a=1&amp;b=2"'));
+  });
+});
+
+describe('hộp thông báo', () => {
+  test('sự kiện đơn → thông báo đúng người, đếm chưa đọc, đánh dấu đã đọc', async () => {
+    await deliver(event({ type: 'CREATED', status: 'PENDING', label: 'Đặt hàng' }));
+    await deliver(event());
+    const buyer = await as('buyer');
+    const list = (await app.inject({ method: 'GET', url: '/notifications', headers: buyer })).json();
+    assert.equal(list.unread, 2);
+    assert.deepEqual(list.notifications.map((n: { title: string }) => n.title), ['Đơn #NX1001: Đang giao', 'Đặt hàng thành công #NX1001']);
+    assert.equal(list.notifications[0].link, '/tai-khoan?tab=orders');
+    assert.equal(list.notifications[0].read, false);
+
+    const shop = (await app.inject({ method: 'GET', url: '/notifications', headers: await as('shop') })).json();
+    assert.deepEqual(shop.notifications.map((n: { title: string }) => n.title), ['Đơn mới #NX1001']);
+
+    // Phân trang lùi theo id.
+    const older = (await app.inject({ method: 'GET', url: `/notifications?before=${list.notifications[0].id}`, headers: buyer })).json();
+    assert.deepEqual(older.notifications.map((n: { id: string }) => n.id), [list.notifications[1].id]);
+
+    // Người khác không đánh dấu được thông báo của buyer.
+    await app.inject({ method: 'POST', url: '/notifications/read', headers: await as('shop'), payload: { ids: [Number(list.notifications[0].id)] } });
+    const one = await app.inject({ method: 'POST', url: '/notifications/read', headers: buyer, payload: { ids: [Number(list.notifications[0].id)] } });
+    assert.deepEqual(one.json(), { unread: 1 });
+    const all = await app.inject({ method: 'POST', url: '/notifications/read', headers: buyer, payload: {} });
+    assert.deepEqual(all.json(), { unread: 0 });
+    assert.equal((await app.inject({ method: 'GET', url: '/notifications' })).statusCode, 401);
+
+    // Email chờ gửi: buyer 2 (đặt hàng, đang giao), shop 1 (đơn mới).
+    const { rows } = await db.query(`SELECT user_id, status FROM notification.emails ORDER BY user_id`);
+    assert.deepEqual(rows.map(row => [row.user_id, row.status]), [['buyer', 'PENDING'], ['buyer', 'PENDING'], ['shop', 'PENDING']]);
+  });
+});
+
+describe('luồng SSE', () => {
+  test('thông báo mới đến ngay sau khi transaction commit (qua LISTEN/NOTIFY), kèm số chưa đọc', async () => {
+    const response = await fetch(`${base}/notifications/stream`, { headers: await as('buyer') });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type')!, /^text\/event-stream/);
+    assert.equal(response.headers.get('x-accel-buffering'), 'no');
+    const reading = readStream(response, events => events.some(e => e.event === 'unread'));
+    // Đợi kết nối đăng ký xong rồi mới phát sự kiện.
+    await waitFor(() => hub.connections === 1);
+    await deliver(event());
+    const { events } = await reading;
+    const notification = events.find(e => e.event === 'notification')!;
+    assert.equal(JSON.parse(notification.data).title, 'Đơn #NX1001: Đang giao');
+    assert.equal(notification.id, JSON.parse(notification.data).id);
+    assert.deepEqual(JSON.parse(events.find(e => e.event === 'unread')!.data), { unread: 1 });
+    assert.ok(events.some(e => e.event === 'retry'));
+    await waitFor(() => hub.connections === 0);
+  });
+
+  test('nối lại với Last-Event-ID: nhận bù đúng các thông báo đã lỡ, không lặp', async () => {
+    await deliver(event({ label: 'A' }));
+    const { rows: [first] } = await db.query<{ id: number }>('SELECT max(id) AS id FROM notification.notifications');
+    await deliver(event({ label: 'B' }));
+    await deliver(event({ label: 'C' }));
+    const response = await fetch(`${base}/notifications/stream`, { headers: { ...await as('buyer'), 'last-event-id': String(first!.id) } });
+    const { events } = await readStream(response, list => list.some(e => e.event === 'unread'));
+    assert.deepEqual(events.filter(e => e.event === 'notification').map(e => JSON.parse(e.data).title),
+      ['Đơn #NX1001: B', 'Đơn #NX1001: C']);
+  });
+
+  test('có nhịp giữ kết nối; luồng tự đóng trước khi token hết hạn (client nối lại với token mới)', async () => {
+    const started = Date.now();
+    const response = await fetch(`${base}/notifications/stream`, { headers: await as('buyer', '3s') });
+    const { events, ended } = await readStream(response, () => false);
+    assert.ok(ended);
+    assert.ok(events.some(e => e.event === 'comment' && e.data === 'ping'));
+    // Token còn ~3 giây (exp làm tròn giây), luồng đóng sớm hơn 1 giây.
+    assert.ok(Date.now() - started < 3000, `đóng sau ${Date.now() - started}ms`);
+  });
+
+  test('chưa đăng nhập: 401', async () => {
+    const response = await fetch(`${base}/notifications/stream`);
+    assert.equal(response.status, 401);
+  });
+});
+
+describe('gửi email', () => {
+  const identity = (emails: Record<string, string | null>) => (async (_method: string, _path: string, body: unknown) => ({
+    users: (body as { ids: string[] }).ids.filter(id => id in emails).map(id => ({ id, email: emails[id] })),
+  })) as Parameters<typeof sendDueEmails>[0]['identity'];
+
+  const statuses = async () => (await db.query(`
+    SELECT user_id, status, to_email, attempts, last_error IS NOT NULL AS has_error FROM notification.emails ORDER BY user_id, created_at`)).rows;
+
+  test('gửi tới email lấy từ identity; người không có email: SKIPPED', async () => {
+    await deliver(event({ type: 'CREATED', status: 'PENDING' }));
+    const sent: EmailMessage[] = [];
+    const sender = async (message: EmailMessage): Promise<SendResult> => {
+      sent.push(message);
+      return { ok: true, providerId: `re_${sent.length}` };
+    };
+    assert.equal(await sendDueEmails({ db, sender, identity: identity({ buyer: 'buyer@test.vn' }), from: 'NextShop <a@b.vn>', log: quiet }), 2);
+    assert.deepEqual(sent.map(m => [m.to, m.subject]), [['buyer@test.vn', 'Đặt hàng thành công #NX1001']]);
+    assert.ok(sent[0]!.html.includes('https://shop.test/tai-khoan?tab=orders'));
+    assert.deepEqual((await statuses()).map(r => [r.user_id, r.status, r.to_email]),
+      [['buyer', 'SENT', 'buyer@test.vn'], ['shop', 'SKIPPED', null]]);
+    // Không gửi lại.
+    assert.equal(await sendDueEmails({ db, sender, identity: identity({ buyer: 'buyer@test.vn' }), from: 'x', log: quiet }), 0);
+  });
+
+  test('lỗi tạm thời: thử lại sau; lỗi vĩnh viễn: FAILED; chưa cấu hình nhà cung cấp: SKIPPED', async () => {
+    await deliver(event({ type: 'CREATED', status: 'PENDING' }));
+    let result: SendResult = { ok: false, retry: true, error: 'Resend 503' };
+    const sender = async () => result;
+    const users = identity({ buyer: 'buyer@test.vn', shop: 'shop@test.vn' });
+    await sendDueEmails({ db, sender, identity: users, from: 'x', log: quiet });
+    assert.deepEqual((await statuses()).map(r => [r.status, r.attempts, r.has_error]), [['PENDING', 1, true], ['PENDING', 1, true]]);
+    // Chưa đến hạn thử lại.
+    assert.equal(await sendDueEmails({ db, sender, identity: users, from: 'x', log: quiet }), 0);
+
+    await db.query(`UPDATE notification.emails SET next_attempt_at = now()`);
+    result = { ok: false, retry: false, error: 'Resend 422: invalid from' };
+    await sendDueEmails({ db, sender, identity: users, from: 'x', log: quiet });
+    assert.deepEqual((await statuses()).map(r => r.status), ['FAILED', 'FAILED']);
+
+    await deliver(event());
+    await sendDueEmails({ db, sender: null, identity: users, from: 'x', log: quiet });
+    assert.deepEqual((await statuses()).map(r => r.status), ['FAILED', 'SKIPPED', 'FAILED']);
+  });
+
+  test('identity không trả lời: email trở lại hàng chờ, không mất lượt thử', async () => {
+    await deliver(event());
+    const down = (async () => { throw new AppError(503, 'SERVICE_UNAVAILABLE', 'tài khoản'); }) as Parameters<typeof sendDueEmails>[0]['identity'];
+    assert.equal(await sendDueEmails({ db, sender: async () => ({ ok: true, providerId: null }), identity: down, from: 'x', log: quiet }), 0);
+    assert.deepEqual((await statuses()).map(r => [r.status, r.attempts]), [['PENDING', 0]]);
+  });
+});
+
+async function waitFor(check: () => boolean, timeoutMs = 3000) {
+  const start = Date.now();
+  while (!check()) {
+    if (Date.now() - start > timeoutMs) throw new Error('Hết thời gian chờ');
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}

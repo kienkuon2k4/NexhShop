@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import amqp, { type ChannelModel, type ConfirmChannel, type ConsumeMessage } from 'amqplib';
 import type { EventEnvelope } from '@nextshop/contracts';
 import { withTransaction, type Db, type Queryable, type TxClient } from './db.ts';
+import { isTransientError } from './transient.ts';
 
 /**
  * Sự kiện giữa các service, giao ít nhất một lần (at-least-once):
@@ -10,6 +11,7 @@ import { withTransaction, type Db, type Queryable, type TxClient } from './db.ts
  * - OutboxRelay đọc outbox, đẩy lên exchange topic của RabbitMQ (có publisher confirm), rồi đánh dấu đã gửi.
  * - EventConsumer xử lý trong một transaction kèm ghi messaging.inbox, nên nhận trùng thì bỏ qua.
  *   Lỗi thì chuyển sang hàng đợi retry có độ trễ tăng dần; quá số lần thì vào hàng đợi DLQ để người xử lý.
+ *   Lỗi do hạ tầng tạm mất (Postgres khởi động lại...) không tính là một lần thử: tin thử lại mãi tới khi được.
  *
  * Bảng (mỗi service tự tạo trong migration của mình):
  *   messaging.outbox (id UUID PK, type TEXT, envelope JSONB, created_at, published_at, attempts INT, last_error TEXT)
@@ -147,16 +149,23 @@ export class OutboxRelay {
   start() {
     this.loop ??= (async () => {
       let lastPrune = 0;
+      let failing = false;
       while (!this.stopped) {
         try {
           const sent = await this.flush();
+          if (failing) this.log.info('Outbox: đã đẩy được sự kiện trở lại');
+          failing = false;
           if (Date.now() - lastPrune > 3600_000) {
             lastPrune = Date.now();
             await this.db.query(`DELETE FROM messaging.outbox WHERE published_at < now() - interval '7 days'`);
           }
           if (sent === this.batchSize) continue;
         } catch (error) {
-          this.log.warn({ err: error }, 'Chưa đẩy được sự kiện trong outbox');
+          // Chỉ ghi lần đầu của mỗi đợt lỗi; chờ lâu hơn để không dồn request vào hạ tầng đang hỏng.
+          if (!failing) this.log.warn({ err: error }, 'Chưa đẩy được sự kiện trong outbox');
+          failing = true;
+          await delay(Math.max(this.intervalMs, 2000));
+          continue;
         }
         await delay(this.intervalMs);
       }
@@ -169,14 +178,22 @@ export class OutboxRelay {
     const channel = this.broker.channel;
     if (!channel) return 0;
     return withTransaction(this.db, async client => {
+      // Sự kiện gửi lại (attempts > 0) xếp sau sự kiện mới để không chặn chúng.
       const { rows } = await client.query<{ id: string; type: string; envelope: AnyEvent }>(`
         SELECT id, type, envelope FROM messaging.outbox WHERE published_at IS NULL
-        ORDER BY created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED`, [this.batchSize]);
+        ORDER BY attempts, created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED`, [this.batchSize]);
       if (!rows.length) return 0;
+      // mandatory: chưa có hàng đợi nào nhận (consumer chưa chạy lần nào) thì RabbitMQ trả tin về thay vì bỏ đi.
+      // RabbitMQ gửi basic.return trước basic.ack, nên sau waitForConfirms tập này đã đủ.
+      const returned = new Set<string>();
+      const onReturn = (message: ConsumeMessage) => {
+        if (message.properties.messageId) returned.add(message.properties.messageId);
+      };
+      channel.on('return', onReturn);
       try {
         for (const row of rows) {
           channel.publish(EVENTS_EXCHANGE, row.type, Buffer.from(JSON.stringify(row.envelope)), {
-            persistent: true, messageId: row.id, type: row.type, contentType: 'application/json',
+            persistent: true, mandatory: true, messageId: row.id, type: row.type, contentType: 'application/json',
             ...(row.envelope.correlationId ? { correlationId: row.envelope.correlationId } : {}),
           });
         }
@@ -186,9 +203,18 @@ export class OutboxRelay {
         await this.db.query(`UPDATE messaging.outbox SET attempts = attempts + 1, last_error = $2 WHERE id = ANY($1)`,
           [rows.map(row => row.id), (error as Error).message]).catch(() => {});
         throw error;
+      } finally {
+        channel.off('return', onReturn);
       }
-      await client.query(`UPDATE messaging.outbox SET published_at = now() WHERE id = ANY($1)`, [rows.map(row => row.id)]);
-      return rows.length;
+      const delivered = rows.filter(row => !returned.has(row.id)).map(row => row.id);
+      await client.query(`UPDATE messaging.outbox SET published_at = now() WHERE id = ANY($1)`, [delivered]);
+      if (returned.size) {
+        await client.query(`UPDATE messaging.outbox SET attempts = attempts + 1, last_error = $2 WHERE id = ANY($1)`,
+          [[...returned], 'Chưa có hàng đợi nào nhận sự kiện này; giữ lại để gửi lại']);
+        const types = [...new Set(rows.filter(row => returned.has(row.id)).map(row => row.type))];
+        this.log.warn({ types }, 'Sự kiện chưa có nơi nhận, sẽ gửi lại khi consumer khai báo hàng đợi');
+      }
+      return delivered.length;
     });
   }
 
@@ -202,6 +228,8 @@ export type EventHandler = (event: AnyEvent, client: TxClient) => Promise<void>;
 
 export const ATTEMPT_HEADER = 'x-attempt';
 export const ERROR_HEADER = 'x-last-error';
+/** Số lần liên tiếp tin gặp lỗi hạ tầng (chỉ dùng để tính độ trễ, không dẫn tới DLQ). */
+export const OUTAGE_HEADER = 'x-outages';
 
 /**
  * Nhận sự kiện vào hàng đợi riêng của service.
@@ -209,7 +237,7 @@ export const ERROR_HEADER = 'x-last-error';
  * <queue>.dlq (tin hỏng hoặc lỗi quá số lần, chờ người xử lý).
  */
 export class EventConsumer {
-  private readonly db: Db;
+  private readonly db: Db | null;
   private readonly broker: Broker;
   private readonly queue: string;
   private readonly handlers: Record<string, EventHandler>;
@@ -218,7 +246,11 @@ export class EventConsumer {
   private readonly prefetch: number;
 
   constructor(options: {
-    db: Db;
+    /**
+     * null: service không có database (vd. search). Không có inbox, handler phải tự idempotent
+     * và không dùng tham số client.
+     */
+    db: Db | null;
     broker: Broker;
     queue: string;
     handlers: Record<string, EventHandler>;
@@ -281,13 +313,28 @@ export class EventConsumer {
       return;
     }
     try {
-      await withTransaction(this.db, async client => {
-        const fresh = await client.query(`
-          INSERT INTO messaging.inbox (consumer, message_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [this.queue, event.id]);
-        if (fresh.rowCount) await handler(event, client);
-      });
+      if (this.db) {
+        await withTransaction(this.db, async client => {
+          const fresh = await client.query(`
+            INSERT INTO messaging.inbox (consumer, message_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [this.queue, event.id]);
+          if (fresh.rowCount) await handler(event, client);
+        });
+      } else {
+        await handler(event, undefined as unknown as TxClient);
+      }
       channel.ack(message);
     } catch (error) {
+      if (isTransientError(error) && this.retryDelaysMs.length) {
+        const outages = Number(message.properties.headers?.[OUTAGE_HEADER] ?? 0) + 1;
+        if (outages === 1 || outages % 10 === 0) {
+          this.log.warn({ err: error, eventId: event.id, type: event.type, outages },
+            'Hạ tầng tạm gián đoạn khi xử lý sự kiện, sẽ thử lại');
+        }
+        // Độ trễ tăng dần nhưng không dùng mức dài nhất, để hạ tầng lên lại là xử lý tiếp sớm.
+        const queue = this.retryQueue(Math.min(outages, Math.max(1, this.retryDelaysMs.length - 1)));
+        await this.forward(channel, message, queue, attempt, error as Error, { [OUTAGE_HEADER]: outages });
+        return;
+      }
       const next = attempt + 1;
       const target = next <= this.retryDelaysMs.length ? this.retryQueue(next) : this.dlq;
       this.log.warn({ err: error, eventId: event.id, type: event.type, attempt: next },
@@ -297,12 +344,16 @@ export class EventConsumer {
   }
 
   /** Chuyển tin sang hàng đợi khác (chờ broker xác nhận) rồi mới ack tin gốc. */
-  private async forward(channel: ConfirmChannel, message: ConsumeMessage, queue: string, attempt: number, error: Error) {
+  private async forward(channel: ConfirmChannel, message: ConsumeMessage, queue: string, attempt: number, error: Error,
+    extraHeaders: Record<string, unknown> = { [OUTAGE_HEADER]: 0 }) {
     try {
       channel.sendToQueue(queue, message.content, {
         ...message.properties,
         persistent: true,
-        headers: { ...message.properties.headers, [ATTEMPT_HEADER]: attempt, [ERROR_HEADER]: error.message.slice(0, 500) },
+        headers: {
+          ...message.properties.headers, ...extraHeaders,
+          [ATTEMPT_HEADER]: attempt, [ERROR_HEADER]: error.message.slice(0, 500),
+        },
       });
       await channel.waitForConfirms();
       channel.ack(message);

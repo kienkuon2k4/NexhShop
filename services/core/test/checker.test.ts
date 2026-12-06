@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createContentChecker, keywordCheck } from '../src/modules/moderation/checker.ts';
+import {
+  ModerationUnavailableError, createContentChecker, createImageResolver, createProductReviewer, keywordCheck, openAiModerate,
+} from '../src/modules/moderation/checker.ts';
 
 const log = { warn: () => {} };
 const reply = (body: unknown, status = 200) => async () => new Response(JSON.stringify(body), { status });
@@ -39,4 +41,38 @@ test('chỉ gửi ảnh hợp lệ cho OpenAI, mỗi ảnh một lần gọi', a
   });
   await check({ text: 'a', images: ['https://cdn.test/a.jpg', 'http://insecure/b.jpg', 'data:image/png;base64,AAAA'] });
   assert.equal(bodies.length, 2);
+});
+
+test('kiểm duyệt nền: lỗi tạm thời (mạng, 429, 5xx) là 503 để thử lại; lỗi khác không thử lại', async () => {
+  const content = { text: 'a' };
+  await assert.rejects(openAiModerate('k', content, async () => { throw new TypeError('fetch failed'); }), { status: 503 });
+  await assert.rejects(openAiModerate('k', content, reply({}, 429)), { status: 503 });
+  await assert.rejects(openAiModerate('k', content, reply({}, 502)), { status: 503 });
+  await assert.rejects(openAiModerate('k', content, reply({}, 401)), ModerationUnavailableError);
+  await assert.rejects(openAiModerate('k', content, reply({ results: [{}] })), ModerationUnavailableError);
+});
+
+test('ảnh của service media được đọc (thumbnail) và gửi dạng data URL; ảnh đã xóa bỏ qua', async () => {
+  const id = '0b7c1f9e-7a1e-4c55-9a43-5b1f8f1d2e3a';
+  const asked: string[] = [];
+  const resolve = createImageResolver('http://media:4400', async url => {
+    asked.push(String(url));
+    return String(url).includes(id) ? new Response(new Uint8Array([1, 2, 3])) : new Response('', { status: 404 });
+  });
+  assert.equal(await resolve(`/api/v1/media/files/${id}/display.webp`), 'data:image/webp;base64,AQID');
+  assert.equal(asked[0], `http://media:4400/media/files/${id}/thumb.webp`);
+  assert.equal(await resolve('/api/v1/media/files/11111111-1111-1111-1111-111111111111/thumb.webp'), null);
+  assert.equal(await resolve('https://cdn.test/a.jpg'), 'https://cdn.test/a.jpg');
+  await assert.rejects(createImageResolver('http://media:4400', async () => new Response('', { status: 503 }))(
+    `/api/v1/media/files/${id}/thumb.webp`), { status: 503 });
+
+  assert.equal(createProductReviewer(null, 'http://media:4400'), null);
+  const bodies: Array<{ input: Array<{ type: string; image_url?: { url: string } }> }> = [];
+  const review = createProductReviewer('k', 'http://media:4400', async (url, init) => {
+    if (String(url).startsWith('http://media')) return new Response(new Uint8Array([1, 2, 3]));
+    bodies.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify({ results: [{ flagged: false, categories: {} }] }));
+  })!;
+  await review({ text: 'Nồi', images: [`/api/v1/media/files/${id}/display.webp`] });
+  assert.equal(bodies[0].input[1].image_url?.url, 'data:image/webp;base64,AQID');
 });

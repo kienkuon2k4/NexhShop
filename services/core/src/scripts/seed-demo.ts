@@ -1,14 +1,15 @@
-// Nạp dữ liệu demo của core cho môi trường dev: shop, sản phẩm, voucher, marketing, hội thoại và một đơn đã giao.
+// Nạp dữ liệu demo của core cho môi trường dev: shop, sản phẩm, voucher, marketing, hội thoại.
+// Đơn hàng demo thuộc service ordering: `npm run seed:demo -w @nextshop/ordering`.
 // Tài khoản và sổ địa chỉ thuộc service identity: chạy `npm run seed:demo -w @nextshop/identity` (hoặc `npm run db:seed`).
 // Chạy lại nhiều lần không tạo bản trùng và không ghi đè dữ liệu đã sửa.
 // Id tài khoản demo (usr-seller-01...) cố định, khớp với seed của identity.
-import { randomUUID } from 'node:crypto';
-import { FLASH_SALE_SLOTS, type AddressDto, type UserDto, type VoucherDto } from '@nextshop/contracts';
+import { FLASH_SALE_SLOTS, type UserDto, type VoucherDto } from '@nextshop/contracts';
 import { loadConfig } from '../config.ts';
-import { createDb, migrate, withTransaction, type Db } from '../db.ts';
-import { displayData, lockProducts, setSponsored, toProductDto } from '../modules/catalog/repository.ts';
+import { createDb, migrate, type Db } from '../db.ts';
+import { displayData, productsChanged, setSponsored } from '../modules/catalog/repository.ts';
 import { requestFlashSale, upsertVoucher } from '../modules/promotions/repository.ts';
 import { createShop } from '../modules/shops/repository.ts';
+import { recordPurchases } from '../modules/reviews/repository.ts';
 import { seedConversation } from '../modules/support/repository.ts';
 
 // Danh mục demo vẫn nằm trong web (giao diện dùng làm dữ liệu dự phòng); image Docker của core chép kèm thư mục này.
@@ -36,12 +37,6 @@ const DEMO_ACCOUNT_IDS: Record<string, string> = {
 const DEMO_SELLER: UserDto = {
   id: 'usr-seller-01', email: 'seller@nextshop.vn', name: 'Shop Gia Dụng Việt', role: 'SELLER', phone: '0912 888 777',
 };
-// Địa chỉ chụp vào đơn đã giao (giống địa chỉ addr-01 trong seed của identity).
-const DEMO_DELIVERY_ADDRESS: AddressDto = {
-  id: 'addr-01', receiverName: 'Nguyễn Văn Mua', phone: '0988 123 456', addressLine: 'Số 18, Ngõ 86 Cầu Giấy',
-  ward: 'Phường Quan Hoa', district: 'Quận Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
-};
-
 const db = createDb(loadConfig().databaseUrl);
 try {
   await migrate(db, console.log);
@@ -50,14 +45,14 @@ try {
   await seedVouchers(db);
   await seedMarketing(db);
   await seedSupport(db);
-  await seedDeliveredOrder(db);
+  await seedDeliveredPurchase(db);
   console.log('Core: xong.');
 } finally {
   await db.end();
 }
 
 async function seedCatalog(db: Db) {
-  let added = 0;
+  const added: string[] = [];
   // Sản phẩm đầu danh sách được coi là mới nhất, để thứ tự hiển thị giữ như bản demo cũ.
   for (const [index, product] of MOCK_PRODUCTS.entries()) {
     const flash = product.isFlashSale && product.flashSalePrice ? product.flashSalePrice : null;
@@ -69,9 +64,11 @@ async function seedCatalog(db: Db) {
       ON CONFLICT (id) DO NOTHING`,
     [product.id, product.sellerId, product.shopName, product.title, product.price, flash, flash ? FLASH_SALE_SLOTS[0] : null,
       displayData(product), onHand, index]);
-    added += rowCount ?? 0;
+    if (rowCount) added.push(product.id);
   }
-  console.log(`Danh mục: thêm ${added}/${MOCK_PRODUCTS.length} sản phẩm demo`);
+  // Service search cập nhật index cho sản phẩm vừa thêm (qua outbox, relay của core gửi đi khi chạy).
+  if (added.length) await productsChanged(db, added);
+  console.log(`Danh mục: thêm ${added.length}/${MOCK_PRODUCTS.length} sản phẩm demo`);
 }
 
 /** Chiến dịch đẩy top cho các sản phẩm tài trợ của bản demo cũ và một đăng ký flash sale chờ duyệt. */
@@ -147,43 +144,12 @@ async function seedVouchers(db: Db) {
   console.log(`Voucher: ${vouchers.map(v => v.code).join(', ')}`);
 }
 
-/** Đơn đã giao của customer@ (như bản demo cũ) để thử luồng trả hàng. */
-async function seedDeliveredOrder(db: Db) {
-  const orderId = 'ord-init-01';
-  if ((await db.query(`SELECT 1 FROM ordering.orders WHERE id = $1`, [orderId])).rowCount) return;
-  const address = DEMO_DELIVERY_ADDRESS;
-  await withTransaction(db, async client => {
-    const product = (await lockProducts(client, ['shopee-philips-hd9280'])).get('shopee-philips-hd9280');
-    if (!product) return;
-    const checkoutId = randomUUID();
-    const placedAt = '2026-11-12T09:30:00+07:00';
-    await client.query(`INSERT INTO ordering.checkouts (id, buyer_id, created_at) VALUES ($1, 'usr-cust-01', $2)`,
-      [checkoutId, placedAt]);
-    await client.query(`
-      INSERT INTO ordering.orders (id, order_number, checkout_id, buyer_id, seller_id, shop_name, status, payment_method,
-        shipping_method, shipping_address, subtotal, shipping_fee, shipping_discount, total, delivery_estimate,
-        created_at, updated_at)
-      VALUES ($1, 'NX-2026-7842', $2, 'usr-cust-01', $3, $4, 'DELIVERED', 'COD', 'EXPRESS_2H', $5, $6, 30000, 30000, $6,
-        'Đã giao thành công lúc 11:25 ngày 12/11/2026', $7, '2026-11-12T11:25:00+07:00')`,
-    [orderId, checkoutId, product.seller_id, product.shop_name, address, product.price, placedAt]);
-    await client.query(`
-      INSERT INTO ordering.order_items (order_id, line_no, product_id, title, image, variant, unit_price, quantity, product)
-      VALUES ($1, 1, $2, $3, $4, 'Bản Tiêu Chuẩn 6.5L', $5, 1, $6)`,
-    [orderId, product.id, product.title, product.data.image ?? null, product.price, toProductDto(product)]);
-    const events: Array<[string, string, string, string]> = [
-      ['CREATED', 'Đặt hàng thành công', 'BUYER', '2026-11-12T09:30:00+07:00'],
-      ['STATUS_CHANGED', 'Shop đang đóng gói', 'SELLER', '2026-11-12T09:45:00+07:00'],
-      ['STATUS_CHANGED', 'Đã bàn giao đơn vị vận chuyển', 'SELLER', '2026-11-12T10:10:00+07:00'],
-      ['STATUS_CHANGED', 'Giao hàng thành công', 'SELLER', '2026-11-12T11:25:00+07:00'],
-    ];
-    const statuses = ['PENDING', 'PACKING', 'SHIPPED', 'DELIVERED'];
-    for (const [index, [type, label, actor, at]] of events.entries()) {
-      await client.query(`
-        INSERT INTO ordering.order_events (order_id, type, label, actor, status, at) VALUES ($1, $2, $3, $4, $5, $6)`,
-      [orderId, type, label, actor, statuses[index], at]);
-    }
-  });
-  console.log('Đơn demo NX-2026-7842 (đã giao) cho customer@nextshop.vn');
+/**
+ * Đơn demo đã giao của customer@ (NX-2026-7842) nằm ở service ordering (seed của ordering). Core chỉ cần biết
+ * người mua đã nhận sản phẩm đó để cho phép viết đánh giá (bình thường cập nhật từ sự kiện order.delivered).
+ */
+async function seedDeliveredPurchase(db: Db) {
+  await recordPurchases(db, 'usr-cust-01', ['shopee-philips-hd9280']);
 }
 
 /** Gian hàng của 4 người bán demo và hồ sơ mở shop đang chờ duyệt của customer@. */

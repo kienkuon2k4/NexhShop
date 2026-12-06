@@ -133,6 +133,8 @@ export function toUiOrder(order: OrderDto): BuyerOrder {
     status: order.status,
     createdAt: formatEventTime(order.createdAt),
     placedAt: order.createdAt,
+    checkoutId: order.checkoutId,
+    paymentDueAt: order.paymentDueAt ?? undefined,
     deliveryEstimate: order.deliveryEstimate,
     sellerId: order.sellerId,
     shopName: order.shopName,

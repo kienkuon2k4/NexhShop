@@ -1,9 +1,14 @@
 /** Service phía sau gateway. Thêm service mới: thêm tên ở đây, địa chỉ trong config và luật trong ROUTES. */
-export type ServiceName = 'identity' | 'core';
+export type ServiceName = 'identity' | 'ordering' | 'search' | 'media' | 'payment' | 'notification' | 'core';
 
 /** Tên hiển thị trong thông báo lỗi khi service không trả lời. */
 export const SERVICE_LABELS: Record<ServiceName, string> = {
   identity: 'tài khoản',
+  ordering: 'đơn hàng',
+  search: 'tìm kiếm',
+  media: 'ảnh',
+  payment: 'thanh toán',
+  notification: 'thông báo',
   core: 'cửa hàng',
 };
 
@@ -18,6 +23,19 @@ const ROUTES: Rule[] = [
   { service: 'identity', exact: '/me' },
   { service: 'identity', prefix: '/me/addresses' },
   { service: 'identity', prefix: '/.well-known' },
+  { service: 'ordering', prefix: '/orders' },
+  { service: 'ordering', prefix: '/me/orders' },
+  { service: 'ordering', prefix: '/me/checkouts' },
+  { service: 'ordering', prefix: '/seller/orders' },
+  { service: 'ordering', prefix: '/seller/returns' },
+  { service: 'ordering', prefix: '/admin/orders' },
+  { service: 'search', prefix: '/search' },
+  { service: 'media', prefix: '/media' },
+  { service: 'payment', prefix: '/payments' },
+  { service: 'payment', prefix: '/admin/payments' },
+  { service: 'payment', prefix: '/seller/payouts' },
+  { service: 'payment', prefix: '/admin/payouts' },
+  { service: 'notification', prefix: '/notifications' },
 ];
 
 const matches = (path: string, rule: Rule) =>

@@ -37,6 +37,11 @@ async function deadUrl() {
 describe('gateway', () => {
   let identity: Awaited<ReturnType<typeof fakeService>>;
   let core: Awaited<ReturnType<typeof fakeService>>;
+  let ordering: Awaited<ReturnType<typeof fakeService>>;
+  let search: Awaited<ReturnType<typeof fakeService>>;
+  let media: Awaited<ReturnType<typeof fakeService>>;
+  let payment: Awaited<ReturnType<typeof fakeService>>;
+  let notification: Awaited<ReturnType<typeof fakeService>>;
   let redis: RedisClient;
   let exchanges: string[];
   const gateways: FastifyInstance[] = [];
@@ -46,6 +51,11 @@ describe('gateway', () => {
       ...loadConfig({ NODE_ENV: 'test' }),
       identityUrl: identity.url,
       coreUrl: core.url,
+      orderingUrl: ordering.url,
+      searchUrl: search.url,
+      mediaUrl: media.url,
+      paymentUrl: payment.url,
+      notificationUrl: notification.url,
       redisUrl: TEST_REDIS_URL,
       internalApiKey: INTERNAL_KEY,
       trustProxy: false,
@@ -81,12 +91,36 @@ describe('gateway', () => {
         return { service: 'core', url: request.url };
       });
     });
-    redis = await createRedis(TEST_REDIS_URL);
+    ordering = await fakeService('ordering');
+    search = await fakeService('search');
+    media = await fakeService('media');
+    payment = await fakeService('payment');
+    notification = await fakeService('notification', app => {
+      // Luồng SSE giả: 6 nhịp cách nhau 150ms (tổng lâu hơn timeout upstream của test), rồi đóng.
+      app.get('/notifications/live', (_request, reply) => {
+        reply.hijack();
+        reply.raw.writeHead(200, { 'content-type': 'text/event-stream' });
+        let count = 0;
+        const timer = setInterval(() => {
+          reply.raw.write(`data: ${++count}\n\n`);
+          if (count === 6) {
+            clearInterval(timer);
+            reply.raw.end();
+          }
+        }, 150);
+      });
+    });
+    redis = await createRedis(TEST_REDIS_URL, { wait: true });
   });
 
   beforeEach(async () => {
     identity.seen.length = 0;
     core.seen.length = 0;
+    ordering.seen.length = 0;
+    search.seen.length = 0;
+    media.seen.length = 0;
+    payment.seen.length = 0;
+    notification.seen.length = 0;
     exchanges = [];
     await redis.flushDb();
   });
@@ -95,7 +129,29 @@ describe('gateway', () => {
     for (const app of gateways) await app.close();
     await identity.app.close();
     await core.app.close();
+    await ordering.app.close();
+    await search.app.close();
+    await media.app.close();
+    await payment.app.close();
+    await notification.app.close();
     redis.destroy();
+  });
+
+  test('SSE đi qua gateway theo từng nhịp; có nhịp đều thì không bị cắt bởi timeout upstream', async () => {
+    const app = await gateway({ upstreamTimeoutMs: 400 });
+    const address = await app.listen({ host: '127.0.0.1', port: 0 });
+    const started = Date.now();
+    const response = await fetch(`${address}/notifications/live`);
+    assert.equal(response.headers.get('content-type'), 'text/event-stream');
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    const first = await reader.read();
+    // Nhịp đầu tới ngay, không đợi cả luồng.
+    assert.equal(first.value, 'data: 1\n\n');
+    assert.ok(Date.now() - started < 600);
+    let rest = '';
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) rest += chunk.value;
+    assert.ok(rest.endsWith('data: 6\n\n'));
+    assert.ok(Date.now() - started > 800);
   });
 
   test('định tuyến theo đường dẫn: tài khoản về identity, còn lại về core', async () => {
@@ -106,7 +162,23 @@ describe('gateway', () => {
       ['/me', 'identity'],
       ['/me/addresses/abc/default', 'identity'],
       ['/.well-known/jwks.json', 'identity'],
-      ['/me/orders', 'core'],
+      ['/me/orders', 'ordering'],
+      ['/me/orders/ord-1/cancel', 'ordering'],
+      ['/me/checkouts/abc', 'ordering'],
+      ['/orders/checkout', 'ordering'],
+      ['/seller/orders?x=1', 'ordering'],
+      ['/seller/returns/rt-1/resolve', 'ordering'],
+      ['/admin/orders', 'ordering'],
+      ['/search?q=n%E1%BB%93i', 'search'],
+      ['/searchx', 'core'],
+      ['/media/files/x/thumb.webp', 'media'],
+      ['/payments/checkouts/x', 'payment'],
+      ['/admin/payments', 'payment'],
+      ['/seller/payouts', 'payment'],
+      ['/admin/payouts/x/paid', 'payment'],
+      ['/notifications/stream', 'notification'],
+      ['/seller/vouchers', 'core'],
+      ['/admin/shops', 'core'],
       ['/me/shop', 'core'],
       ['/authors', 'core'],
       ['/catalog/products?page=2', 'core'],
@@ -136,7 +208,7 @@ describe('gateway', () => {
     const app = await gateway();
     const response = await app.inject({
       method: 'POST',
-      url: '/orders/checkout',
+      url: '/shop-applications',
       headers: {
         cookie: 'theme=dark; nextshop_session=good-abc',
         authorization: 'Bearer forged',
@@ -175,7 +247,7 @@ describe('gateway', () => {
 
   test('token được nhớ tạm, phiên sai thì đi tiếp như khách, đăng xuất thì quên token', async () => {
     const app = await gateway();
-    const get = (session: string) => app.inject({ method: 'GET', url: '/me/orders', headers: { cookie: `nextshop_session=${session}` } });
+    const get = (session: string) => app.inject({ method: 'GET', url: '/me/shop', headers: { cookie: `nextshop_session=${session}` } });
 
     await Promise.all([get('good-1'), get('good-1'), get('good-1')]);
     await get('good-1');
@@ -214,7 +286,7 @@ describe('gateway', () => {
 
     const health = await app.inject({ method: 'GET', url: '/health' });
     assert.equal(health.statusCode, 503);
-    assert.deepEqual(health.json(), { status: 'degraded', services: { identity: 'up', core: 'down' } });
+    assert.deepEqual(health.json(), { status: 'degraded', services: { identity: 'up', ordering: 'up', search: 'up', media: 'up', payment: 'up', notification: 'up', core: 'down' } });
   });
 
   test('identity tắt: request tới core vẫn đi tiếp như khách; route cần đăng nhập báo 503 thay vì 401', async () => {

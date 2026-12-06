@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Product } from '@/types';
 import { formatVND } from '@/utils/format';
+import { thumbnailUrl } from '@/lib/thumbnail';
 
 interface ProductGridProps {
   products: Product[];
@@ -129,7 +130,7 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
               <div className="h-32 sm:h-40 bg-slate-50 rounded-xl overflow-hidden mb-2 border border-slate-100 relative">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img 
-                  src={item.image || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80'} 
+                  src={thumbnailUrl(item.image) || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80'} 
                   alt={item.title} 
                   className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                 />

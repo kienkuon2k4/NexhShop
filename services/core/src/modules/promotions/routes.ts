@@ -16,6 +16,8 @@ const codeParams = z.object({ code: z.string().min(1).max(40) });
 const productParams = z.object({ productId: z.string().min(1).max(100) });
 
 export async function promotionRoutes(app: FastifyInstance, { db }: { db: Db }) {
+  app.get('/vouchers', async () => ({ vouchers: await repo.listActiveVouchers(db) }));
+
   // ---- Người bán ----
   const seller = { preHandler: requireRole('SELLER') };
 

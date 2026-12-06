@@ -1,0 +1,39 @@
+import { createDb, ensureDatabase } from '@nextshop/platform/db';
+import { Broker, EventConsumer, OutboxRelay } from '@nextshop/platform/messaging';
+import { buildApp } from './app.ts';
+import { loadConfig } from './config.ts';
+import { migrate } from './db.ts';
+import { paymentHandlers, startReconciler } from './handlers.ts';
+import { settlementHandlers } from './settlement.ts';
+import { createProvider } from './provider.ts';
+
+const config = loadConfig();
+// Tạo database riêng của payment nếu chưa có (cần quyền CREATEDB; không có quyền thì database phải được tạo sẵn).
+await ensureDatabase(config.databaseUrl).catch(error => console.warn('Không tự tạo được database payment:', error.message));
+const db = createDb(config.databaseUrl);
+await migrate(db, message => console.log(message));
+const provider = createProvider(config);
+const app = await buildApp({ config, db, provider });
+
+const broker = new Broker(config.rabbitmqUrl, app.log).start();
+const relay = new OutboxRelay(db, broker, { log: app.log }).start();
+await new EventConsumer({ db, broker, queue: 'payment', handlers: { ...paymentHandlers(provider), ...settlementHandlers(config.settlementHoldDays) }, log: app.log }).start();
+const reconciler = startReconciler(db, provider, app.log);
+
+await app.listen({ host: config.host, port: config.port });
+app.log.info(`Cổng thanh toán: ${provider.name}`);
+
+let closing = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, async () => {
+    if (closing) return;
+    closing = true;
+    app.log.info(`Nhận ${signal}, đang dừng...`);
+    reconciler.close();
+    await app.close();
+    await relay.close();
+    await broker.close();
+    await db.end().catch(() => {});
+    process.exit(0);
+  });
+}

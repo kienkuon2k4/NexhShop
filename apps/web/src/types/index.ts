@@ -2,7 +2,8 @@ import type { OrderEventDto, ReturnDto } from '@nextshop/contracts';
 
 export type UserRole = 'CUSTOMER' | 'SELLER' | 'ADMIN';
 
-export type OrderStatus = 'PENDING' | 'PACKING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
+/** AWAITING_PAYMENT: đơn trả trước (VietQR, thẻ) chờ người mua thanh toán; quá hạn thì tự hủy. */
+export type OrderStatus = 'AWAITING_PAYMENT' | 'PENDING' | 'PACKING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
 
 export interface ShippingAddress {
   id: string;
@@ -40,6 +41,10 @@ export interface BuyerOrder {
   shopName?: string;
   /** Thời điểm đặt dạng ISO. */
   placedAt?: string;
+  /** Lần đặt hàng chứa đơn này (thanh toán theo lần đặt). */
+  checkoutId?: string;
+  /** Hạn thanh toán dạng ISO của đơn đang chờ thanh toán. */
+  paymentDueAt?: string;
   note?: string;
   events?: OrderEventDto[];
   returns?: ReturnDto[];

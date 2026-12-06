@@ -1,0 +1,44 @@
+import { createDb, ensureDatabase } from '@nextshop/platform/db';
+import { Broker, EventConsumer, OutboxRelay } from '@nextshop/platform/messaging';
+import { buildApp } from './app.ts';
+import { loadConfig } from './config.ts';
+import { migrate } from './db.ts';
+import { FlashGate } from './flash-gate.ts';
+import { createRedis } from '@nextshop/platform/redis';
+import { sagaHandlers, startPaymentExpiry } from './saga.ts';
+
+const config = loadConfig();
+// Tạo database riêng của ordering nếu chưa có (cần quyền CREATEDB; không có quyền thì database phải được tạo sẵn).
+await ensureDatabase(config.databaseUrl).catch(error => console.warn('Không tự tạo được database ordering:', error.message));
+const db = createDb(config.databaseUrl);
+await migrate(db, message => console.log(message));
+// Redis chỉ dùng cho cổng suất flash sale: chưa lên thì cổng mở, kho vẫn kiểm suất.
+const redis = await createRedis(config.redisUrl);
+const gate = new FlashGate(redis, { warn: (obj, msg) => console.warn(msg, obj) });
+const app = await buildApp({ config, db, gate });
+
+// RabbitMQ chưa sẵn sàng thì service vẫn nhận đơn: yêu cầu nằm trong outbox, gửi khi nối lại.
+const broker = new Broker(config.rabbitmqUrl, app.log).start();
+const relay = new OutboxRelay(db, broker, { log: app.log }).start();
+await new EventConsumer({
+  db, broker, queue: 'ordering', handlers: sagaHandlers({ paymentTimeoutMs: config.paymentTimeoutMs, gate }), log: app.log,
+}).start();
+const expiry = startPaymentExpiry(db, app.log);
+
+await app.listen({ host: config.host, port: config.port });
+
+let closing = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, async () => {
+    if (closing) return;
+    closing = true;
+    app.log.info(`Nhận ${signal}, đang dừng...`);
+    expiry.close();
+    await app.close();
+    await relay.close();
+    await broker.close();
+    await db.end().catch(() => {});
+    redis.destroy();
+    process.exit(0);
+  });
+}

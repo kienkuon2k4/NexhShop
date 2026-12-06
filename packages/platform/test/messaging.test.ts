@@ -122,6 +122,21 @@ describe('outbox → RabbitMQ → consumer', () => {
     assert.equal(calls, 3);
   });
 
+  test('lỗi hạ tầng (Postgres tạm mất) không tính lượt thử: thử lại quá số lượt vẫn không vào DLQ', async () => {
+    let calls = 0;
+    const instance = await consumer('outage', {
+      [type('outage')]: () => {
+        calls += 1;
+        if (calls <= 5) throw Object.assign(new Error('terminating connection due to administrator command'), { code: '57P01' });
+      },
+    });
+    await enqueueEvent(db, { producer: 'test', type: type('outage'), payload: {} });
+    await new OutboxRelay(db, broker, { log: silent }).flush();
+    await until(async () => (await effects()).length === 1);
+    assert.equal(calls, 6);
+    assert.equal(await broker.channel!.get(instance.dlq, { noAck: true }), false);
+  });
+
   test('lỗi mãi thì vào DLQ sau khi hết lượt thử; tin hỏng vào DLQ ngay', async () => {
     let calls = 0;
     const instance = await consumer('dlq', { [type('broken')]: () => { calls += 1; throw new Error('hỏng hẳn'); } });
@@ -136,6 +151,19 @@ describe('outbox → RabbitMQ → consumer', () => {
     broker.channel!.publish(EVENTS_EXCHANGE, type('broken'), Buffer.from('không phải JSON'));
     assert.equal((await take(instance.dlq)).content.toString(), 'không phải JSON');
     assert.equal(calls, 3);
+  });
+
+  test('chưa có hàng đợi nào nhận: sự kiện được giữ lại, gửi được khi consumer đã chạy', async () => {
+    const event = await enqueueEvent(db, { producer: 'test', type: type('early'), payload: {} });
+    const relay = new OutboxRelay(db, broker, { log: silent });
+    assert.equal(await relay.flush(), 0);
+    const { rows: [kept] } = await db.query(`SELECT published_at, attempts FROM messaging.outbox WHERE id = $1`, [event.id]);
+    assert.equal(kept.published_at, null);
+    assert.equal(kept.attempts, 1);
+
+    await consumer('late', { [type('early')]: () => {} });
+    assert.equal(await relay.flush(), 1);
+    await until(async () => (await effects()).some(row => row.event_id === event.id));
   });
 
   test('broker không kết nối được: sự kiện nằm chờ trong outbox', async () => {

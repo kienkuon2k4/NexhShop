@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import type { UserRole } from '@nextshop/contracts';
+import { ORDER_DELIVERED, type UserRole } from '@nextshop/contracts';
 import { createShop } from '../src/modules/shops/repository.ts';
 import { createTestContext, type Session, type TestContext } from './helpers.ts';
 
@@ -12,7 +12,6 @@ before(async () => {
 after(async () => { await ctx.close(); });
 
 let admin: Session, seller: Session, buyer: Session, otherBuyer: Session;
-let addressId: string;
 
 const account = (id: string, role: UserRole): Promise<Session> => ctx.signIn(id, role);
 
@@ -34,10 +33,6 @@ beforeEach(async () => {
   buyer = await account('buyer', 'CUSTOMER');
   otherBuyer = await account('buyer-2', 'CUSTOMER');
   await createShop(ctx.db, { sellerId: 'seller', shopName: 'Shop Test', category: 'giadung' });
-  addressId = (await ctx.users.addAddress('buyer', {
-    receiverName: 'Người Mua', phone: '0988123456', addressLine: 'Số 1 Cầu Giấy', ward: 'Quan Hoa',
-    district: 'Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
-  }))[0].id;
   assert.equal((await call(seller, 'PUT', '/catalog/products/p-ok', product())).statusCode, 200);
 });
 
@@ -101,13 +96,9 @@ describe('kiểm duyệt sản phẩm', () => {
 });
 
 describe('đánh giá', () => {
+  // Service ordering báo đơn đã giao thành công (sự kiện order.delivered).
   async function deliver(productId: string) {
-    const { orders } = (await call(buyer, 'POST', '/orders/checkout', {
-      checkoutId: randomUUID(), items: [{ productId, quantity: 1 }], addressId, paymentMethod: 'COD',
-    })).json();
-    for (const status of ['PACKING', 'SHIPPED', 'DELIVERED']) {
-      await call(seller, 'POST', `/seller/orders/${orders[0].id}/status`, { status });
-    }
+    await ctx.deliver(ORDER_DELIVERED, { orderId: `ord-${randomUUID()}`, buyerId: 'buyer', productIds: [productId] });
   }
 
   test('chỉ người đã nhận hàng đánh giá được, mỗi người một lần', async () => {

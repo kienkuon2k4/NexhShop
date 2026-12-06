@@ -6,23 +6,41 @@ import {
   resolveReturnRequestSchema,
   updateOrderStatusRequestSchema,
 } from '@nextshop/contracts';
-import type { Db } from '../../db.ts';
-import type { UserDirectory } from '../../users.ts';
 import { requireRole, requireUser } from '@nextshop/platform/auth';
-import { listActiveVouchers } from '../promotions/repository.ts';
+import type { Db } from '@nextshop/platform/db';
+import { AppError } from '@nextshop/platform/http';
+import type { AddressBook } from './addresses.ts';
+import type { FlashGate } from './flash-gate.ts';
 import * as repo from './repository.ts';
 
 const params = z.object({ id: z.string().min(1).max(100) });
+const checkoutParams = z.object({ id: z.uuid() });
 const cancelSchema = z.object({ note: z.string().trim().max(500).optional() }).default({});
 
-export async function orderingRoutes(app: FastifyInstance, { db, users }: { db: Db; users: UserDirectory }) {
-  app.get('/vouchers', async () => ({ vouchers: await listActiveVouchers(db) }));
-
+export async function orderingRoutes(app: FastifyInstance, { db, addresses, gate }: {
+  db: Db; addresses: AddressBook; gate: FlashGate | null;
+}) {
   // ---- Người mua ----
+  // Nhận yêu cầu ngay (202); kho giữ hàng bất đồng bộ. Client hỏi lại GET /me/checkouts/:id để biết kết quả.
   app.post('/orders/checkout', async (request, reply) => {
     const buyer = requireUser(request);
     const input = checkoutRequestSchema.parse(request.body);
-    return reply.status(201).send({ orders: await repo.checkout(db, users, buyer, input) });
+    // Địa chỉ thuộc service identity; chụp lại vào đơn để đơn không đổi khi người mua sửa sổ địa chỉ.
+    const address = await addresses.findAddress(buyer.id, input.addressId);
+    if (!address) throw new AppError(400, 'ADDRESS_NOT_FOUND', 'Không tìm thấy địa chỉ nhận hàng. Vui lòng chọn lại.');
+    const checkout = await repo.requestCheckout(db, buyer, address, input, gate);
+    return reply.status(checkout.status === 'PROCESSING' ? 202 : 200).send({ checkout });
+  });
+
+  app.get('/me/checkouts/:id', async request => {
+    const { id } = checkoutParams.parse(request.params);
+    return { checkout: await repo.getCheckout(db, requireUser(request).id, id) };
+  });
+
+  // Cổng thanh toán giả lập (demo): thanh toán thành công cho cả lần đặt hàng.
+  app.post('/me/checkouts/:id/pay', async request => {
+    const { id } = checkoutParams.parse(request.params);
+    return { checkout: await repo.payCheckout(db, requireUser(request), id) };
   });
 
   app.get('/me/orders', async request => ({ orders: await repo.listBuyerOrders(db, requireUser(request).id) }));

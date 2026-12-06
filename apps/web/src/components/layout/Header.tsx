@@ -29,7 +29,12 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { formatVND } from '@/utils/format';
 import { Product } from '@/types';
-import { rankProducts } from '@/utils/search-ranker';
+import { useProductSearch } from '@/lib/use-product-search';
+import { normalizeVietnamese } from '@/utils/search-ranker';
+import { thumbnailUrl } from '@/lib/thumbnail';
+import { NotificationBell, useNotifications } from './NotificationBell';
+
+const EMPTY_PRODUCTS: Product[] = [];
 
 interface HeaderProps {
   cartCount: number;
@@ -59,6 +64,7 @@ export const Header: React.FC<HeaderProps> = ({
   const { currentUser, logout, addresses, buyerOrders } = useAuth();
   const [searchInput, setSearchInput] = useState(searchQuery);
   const [showUserDropdown, setShowUserDropdown] = useState(false);
+  const notifications = useNotifications(currentUser?.id ?? null);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const searchContainerRef = React.useRef<HTMLFormElement>(null);
 
@@ -90,10 +96,14 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   // Danh sách sản phẩm gợi ý tức thì xếp theo thứ tự ưu tiên (Từ ngữ giống -> Ngữ nghĩa)
-  const searchResults = React.useMemo(() => {
-    if (!searchInput.trim() || !products || products.length === 0) return [];
-    return rankProducts(products, searchInput);
-  }, [searchInput, products]);
+  // Gợi ý gõ tới đâu ra tới đó (chờ 150ms giữa các phím); service search lỗi thì xếp hạng cục bộ.
+  const { results: searchResults } = useProductSearch(products ?? EMPTY_PRODUCTS, searchInput, { limit: 20, debounceMs: 150 });
+  // Kết quả không chứa từ khóa nào trong tên/thương hiệu: tìm ra nhờ ngữ nghĩa (ngành hàng, mô tả).
+  const searchTokens = normalizeVietnamese(searchInput).split(/\s+/).filter(Boolean);
+  const isSemanticMatch = (product: Product) => {
+    const text = normalizeVietnamese(`${product.title} ${product.brand ?? ''}`);
+    return !searchTokens.some(token => text.includes(token));
+  };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -293,6 +303,8 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* ACTION GROUP TRÊN MOBILE (chỉ hiện khi sm:hidden) */}
           <div className="flex items-center gap-2 sm:hidden shrink-0">
+            {currentUser && <NotificationBell feed={notifications} variant="mobile" />}
+
             {/* User Dropdown Button Mobile */}
             <div className="relative">
               <button 
@@ -395,7 +407,7 @@ export const Header: React.FC<HeaderProps> = ({
                     <p className="text-[11px] text-slate-400">Thử tìm kiếm với từ khóa khác như &ldquo;nồi chiên&rdquo;, &ldquo;giày&rdquo;, &ldquo;tai nghe&rdquo;...</p>
                   </div>
                 ) : (
-                  searchResults.slice(0, 6).map(({ product, matchType }) => (
+                  searchResults.slice(0, 6).map(product => (
                     <div
                       key={product.id}
                       onClick={() => handleItemClick(product.slug)}
@@ -405,7 +417,7 @@ export const Header: React.FC<HeaderProps> = ({
                         <div className="w-11 h-11 rounded-xl bg-slate-100 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img 
-                            src={product.image || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80'} 
+                            src={thumbnailUrl(product.image) || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80'} 
                             alt={product.title} 
                             className="w-full h-full object-cover group-hover:scale-105 transition"
                           />
@@ -434,7 +446,7 @@ export const Header: React.FC<HeaderProps> = ({
                           
                           <div className="text-[10px] text-slate-500 mt-0.5">
                             Ngành hàng: <span className="text-slate-700 font-medium">{product.categoryName}</span>
-                            {matchType === 'semantic' && (
+                            {isSemanticMatch(product) && (
                               <span className="ml-1 text-sky-600 font-bold">&bull; Khớp ngữ nghĩa</span>
                             )}
                           </div>
@@ -485,6 +497,8 @@ export const Header: React.FC<HeaderProps> = ({
               </span>
             )}
           </button>
+
+          {currentUser && <NotificationBell feed={notifications} />}
 
           {/* MENU TÀI KHOẢN TRÊN DESKTOP */}
           <div className="relative">

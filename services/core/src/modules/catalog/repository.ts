@@ -1,4 +1,9 @@
-import type { ModerationEntryDto, ProductDto, ProductInput, UserDto } from '@nextshop/contracts';
+import {
+  FLASH_SALE_ENDED, FLASH_SALE_STARTED, PRODUCT_CHANGED, PRODUCT_REVIEW_REQUESTED, type FlashSaleEndedPayload,
+  type FlashSaleStartedPayload, type ModerationEntryDto, type ProductReviewRequestedPayload, type ProductChangedPayload, type ProductDto, type ProductInput,
+  type SearchProductDto, type UserDto,
+} from '@nextshop/contracts';
+import { enqueueEvent } from '@nextshop/platform/messaging';
 import { withTransaction, type Db, type Queryable } from '../../db.ts';
 import { AppError, forbidden, notFound } from '../../http/errors.ts';
 import type { UserDirectory } from '../../users.ts';
@@ -19,10 +24,12 @@ export type ProductRow = {
   reserved: number;
   low_stock_threshold: number;
   deleted_at: Date | null;
+  version: number;
+  hidden_at: Date | null;
 };
 
 const COLUMNS = `id, seller_id, shop_name, title, price, flash_sale_price, flash_sale_slot, flash_sale_quota, is_sponsored,
-  data, on_hand, reserved, low_stock_threshold, deleted_at`;
+  data, on_hand, reserved, low_stock_threshold, deleted_at, version, hidden_at`;
 
 // Các trường server quản lý ở cột riêng (hoặc tính ra), không lưu trong `data`.
 // Flash sale và tài trợ chỉ đổi qua module khuyến mãi. Đánh giá (reviews) vẫn do web quản lý riêng.
@@ -61,7 +68,7 @@ export function displayData(input: Record<string, unknown>) {
 
 export async function listProducts(db: Queryable): Promise<ProductDto[]> {
   const { rows } = await db.query<ProductRow>(
-    `SELECT ${COLUMNS} FROM catalog.products WHERE deleted_at IS NULL ORDER BY created_at DESC, id`);
+    `SELECT ${COLUMNS} FROM catalog.products WHERE deleted_at IS NULL AND hidden_at IS NULL ORDER BY created_at DESC, id`);
   return rows.map(toProductDto);
 }
 
@@ -89,8 +96,11 @@ function assertCanManage(actor: UserDto, row: ProductRow) {
  * - Người bán phải có gian hàng; tên shop trên sản phẩm luôn là tên gian hàng.
  * - `stockQuantity` chỉ dùng làm tồn kho ban đầu khi tạo mới. Sản phẩm đã có đổi tồn kho qua adjustStock
  *   (số chênh lệch), để bản sản phẩm cũ trên màn hình không ghi đè hàng vừa được giữ cho đơn.
+ * - Mỗi lần lưu là một phiên bản mới (catalog.product_versions). `review: true` (người bán đăng, có bật AI):
+ *   phiên bản chờ kiểm duyệt AI chạy nền (xem review.ts); nếu bị gắn cờ, sản phẩm quay về phiên bản sạch trước đó.
  */
-export async function upsertProduct(db: Db, actor: UserDto, id: string, input: ProductInput & Record<string, unknown>) {
+export async function upsertProduct(db: Db, actor: UserDto, id: string, input: ProductInput & Record<string, unknown>,
+  { review = false }: { review?: boolean } = {}) {
   return withTransaction(db, async client => {
     const existing = await lockOne(client, id);
     if (existing?.deleted_at) throw new AppError(409, 'PRODUCT_DELETED', 'Sản phẩm đã bị xóa.');
@@ -109,14 +119,28 @@ export async function upsertProduct(db: Db, actor: UserDto, id: string, input: P
     const onHand = existing ? existing.on_hand : input.stockQuantity ?? 0;
     const shopName = shop.shopName;
 
+    const { rows: [{ next }] } = await client.query<{ next: number }>(`
+      SELECT coalesce(max(version), 0) + 1 AS next FROM catalog.product_versions WHERE product_id = $1`, [id]);
     const { rows } = await client.query<ProductRow>(`
-      INSERT INTO catalog.products (id, seller_id, shop_name, title, price, data, on_hand)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      INSERT INTO catalog.products (id, seller_id, shop_name, title, price, data, on_hand, version)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       ON CONFLICT (id) DO UPDATE SET
         shop_name = excluded.shop_name, title = excluded.title, price = excluded.price,
-        data = excluded.data, on_hand = excluded.on_hand, updated_at = now()
+        data = excluded.data, on_hand = excluded.on_hand, version = excluded.version, hidden_at = NULL, updated_at = now()
       RETURNING ${COLUMNS}`,
-    [id, sellerId, shopName, input.title, input.price, displayData(input), onHand]);
+    [id, sellerId, shopName, input.title, input.price, displayData(input), onHand, next]);
+    // Phiên bản cũ chưa kiểm xong không cần kiểm nữa: không bao giờ được khôi phục về nó.
+    await client.query(`
+      UPDATE catalog.product_versions SET review = 'SUPERSEDED', reviewed_at = now()
+      WHERE product_id = $1 AND review = 'CHECKING'`, [id]);
+    await client.query(`
+      INSERT INTO catalog.product_versions (product_id, version, submitted_by, payload, review)
+      VALUES ($1, $2, $3, $4, $5)`, [id, next, actor.id, input, review ? 'CHECKING' : 'SKIPPED']);
+    if (review) {
+      const payload: ProductReviewRequestedPayload = { productId: id, version: next };
+      await enqueueEvent(client, { producer: 'core', type: PRODUCT_REVIEW_REQUESTED, payload });
+    }
+    await productsChanged(client, [id]);
     return toProductDto(rows[0]);
   });
 }
@@ -150,6 +174,7 @@ export async function deleteProduct(db: Db, actor: UserDto, id: string) {
     if (!existing || existing.deleted_at) throw notFound('sản phẩm');
     assertCanManage(actor, existing);
     await client.query(`UPDATE catalog.products SET deleted_at = now(), updated_at = now() WHERE id = $1`, [id]);
+    await productsChanged(client, [id]);
   });
 }
 
@@ -211,16 +236,25 @@ export async function restockReturned(client: Queryable, productId: string, quan
 // ---- Khuyến mãi (module promotions gọi, trong transaction của nơi gọi) ----
 
 /** Bật flash sale cho sản phẩm. quota: số suất giá flash sale (null: không giới hạn). */
+// Thời điểm lấy bằng clock_timestamp() sau khi đã khóa dòng sản phẩm (nơi gọi khóa trước): các lần bật/tắt của cùng
+// sản phẩm có thời điểm tăng dần đúng thứ tự xảy ra, để ordering bỏ qua sự kiện cũ đến muộn.
+/** Bật flash sale cho sản phẩm. quota: số suất giá flash sale (null: không giới hạn). */
 export async function startFlashSale(client: Queryable, productId: string, sale: { price: number; slot: string; quota: number | null }) {
-  await client.query(`
+  const { rows: [{ at }] } = await client.query<{ at: Date }>(`
     UPDATE catalog.products SET flash_sale_price = $2, flash_sale_slot = $3, flash_sale_quota = $4, updated_at = now()
-    WHERE id = $1`, [productId, sale.price, sale.slot, sale.quota]);
+    WHERE id = $1 RETURNING clock_timestamp() AS at`, [productId, sale.price, sale.slot, sale.quota]);
+  const payload: FlashSaleStartedPayload = { productId, quota: sale.quota, startedAt: at.toISOString() };
+  await enqueueEvent(client, { producer: 'core', type: FLASH_SALE_STARTED, payload });
+  await productsChanged(client, [productId]);
 }
 
 export async function endFlashSale(client: Queryable, productId: string) {
-  await client.query(`
+  const { rows: [{ at }] } = await client.query<{ at: Date }>(`
     UPDATE catalog.products SET flash_sale_price = NULL, flash_sale_slot = NULL, flash_sale_quota = NULL, updated_at = now()
-    WHERE id = $1`, [productId]);
+    WHERE id = $1 RETURNING clock_timestamp() AS at`, [productId]);
+  const payload: FlashSaleEndedPayload = { productId, endedAt: at.toISOString() };
+  await enqueueEvent(client, { producer: 'core', type: FLASH_SALE_ENDED, payload });
+  await productsChanged(client, [productId]);
 }
 
 /**
@@ -240,6 +274,45 @@ export async function consumeFlashSaleQuota(client: Queryable, productId: string
 
 export async function setSponsored(client: Queryable, productId: string, sponsored: boolean) {
   await client.query(`UPDATE catalog.products SET is_sponsored = $2 WHERE id = $1`, [productId, sponsored]);
+  await productsChanged(client, [productId]);
+}
+
+// ---- Tìm kiếm (service search) ----
+
+/**
+ * Báo service search cập nhật index (qua outbox, trong transaction của thay đổi).
+ * Gọi ở mọi chỗ đổi dữ liệu tìm kiếm: tạo/sửa/xóa, giá flash sale, tài trợ. Tồn kho không nằm trong index.
+ */
+export async function productsChanged(client: Queryable, productIds: string[]) {
+  for (let start = 0; start < productIds.length; start += 1000) {
+    const payload: ProductChangedPayload = { productIds: productIds.slice(start, start + 1000) };
+    await enqueueEvent(client, { producer: 'core', type: PRODUCT_CHANGED, payload });
+  }
+}
+
+const text = (value: unknown) => (typeof value === 'string' ? value : '');
+
+/** Dữ liệu tìm kiếm của các sản phẩm còn bán (ids không có: toàn bộ danh mục). Id không có trong kết quả là đã xóa/ẩn. */
+export async function searchDocuments(db: Queryable, ids?: string[]): Promise<SearchProductDto[]> {
+  const { rows } = await db.query<ProductRow & { updated_at: Date }>(`
+    SELECT ${COLUMNS}, updated_at FROM catalog.products
+    WHERE deleted_at IS NULL AND hidden_at IS NULL AND ($1::text[] IS NULL OR id = ANY($1)) ORDER BY id`, [ids ?? null]);
+  return rows.map(row => ({
+    id: row.id,
+    title: row.title,
+    brand: text(row.data.brand),
+    category: text(row.data.category),
+    categoryName: text(row.data.categoryName),
+    shopName: row.shop_name,
+    sellerId: row.seller_id,
+    bulletPoints: Array.isArray(row.data.bulletPoints) ? row.data.bulletPoints.filter(item => typeof item === 'string') : [],
+    description: text(row.data.fullDescription).slice(0, 2000),
+    price: row.flash_sale_price ?? row.price,
+    rating: typeof row.data.rating === 'number' ? row.data.rating : 0,
+    isSponsored: row.is_sponsored,
+    isFlashSale: row.flash_sale_price !== null,
+    updatedAt: row.updated_at.toISOString(),
+  }));
 }
 
 export async function findProduct(db: Queryable, id: string): Promise<ProductRow | null> {

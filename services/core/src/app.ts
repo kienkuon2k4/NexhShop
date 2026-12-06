@@ -4,6 +4,7 @@ import { createInternalClient } from '@nextshop/platform/internal';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
 import { errorHandler } from './http/errors.ts';
+import { internalRoutes } from './internal.ts';
 import { catalogRoutes } from './modules/catalog/routes.ts';
 import { financeRoutes } from './modules/finance/routes.ts';
 import * as catalog from './modules/catalog/repository.ts';
@@ -12,7 +13,6 @@ import { moderationRoutes } from './modules/moderation/routes.ts';
 import * as reviews from './modules/reviews/repository.ts';
 import { reviewRoutes } from './modules/reviews/routes.ts';
 import { supportRoutes } from './modules/support/routes.ts';
-import { orderingRoutes } from './modules/ordering/routes.ts';
 import { promotionRoutes } from './modules/promotions/routes.ts';
 import { shopRoutes } from './modules/shops/routes.ts';
 import type { RedisClient } from './redis.ts';
@@ -23,6 +23,8 @@ export type AppDeps = {
   db: Db;
   redis: RedisClient;
   check?: ContentChecker;
+  /** Có kiểm duyệt AI chạy nền cho sản phẩm không; mặc định: có khi có khóa OpenAI. */
+  aiReview?: boolean;
   /** Khóa xác minh token người dùng; mặc định lấy JWKS từ identity. */
   keySet?: KeySet;
   /** Tra người dùng; mặc định gọi API nội bộ của identity. */
@@ -30,10 +32,13 @@ export type AppDeps = {
 };
 
 /**
- * Core: danh mục, đơn hàng, shop, marketing, đánh giá, kiểm duyệt, hỗ trợ.
+ * Core: danh mục và tồn kho, shop, marketing, đánh giá, kiểm duyệt, hỗ trợ.
+ * Đơn hàng thuộc service ordering; core giữ hàng cho đơn qua sự kiện (modules/inventory).
  * Không đọc cookie phiên: người dùng đến từ token nội bộ do gateway gắn (xem packages/platform/src/auth.ts).
  */
-export async function buildApp({ config, db, redis, check: checkOverride, keySet, users: usersOverride }: AppDeps) {
+export async function buildApp({
+  config, db, redis, check: checkOverride, aiReview = !!config.openaiApiKey, keySet, users: usersOverride,
+}: AppDeps) {
   const app = Fastify({
     logger: config.env === 'test' ? false : { level: config.logLevel },
     bodyLimit: 1024 * 1024,
@@ -56,8 +61,8 @@ export async function buildApp({ config, db, redis, check: checkOverride, keySet
     });
   });
 
-  await app.register(async scope => catalogRoutes(scope, { db, check }));
-  await app.register(async scope => orderingRoutes(scope, { db, users }));
+  await app.register(async scope => catalogRoutes(scope, { db, aiReview }));
+  await app.register(async scope => internalRoutes(scope, { db, internalApiKey: config.internalApiKey }));
   await app.register(async scope => shopRoutes(scope, { db, users }));
   await app.register(async scope => promotionRoutes(scope, { db }));
   await app.register(async scope => financeRoutes(scope, { db }));

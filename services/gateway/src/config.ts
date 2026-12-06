@@ -6,6 +6,11 @@ const configSchema = z.object({
   GATEWAY_PORT: z.coerce.number().int().positive().default(8080),
   // Địa chỉ nội bộ của các service phía sau.
   CORE_URL: z.url().default('http://localhost:4000'),
+  ORDERING_URL: z.url().default('http://localhost:4200'),
+  SEARCH_URL: z.url().default('http://localhost:4300'),
+  MEDIA_URL: z.url().default('http://localhost:4400'),
+  PAYMENT_URL: z.url().default('http://localhost:4500'),
+  NOTIFICATION_URL: z.url().default('http://localhost:4600'),
   IDENTITY_URL: z.url().default('http://localhost:4100'),
   REDIS_URL: z.string().default('redis://localhost:6379'),
   // Khóa cho API nội bộ (/internal/*) giữa các service. Bắt buộc ở production.
@@ -26,6 +31,11 @@ export type Config = {
   host: string;
   port: number;
   coreUrl: string;
+  orderingUrl: string;
+  searchUrl: string;
+  mediaUrl: string;
+  paymentUrl: string;
+  notificationUrl: string;
   identityUrl: string;
   redisUrl: string;
   internalApiKey: string;
@@ -52,6 +62,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     host: c.GATEWAY_HOST,
     port: c.GATEWAY_PORT,
     coreUrl: c.CORE_URL.replace(/\/+$/, ''),
+    orderingUrl: c.ORDERING_URL.replace(/\/+$/, ''),
+    searchUrl: c.SEARCH_URL.replace(/\/+$/, ''),
+    mediaUrl: c.MEDIA_URL.replace(/\/+$/, ''),
+    paymentUrl: c.PAYMENT_URL.replace(/\/+$/, ''),
+    notificationUrl: c.NOTIFICATION_URL.replace(/\/+$/, ''),
     identityUrl: c.IDENTITY_URL.replace(/\/+$/, ''),
     redisUrl: c.REDIS_URL,
     internalApiKey: c.INTERNAL_API_KEY || DEV_INTERNAL_API_KEY,

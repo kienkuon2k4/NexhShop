@@ -9,7 +9,8 @@
     "./http": "./src/http.ts",
     "./internal": "./src/internal.ts",
     "./messaging": "./src/messaging.ts",
-    "./redis": "./src/redis.ts"
+    "./redis": "./src/redis.ts",
+    "./transient": "./src/transient.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

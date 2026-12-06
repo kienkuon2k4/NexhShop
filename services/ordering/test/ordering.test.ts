@@ -1,0 +1,281 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { after, before, beforeEach, describe, test } from 'node:test';
+import {
+  CHECKOUT_REQUESTED,
+  ORDER_CANCELLED,
+  ORDER_DELIVERED,
+  ORDER_RETURN_APPROVED,
+  ORDER_SHIPPED,
+  PAYMENT_REFUND_REQUIRED,
+  PAYMENT_REQUESTED,
+  PAYMENT_SUCCEEDED,
+  type CheckoutDto,
+  type CheckoutRequestedPayload,
+  type OrderDto,
+} from '@nextshop/contracts';
+import { expireUnpaidOrders } from '../src/repository.ts';
+import { createTestContext, type Session, type TestContext } from './helpers.ts';
+
+let ctx: TestContext;
+before(async () => { ctx = await createTestContext(); });
+after(async () => { await ctx.close(); });
+
+let admin: Session, shopA: Session, shopB: Session, buyer: Session, otherBuyer: Session;
+let addressId: string;
+
+const call = (who: Session | null, method: 'GET' | 'POST', url: string, payload?: object) =>
+  ctx.app.inject({ method, url, payload, headers: who?.headers });
+
+const request = (items: object[], extra: object = {}) => ({
+  checkoutId: randomUUID(), items, addressId, paymentMethod: 'COD', ...extra,
+});
+
+/** Người mua đặt hàng rồi kho giả trả lời; trả về lần đặt hàng sau khi saga xong. */
+async function placeOrder(items: object[] = [{ productId: 'p-a', quantity: 2 }], extra: object = {},
+  reject?: { code: string; message: string }): Promise<CheckoutDto> {
+  const res = await call(buyer, 'POST', '/orders/checkout', request(items, extra));
+  assert.equal(res.statusCode, 202, res.body);
+  const [requested] = await ctx.takeEvents();
+  assert.equal(requested.type, CHECKOUT_REQUESTED);
+  await ctx.stockReply(requested.payload as CheckoutRequestedPayload, reject);
+  return (await call(buyer, 'GET', `/me/checkouts/${res.json().checkout.id}`)).json().checkout;
+}
+
+const setStatus = (who: Session, id: string, status: string) => call(who, 'POST', `/seller/orders/${id}/status`, { status });
+
+beforeEach(async () => {
+  await ctx.reset();
+  admin = await ctx.signIn('admin', 'ADMIN');
+  shopA = await ctx.signIn('shop-a', 'SELLER');
+  shopB = await ctx.signIn('shop-b', 'SELLER');
+  buyer = await ctx.signIn('buyer');
+  otherBuyer = await ctx.signIn('buyer-2');
+  addressId = ctx.addresses.add('buyer').id;
+});
+
+describe('đặt hàng (saga)', () => {
+  test('nhận yêu cầu ngay và phát checkout.requested; gửi lại cùng mã không phát lại', async () => {
+    const body = request([{ productId: 'p-a', quantity: 2, variant: 'Đen' }], { voucherCode: 'giam40k', expectedTotal: 230_000 });
+    const first = await call(buyer, 'POST', '/orders/checkout', body);
+    assert.equal(first.statusCode, 202);
+    assert.deepEqual(first.json().checkout, {
+      id: body.checkoutId, status: 'PROCESSING', paymentMethod: 'COD', error: null, orders: [],
+      createdAt: first.json().checkout.createdAt,
+    });
+    const events = await ctx.takeEvents();
+    assert.equal(events.length, 1);
+    assert.deepEqual({ ...events[0].payload, requestedAt: undefined }, {
+      checkoutId: body.checkoutId, buyerId: 'buyer', items: [{ productId: 'p-a', quantity: 2, variant: 'Đen' }],
+      voucherCode: 'GIAM40K', expectedTotal: 230_000, requestedAt: undefined,
+    });
+
+    assert.equal((await call(buyer, 'POST', '/orders/checkout', body)).statusCode, 202);
+    assert.equal((await ctx.takeEvents()).length, 0);
+    // Người khác không dùng lại được mã đặt hàng (địa chỉ cũng không thuộc họ).
+    ctx.addresses.add('buyer-2');
+    const stolen = await call(otherBuyer, 'POST', '/orders/checkout', { ...body, addressId: ctx.addresses.addresses.get('buyer-2')![0].id });
+    assert.equal(stolen.json().error.code, 'CHECKOUT_CONFLICT');
+    assert.equal((await call(otherBuyer, 'GET', `/me/checkouts/${body.checkoutId}`)).statusCode, 404);
+  });
+
+  test('kho giữ hàng xong: mỗi shop một đơn, giá lấy từ kho', async () => {
+    const checkout = await placeOrder([{ productId: 'p-a', quantity: 2 }, { productId: 'p-b', quantity: 1 }]);
+    assert.equal(checkout.status, 'COMPLETED');
+    assert.equal(checkout.orders.length, 2);
+    const a = checkout.orders.find(order => order.sellerId === 'shop-a')!;
+    assert.equal(a.status, 'PENDING');
+    assert.equal(a.subtotal, 200_000);
+    assert.equal(a.total, 230_000);
+    assert.equal(a.shopName, 'Shop A');
+    assert.equal(a.commissionFee, 16_000);
+    assert.equal(a.shippingAddress.receiverName, 'Người nhận buyer');
+    assert.equal(a.paymentDueAt, null);
+    assert.deepEqual(a.events.map(event => [event.type, event.status]), [['CREATED', 'PENDING']]);
+    assert.match(a.orderNumber, /^NX-\d{4}-\d{6}$/);
+  });
+
+  test('sự kiện kho đến trùng không tạo đơn trùng', async () => {
+    const res = await call(buyer, 'POST', '/orders/checkout', request([{ productId: 'p-a', quantity: 1 }]));
+    const [requested] = await ctx.takeEvents();
+    await ctx.stockReply(requested.payload as CheckoutRequestedPayload);
+    await ctx.stockReply(requested.payload as CheckoutRequestedPayload);
+    await ctx.stockReply(requested.payload as CheckoutRequestedPayload, { code: 'OUT_OF_STOCK', message: 'Hết hàng.' });
+    const { checkout } = (await call(buyer, 'GET', `/me/checkouts/${res.json().checkout.id}`)).json();
+    assert.equal(checkout.status, 'COMPLETED');
+    assert.equal((await call(buyer, 'GET', '/me/orders')).json().orders.length, 1);
+  });
+
+  test('kho từ chối: không có đơn, người mua thấy lý do', async () => {
+    const checkout = await placeOrder(undefined, {}, { code: 'OUT_OF_STOCK', message: '"Nồi chiên" chỉ còn 1 sản phẩm.' });
+    assert.equal(checkout.status, 'REJECTED');
+    assert.deepEqual(checkout.error, { code: 'OUT_OF_STOCK', message: '"Nồi chiên" chỉ còn 1 sản phẩm.' });
+    assert.equal((await call(buyer, 'GET', '/me/orders')).json().orders.length, 0);
+  });
+
+  test('từ chối địa chỉ của người khác, khách chưa đăng nhập; identity tắt thì báo 503', async () => {
+    const other = ctx.addresses.add('buyer-2');
+    assert.equal((await call(buyer, 'POST', '/orders/checkout', request([{ productId: 'p-a', quantity: 1 }], { addressId: other.id })))
+      .json().error.code, 'ADDRESS_NOT_FOUND');
+    assert.equal((await call(null, 'POST', '/orders/checkout', {})).statusCode, 401);
+    ctx.addresses.down = true;
+    assert.equal((await call(buyer, 'POST', '/orders/checkout', request([{ productId: 'p-a', quantity: 1 }]))).statusCode, 503);
+    assert.equal((await ctx.takeEvents()).length, 0);
+  });
+});
+
+describe('thanh toán trước', () => {
+  test('đơn VietQR chờ thanh toán, shop chưa thấy; ngân hàng báo có thì chờ shop xác nhận', async () => {
+    const checkout = await placeOrder([{ productId: 'p-a', quantity: 1 }, { productId: 'p-b', quantity: 1 }], { paymentMethod: 'VIETQR' });
+    assert.ok(checkout.orders.every(order => order.status === 'AWAITING_PAYMENT' && order.paymentDueAt));
+    const [order] = checkout.orders.filter(o => o.sellerId === 'shop-a');
+    assert.equal((await call(shopA, 'GET', '/seller/orders')).json().orders.length, 0);
+    assert.equal((await setStatus(shopA, order.id, 'PACKING')).statusCode, 409);
+
+    // Service payment được yêu cầu thu tổng tiền của cả lần đặt hàng.
+    const [requested] = await ctx.takeEvents();
+    assert.equal(requested.type, PAYMENT_REQUESTED);
+    assert.equal(requested.payload.amount, checkout.orders.reduce((sum, o) => sum + o.total, 0));
+    assert.deepEqual((requested.payload.orderNumbers as string[]).sort(), checkout.orders.map(o => o.orderNumber).sort());
+    assert.equal(requested.payload.dueAt, checkout.orders[0].paymentDueAt);
+
+    // Người mua không tự xác nhận được đơn VietQR.
+    assert.equal((await call(buyer, 'POST', `/me/checkouts/${checkout.id}/pay`)).json().error.code, 'PAYMENT_VIA_BANK');
+    const succeeded = {
+      checkoutId: checkout.id, amount: requested.payload.amount, provider: 'payos', reference: 'FT123', paidAt: new Date().toISOString(),
+    };
+    await ctx.deliver(PAYMENT_SUCCEEDED, succeeded);
+    await ctx.deliver(PAYMENT_SUCCEEDED, succeeded);
+    const paid = (await call(buyer, 'GET', `/me/checkouts/${checkout.id}`)).json().checkout as CheckoutDto;
+    assert.ok(paid.orders.every(o => o.status === 'PENDING' && o.paidAt && o.paymentDueAt === null));
+    assert.deepEqual(paid.orders[0].events.map(event => event.type), ['CREATED', 'PAYMENT_SUCCEEDED']);
+    assert.equal((await call(shopA, 'GET', '/seller/orders')).json().orders.length, 1);
+    assert.equal((await ctx.takeEvents()).length, 0);
+  });
+
+  test('thẻ: người mua bấm thanh toán (cổng giả lập); bấm lại không ghi thêm', async () => {
+    const checkout = await placeOrder([{ productId: 'p-a', quantity: 1 }], { paymentMethod: 'CARD' });
+    assert.equal((await call(otherBuyer, 'POST', `/me/checkouts/${checkout.id}/pay`)).statusCode, 404);
+    const paid = (await call(buyer, 'POST', `/me/checkouts/${checkout.id}/pay`)).json().checkout as CheckoutDto;
+    assert.ok(paid.orders.every(o => o.status === 'PENDING' && o.paidAt));
+    assert.equal((await call(buyer, 'POST', `/me/checkouts/${checkout.id}/pay`)).statusCode, 200);
+    assert.equal((await ctx.takeEvents()).length, 0);
+  });
+
+  test('tiền về sau khi đơn đã hủy vì quá hạn: báo payment cần hoàn tiền', async () => {
+    const checkout = await placeOrder([{ productId: 'p-a', quantity: 1 }], { paymentMethod: 'VIETQR' });
+    await expireUnpaidOrders(ctx.db, new Date(Date.now() + ctx.config.paymentTimeoutMs + 1000));
+    await ctx.takeEvents();
+    await ctx.deliver(PAYMENT_SUCCEEDED, {
+      checkoutId: checkout.id, amount: checkout.orders[0].total, provider: 'payos', reference: 'FT9', paidAt: new Date().toISOString(),
+    });
+    const events = await ctx.takeEvents();
+    assert.deepEqual(events.map(event => [event.type, event.payload.checkoutId]), [[PAYMENT_REFUND_REQUIRED, checkout.id]]);
+    assert.equal((await call(buyer, 'GET', '/me/orders')).json().orders[0].status, 'CANCELLED');
+  });
+
+  test('quá hạn thanh toán: tự hủy và báo kho trả hàng; không thanh toán được nữa', async () => {
+    const checkout = await placeOrder([{ productId: 'p-a', quantity: 1 }], { paymentMethod: 'CARD' });
+    const [order] = checkout.orders;
+    assert.equal(await expireUnpaidOrders(ctx.db, new Date(Date.now() + 60_000)), 0);
+    assert.equal(await expireUnpaidOrders(ctx.db, new Date(Date.now() + ctx.config.paymentTimeoutMs + 1000)), 1);
+    assert.deepEqual(await ctx.takeEvents(), [{
+      type: ORDER_CANCELLED, payload: { orderId: order.id, checkoutId: checkout.id, sellerId: 'shop-a', reason: 'PAYMENT_EXPIRED' },
+    }]);
+    const [expired] = (await call(buyer, 'GET', '/me/orders')).json().orders as OrderDto[];
+    assert.equal(expired.status, 'CANCELLED');
+    assert.equal(expired.events.at(-1)!.type, 'PAYMENT_EXPIRED');
+    assert.equal((await call(buyer, 'POST', `/me/checkouts/${checkout.id}/pay`)).json().error.code, 'PAYMENT_NOT_ALLOWED');
+  });
+});
+
+describe('xử lý đơn và đổi trả', () => {
+  const orderOf = async (quantity = 2) => (await placeOrder([{ productId: 'p-a', quantity }])).orders[0].id;
+
+  test('chỉ shop của đơn được xử lý; bàn giao và giao thành công báo cho core', async () => {
+    const id = await orderOf();
+    assert.equal((await setStatus(shopB, id, 'PACKING')).statusCode, 404);
+    assert.equal((await setStatus(shopA, id, 'SHIPPED')).statusCode, 409);
+    assert.equal((await setStatus(shopA, id, 'PACKING')).statusCode, 200);
+    assert.equal((await setStatus(shopA, id, 'SHIPPED')).statusCode, 200);
+    const delivered = await setStatus(shopA, id, 'DELIVERED');
+    assert.deepEqual(delivered.json().order.events.map((e: { status: string }) => e.status),
+      ['PENDING', 'PACKING', 'SHIPPED', 'DELIVERED']);
+    assert.equal((await setStatus(shopA, id, 'CANCELLED')).statusCode, 409);
+
+    const checkoutId = delivered.json().order.checkoutId;
+    const events = await ctx.takeEvents();
+    const settlement = events[1].payload.settlement as Record<string, unknown>;
+    assert.deepEqual(events, [
+      { type: ORDER_SHIPPED, payload: { orderId: id, checkoutId, sellerId: 'shop-a' } },
+      { type: ORDER_DELIVERED, payload: { orderId: id, buyerId: 'buyer', productIds: ['p-a'], settlement } },
+    ]);
+    // Payment ghi doanh thu của shop: tổng người mua trả (2 × 100.000 + phí vận chuyển 30.000), phí sàn trên tiền hàng.
+    assert.deepEqual({ ...settlement, deliveredAt: undefined }, {
+      sellerId: 'shop-a', shopName: 'Shop A', orderNumber: delivered.json().order.orderNumber, total: 230_000, subtotal: 200_000,
+      commissionRate: 8, paymentMethod: 'COD', deliveredAt: undefined,
+    });
+    assert.deepEqual((await call(shopA, 'GET', '/seller/orders')).json().orders.map((o: { id: string }) => o.id), [id]);
+    assert.equal((await call(shopB, 'GET', '/seller/orders')).json().orders.length, 0);
+  });
+
+  test('người mua chỉ hủy được đơn chưa được xác nhận; hủy báo kho trả hàng', async () => {
+    const id = await orderOf();
+    assert.equal((await call(otherBuyer, 'POST', `/me/orders/${id}/cancel`)).statusCode, 404);
+    const cancelled = await call(buyer, 'POST', `/me/orders/${id}/cancel`);
+    assert.equal(cancelled.json().order.status, 'CANCELLED');
+    const [event] = await ctx.takeEvents();
+    assert.equal(event.type, ORDER_CANCELLED);
+    assert.equal(event.payload.reason, 'BUYER');
+
+    const other = await orderOf(1);
+    await setStatus(shopA, other, 'PACKING');
+    assert.equal((await call(buyer, 'POST', `/me/orders/${other}/cancel`)).statusCode, 409);
+    assert.equal((await setStatus(shopA, other, 'CANCELLED')).statusCode, 200);
+    assert.equal((await ctx.takeEvents()).at(-1)!.payload.reason, 'SELLER');
+  });
+
+  test('trả hàng: kiểm tra điều kiện, duyệt thì báo kho, kho nhập xong ghi nhật ký', async () => {
+    const id = await orderOf(2);
+    const ask = (body: object) => call(buyer, 'POST', `/me/orders/${id}/returns`, body);
+    const valid = { items: [{ productId: 'p-a', quantity: 1 }], reason: 'Sản phẩm lỗi' };
+    assert.equal((await ask(valid)).statusCode, 409); // chưa giao
+
+    for (const status of ['PACKING', 'SHIPPED', 'DELIVERED']) await setStatus(shopA, id, status);
+    assert.equal((await ask({ ...valid, items: [{ productId: 'p-a', quantity: 3 }] })).statusCode, 400);
+    assert.equal((await ask({ ...valid, items: [{ productId: 'p-a', quantity: 0 }] })).statusCode, 400);
+    const created = await ask(valid);
+    assert.equal(created.statusCode, 201);
+    const ret = created.json().order.returns[0];
+    assert.equal(ret.refundAmount, 100_000);
+    assert.equal((await ask(valid)).statusCode, 409);
+    await ctx.takeEvents();
+
+    const resolve = (who: Session) => call(who, 'POST', `/seller/returns/${ret.id}/resolve`, { approve: true });
+    assert.equal((await resolve(shopB)).statusCode, 404);
+    const approved = await resolve(shopA);
+    assert.equal(approved.json().order.returns[0].status, 'APPROVED');
+    assert.equal((await resolve(shopA)).statusCode, 409);
+    const [event] = await ctx.takeEvents();
+    assert.deepEqual(event, {
+      type: ORDER_RETURN_APPROVED,
+      payload: {
+        orderId: id, returnId: ret.id, items: [{ productId: 'p-a', title: 'Nồi chiên', quantity: 1 }],
+        refund: { sellerId: 'shop-a', amount: 100_000, commissionRate: 8 },
+      },
+    });
+
+    await ctx.restocked(id, ret.id, [{ productId: 'p-a', title: 'Nồi chiên', quantity: 1 }]);
+    const [order] = (await call(buyer, 'GET', '/me/orders')).json().orders as OrderDto[];
+    assert.deepEqual(order.events.slice(-2).map(e => e.type), ['RETURN_APPROVED', 'RESTOCKED']);
+    assert.equal(order.events.at(-1)!.note, 'Nồi chiên +1');
+  });
+
+  test('mỗi người chỉ thấy đơn của mình; danh sách toàn sàn chỉ dành cho quản trị', async () => {
+    await orderOf(1);
+    assert.equal((await call(buyer, 'GET', '/me/orders')).json().orders.length, 1);
+    assert.equal((await call(otherBuyer, 'GET', '/me/orders')).json().orders.length, 0);
+    assert.equal((await call(buyer, 'GET', '/admin/orders')).statusCode, 403);
+    assert.equal((await call(admin, 'GET', '/admin/orders')).json().orders.length, 1);
+  });
+});

@@ -53,6 +53,7 @@ import { formatVND } from '@/utils/format';
 import type { OrderDto } from '@nextshop/contracts';
 import { coreApi, toUiBoost, toUiFlashSale, toUiOrder, toUiVoucher } from '@/lib/core-api';
 import { useCoreResource } from '@/lib/use-core-resource';
+import { uploadProductImage } from '@/lib/media';
 import type { BoostDto, FlashSaleRequestDto, VoucherDto } from '@nextshop/contracts';
 import { useCoreOrders } from '@/lib/use-core-orders';
 import { useAuth } from '@/context/AuthContext';
@@ -60,6 +61,8 @@ import { OrderTimeline } from '@/components/orders/OrderTimeline';
 import { ReturnRequestsPanel } from './ReturnRequestsPanel';
 import { LowStockPanel } from './LowStockPanel';
 import { validateProductTitle, validatePrice, validateStock } from '@/utils/validators';
+import { thumbnailUrl } from '@/lib/thumbnail';
+import SellerPayoutsPanel from './SellerPayoutsPanel';
 
 interface DailyPerformanceStat {
   date: string;
@@ -305,25 +308,23 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
 
 
   // Các hàm xử lý hình ảnh (Thêm từ file, thêm từ link, xóa ảnh, đổi ảnh bìa)
+  // Ảnh từ máy: tải lên service media (kho S3 + thumbnail), sản phẩm chỉ lưu URL ảnh.
+  const [uploadingImages, setUploadingImages] = useState(0);
   const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>, isEdit: boolean) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
-
-    Array.from(files).forEach(file => {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const dataUrl = event.target?.result as string;
-        if (dataUrl) {
-          if (isEdit) {
-            setEditImages(prev => [...prev, dataUrl]);
-          } else {
-            setNewProdImages(prev => [...prev, dataUrl]);
-          }
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+    const list = Array.from(files);
     e.target.value = '';
+    setUploadingImages(count => count + list.length);
+    for (const file of list) {
+      uploadProductImage(file)
+        .then(image => {
+          if (isEdit) setEditImages(prev => [...prev, image.url]);
+          else setNewProdImages(prev => [...prev, image.url]);
+        })
+        .catch(error => alert(error instanceof Error ? error.message : 'Không tải được ảnh. Vui lòng thử lại.'))
+        .finally(() => setUploadingImages(count => count - 1));
+    }
   };
 
   const handleAddImageUrl = (url: string, isEdit: boolean) => {
@@ -841,6 +842,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
         {/* TAB 1: TỔNG QUAN HIỆU SUẤT GIAN HÀNG */}
         {activeTab === 'overview' && (
           <div className="bg-white p-6 rounded-b-2xl border-x border-b border-slate-200 shadow-xs space-y-6">
+            <SellerPayoutsPanel />
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="font-bold text-base text-slate-900">Chiến dịch Flash Deals của sàn</h2>
@@ -922,7 +924,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                       <div className="flex min-w-0 items-center gap-3">
                         {product.image && (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={product.image} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
+                          <img src={thumbnailUrl(product.image)} alt="" className="h-10 w-10 shrink-0 rounded-lg object-cover" />
                         )}
                         <div className="min-w-0">
                           <p className="break-words font-bold text-slate-900">{product.title}</p>
@@ -959,7 +961,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                           <div className="w-10 h-10 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 shrink-0">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img 
-                              src={p.image || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80'} 
+                              src={thumbnailUrl(p.image) || 'https://images.unsplash.com/photo-1585515320310-259814833e62?auto=format&fit=crop&w=400&q=80'} 
                               alt={p.title} 
                               className="w-full h-full object-cover" 
                             />
@@ -1105,10 +1107,10 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                 <div className="flex flex-col sm:flex-row gap-2 pt-2">
                   <label className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition shrink-0 shadow-2xs">
                     <Upload className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Tải ảnh từ máy tính</span>
+                    <span>{uploadingImages > 0 ? `Đang tải ${uploadingImages} ảnh...` : 'Tải ảnh từ máy tính'}</span>
                     <input 
                       type="file" 
-                      accept="image/*" 
+                      accept="image/jpeg,image/png,image/webp" 
                       multiple
                       onChange={(e) => handleImageFileUpload(e, false)}
                       className="hidden" 
@@ -2051,7 +2053,7 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                         <div className="w-12 h-12 rounded-xl bg-slate-50 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
                           {item.image ? (
                             // eslint-disable-next-line @next/next/no-img-element
-                            <img src={item.image} alt={item.title} className="w-full h-full object-cover" />
+                            <img src={thumbnailUrl(item.image)} alt={item.title} className="w-full h-full object-cover" />
                           ) : (
                             <Package className="w-6 h-6 text-slate-400" />
                           )}
@@ -2275,10 +2277,10 @@ export const SellerDashboard: React.FC<SellerDashboardProps> = ({
                 <div className="flex flex-col sm:flex-row gap-2 pt-2">
                   <label className="flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 font-bold text-xs cursor-pointer transition shrink-0 shadow-2xs">
                     <Upload className="w-3.5 h-3.5 text-amber-600" />
-                    <span>Tải ảnh từ máy tính</span>
+                    <span>{uploadingImages > 0 ? `Đang tải ${uploadingImages} ảnh...` : 'Tải ảnh từ máy tính'}</span>
                     <input 
                       type="file" 
-                      accept="image/*" 
+                      accept="image/jpeg,image/png,image/webp" 
                       multiple
                       onChange={(e) => handleImageFileUpload(e, true)}
                       className="hidden" 

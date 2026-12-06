@@ -22,7 +22,7 @@ export async function createTestContext(options: { config?: Partial<Config>; fet
   };
   const db: Db = createDb(config.databaseUrl);
   await migrate(db);
-  const redis: RedisClient = await createRedis(config.redisUrl);
+  const redis: RedisClient = await createRedis(config.redisUrl, { wait: true });
   const app = await buildApp({ config, db, redis, fetch: options.fetch });
 
   return {

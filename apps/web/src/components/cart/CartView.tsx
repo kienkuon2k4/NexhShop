@@ -38,6 +38,8 @@ import { CoreApiError, coreApi } from '@/lib/core-api';
 import { formatVND } from '@/utils/format';
 import { useAuth } from '@/context/AuthContext';
 import { validateFullName, validatePhone, validateAdministrativeArea, validateAddressLine } from '@/utils/validators';
+import { thumbnailUrl } from '@/lib/thumbnail';
+import VietQrPayment from './VietQrPayment';
 
 interface CartViewProps {
   items: CartItem[];
@@ -62,7 +64,8 @@ export const CartView: React.FC<CartViewProps> = ({
     currentUser, 
     addresses, 
     addShippingAddress, 
-    placeOrder
+    placeOrder,
+    payCheckout
   } = useAuth();
 
   const [checkoutStep, setCheckoutStep] = useState<'cart' | 'checkout' | 'success'>('cart');
@@ -96,9 +99,8 @@ export const CartView: React.FC<CartViewProps> = ({
 
   // Đơn hàng vừa tạo thành công (giỏ nhiều shop được tách thành nhiều đơn; màn hình hiển thị gộp)
   const [placedOrder, setPlacedOrder] = useState<BuyerOrder | null>(null);
+  const [isPaying, setIsPaying] = useState(false);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
-  // Mã tham chiếu hiển thị trên QR xem trước (trước khi có mã đơn thật).
-  const [qrPreviewRef] = useState(() => Date.now().toString().slice(-6));
   // Mã cho lần đặt hàng hiện tại: bấm lại sau lỗi mạng không tạo đơn trùng.
   const checkoutIdRef = React.useRef<string | null>(null);
 
@@ -300,6 +302,14 @@ export const CartView: React.FC<CartViewProps> = ({
     try {
       const orders = await placeOrder(request);
       checkoutIdRef.current = null;
+      if (!orders.length) {
+        // Kho chưa xác nhận kịp (ví dụ đang khởi động lại): yêu cầu đã được ghi nhận, đơn sẽ hiện trong Đơn mua.
+        onClearCart?.();
+        alert('Đơn hàng đã được ghi nhận và đang chờ kho xác nhận. Bạn có thể theo dõi trong mục Đơn mua.');
+        setCheckoutStep('cart');
+        onViewBuyerDashboard?.('orders');
+        return;
+      }
       // Giỏ nhiều shop tạo nhiều đơn: màn hình thành công hiển thị gộp.
       setPlacedOrder({
         ...orders[0],
@@ -506,7 +516,7 @@ export const CartView: React.FC<CartViewProps> = ({
               <div className="text-slate-500">Hình thức thanh toán</div>
               <div className="font-bold text-slate-900">
                 {placedOrder.paymentMethod === 'COD' && 'Thanh toán tiền mặt khi nhận hàng (COD)'}
-                {placedOrder.paymentMethod === 'VIETQR' && 'Quét mã VietQR Napas 24/7 (Đã xác nhận)'}
+                {placedOrder.paymentMethod === 'VIETQR' && 'Quét mã VietQR Napas 24/7'}
                 {placedOrder.paymentMethod === 'CARD' && 'Thẻ thanh toán ATM/Visa'}
               </div>
             </div>
@@ -516,27 +526,47 @@ export const CartView: React.FC<CartViewProps> = ({
             </div>
           </div>
 
-          {/* Khối VietQR Code cho đơn hàng vừa đặt */}
-          {placedOrder.paymentMethod === 'VIETQR' && (
-            <div className="bg-gradient-to-br from-sky-50 to-blue-50 border border-sky-200 rounded-2xl p-4 text-center space-y-3">
-              <div className="flex items-center justify-center gap-2 text-sky-900 font-extrabold text-sm">
-                <QrCode className="w-5 h-5 text-sky-600" />
-                <span>Mã VietQR Thanh Toán Đơn Hàng #{placedOrder.orderNumber}</span>
-              </div>
-              <div className="w-44 h-44 bg-white p-2.5 rounded-2xl border-2 border-sky-300 mx-auto shadow-sm">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img 
-                  src={`https://img.vietqr.io/image/MB-0988888888-compact2.png?amount=${placedOrder.finalPrice}&addInfo=NEXTSHOP%20${placedOrder.orderNumber}&accountName=CONG%20TY%20CP%20NEXTSHOP`}
-                  alt="Mã QR thanh toán VietQR"
-                  className="w-full h-full object-contain"
-                />
-              </div>
-              <div className="text-xs text-slate-600 space-y-1">
-                <p>Nội dung chuyển khoản: <strong className="font-mono text-slate-900 bg-white px-2 py-0.5 rounded border border-slate-200">NEXTSHOP {placedOrder.orderNumber}</strong></p>
-                <p>Số tiền: <strong className="text-rose-600 font-black text-sm">{formatVND(placedOrder.finalPrice)}</strong> &bull; MBBank: <strong className="font-mono text-sky-800">0988 888 888</strong></p>
-                <p className="text-[11px] text-emerald-700 font-bold pt-1">✓ Hệ thống tự động ghi nhận thanh toán và thông báo cho người bán chuẩn bị hàng ngay.</p>
-              </div>
+          {/* Đơn trả trước: giữ hàng đến hạn thanh toán. Thẻ: cổng giả lập; VietQR: xác nhận tự động (khối bên dưới). */}
+          {placedOrder.status === 'AWAITING_PAYMENT' && placedOrder.checkoutId && (
+            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-left text-xs space-y-2">
+              <div className="font-extrabold text-amber-900 text-sm">Chờ thanh toán</div>
+              <p className="text-slate-700">
+                Hàng đã được giữ cho bạn
+                {placedOrder.paymentDueAt && <> đến <strong>{new Date(placedOrder.paymentDueAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}</strong></>}.
+                Quá hạn chưa thanh toán thì đơn tự hủy và hàng được trả về kho.
+              </p>
+              {placedOrder.paymentMethod === 'CARD' && <button
+                type="button"
+                disabled={isPaying}
+                onClick={async () => {
+                  setIsPaying(true);
+                  try {
+                    const paid = await payCheckout(placedOrder.checkoutId!);
+                    if (paid[0]) setPlacedOrder({ ...placedOrder, status: paid[0].status, paymentDueAt: undefined });
+                  } catch (error) {
+                    alert(error instanceof Error ? error.message : 'Không thanh toán được. Vui lòng thử lại.');
+                  } finally {
+                    setIsPaying(false);
+                  }
+                }}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl transition cursor-pointer disabled:opacity-60"
+              >
+                {isPaying ? 'Đang xác nhận...' : 'Tôi đã thanh toán (giả lập)'}
+              </button>}
             </div>
+          )}
+          {placedOrder.paymentMethod !== 'COD' && placedOrder.status === 'PENDING' && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs font-bold text-emerald-800 text-left">
+              ✓ Đã thanh toán. Shop sẽ xác nhận và chuẩn bị hàng.
+            </div>
+          )}
+
+          {/* VietQR: mã chuyển khoản thật của service payment, tự cập nhật khi ngân hàng báo có. */}
+          {placedOrder.paymentMethod === 'VIETQR' && placedOrder.status === 'AWAITING_PAYMENT' && placedOrder.checkoutId && (
+            <VietQrPayment
+              checkoutId={placedOrder.checkoutId}
+              onPaid={() => setPlacedOrder({ ...placedOrder, status: 'PENDING', paymentDueAt: undefined })}
+            />
           )}
 
           {/* Actions */}
@@ -1066,73 +1096,12 @@ export const CartView: React.FC<CartViewProps> = ({
                   </div>
 
                   {paymentMethod === 'VIETQR' && (
-                    <div className="mt-3.5 pt-3.5 border-t border-sky-100 bg-white rounded-xl p-3.5 border border-slate-200/80 shadow-2xs space-y-3">
-                      <div className="flex flex-col sm:flex-row items-center gap-4">
-                        {/* QR Image Box */}
-                        <div className="w-36 h-36 bg-white p-2 rounded-xl border-2 border-sky-200 flex flex-col items-center justify-center shrink-0 shadow-xs">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img 
-                            src={`https://img.vietqr.io/image/MB-0988888888-compact2.png?amount=${finalTotal}&addInfo=NEXTSHOP%20DH${qrPreviewRef}&accountName=CONG%20TY%20CP%20NEXTSHOP`}
-                            alt="Mã VietQR Thanh Toán"
-                            className="w-full h-full object-contain"
-                          />
-                        </div>
-
-                        {/* Bank Details */}
-                        <div className="flex-1 space-y-1.5 text-[11px] w-full">
-                          <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
-                            <span className="text-slate-500">Ngân hàng thụ hưởng:</span>
-                            <strong className="text-slate-900 font-bold">MBBank (Ngân hàng Quân Đội)</strong>
-                          </div>
-                          <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
-                            <span className="text-slate-500">Số tài khoản:</span>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-black text-sky-700 text-xs">0988 888 888</span>
-                              <button 
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  navigator.clipboard?.writeText('0988888888');
-                                  alert('Đã sao chép số tài khoản: 0988888888');
-                                }}
-                                className="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] rounded font-bold cursor-pointer transition"
-                              >
-                                Copy
-                              </button>
-                            </div>
-                          </div>
-                          <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
-                            <span className="text-slate-500">Tên chủ tài khoản:</span>
-                            <strong className="text-slate-900 font-bold uppercase">CONG TY CP THUONG MAI NEXTSHOP</strong>
-                          </div>
-                          <div className="flex justify-between items-center py-0.5 border-b border-slate-100">
-                            <span className="text-slate-500">Số tiền thanh toán:</span>
-                            <span className="font-black text-rose-600 text-xs">{formatVND(finalTotal)}</span>
-                          </div>
-                          <div className="flex justify-between items-center py-0.5">
-                            <span className="text-slate-500">Nội dung chuyển khoản:</span>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-bold text-slate-800 text-[11px]">NEXTSHOP THANHTOAN</span>
-                              <button 
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  navigator.clipboard?.writeText('NEXTSHOP THANHTOAN');
-                                  alert('Đã sao chép nội dung: NEXTSHOP THANHTOAN');
-                                }}
-                                className="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] rounded font-bold cursor-pointer transition"
-                              >
-                                Copy
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="bg-sky-50 rounded-lg p-2 text-[10px] text-sky-800 flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                        <span>Mẹo: Bạn có thể mở app ngân hàng quét mã ngay hoặc bấm &ldquo;Xác nhận đặt hàng&rdquo; bên dưới để hoàn tất.</span>
-                      </div>
+                    <div className="mt-3.5 bg-sky-50 rounded-lg p-2.5 text-[11px] text-sky-900 flex items-start gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-sky-600 shrink-0 mt-0.5" />
+                      <span>
+                        Sau khi bấm &ldquo;Xác nhận đặt hàng&rdquo;, bạn nhận mã VietQR riêng cho đơn (đúng số tiền và nội dung
+                        chuyển khoản). Đơn được xác nhận tự động ngay khi ngân hàng báo nhận tiền.
+                      </span>
                     </div>
                   )}
                 </div>
@@ -1213,7 +1182,7 @@ export const CartView: React.FC<CartViewProps> = ({
                       <div className="w-10 h-10 rounded-lg bg-slate-50 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
                         {item.product.image ? (
                           // eslint-disable-next-line @next/next/no-img-element
-                          <img src={item.product.image} alt={item.product.title} className="w-full h-full object-cover" />
+                          <img src={thumbnailUrl(item.product.image)} alt={item.product.title} className="w-full h-full object-cover" />
                         ) : (
                           getProductIcon(item.product.icon)
                         )}
@@ -1326,7 +1295,7 @@ export const CartView: React.FC<CartViewProps> = ({
                 <div className="w-20 h-20 bg-slate-50 border rounded-xl overflow-hidden shrink-0 relative flex items-center justify-center">
                   {item.product.image ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={item.product.image} alt={item.product.title} className="w-full h-full object-cover" />
+                    <img src={thumbnailUrl(item.product.image)} alt={item.product.title} className="w-full h-full object-cover" />
                   ) : (
                     getProductIcon(item.product.icon)
                   )}

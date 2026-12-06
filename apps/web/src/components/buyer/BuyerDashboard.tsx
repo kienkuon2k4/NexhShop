@@ -36,6 +36,8 @@ import { canRequestReturn, latestReturnFor } from '@/utils/order-ops';
 import { validateFullName, validatePhone, validateEmail, validateAddressLine, validateAdministrativeArea } from '@/utils/validators';
 import { OrderTimeline } from '@/components/orders/OrderTimeline';
 import { ReturnRequestModal } from '@/components/orders/ReturnRequestModal';
+import { thumbnailUrl } from '@/lib/thumbnail';
+import VietQrPayment from '@/components/cart/VietQrPayment';
 
 interface BuyerDashboardProps {
   initialTab?: 'orders' | 'addresses' | 'profile' | 'settings';
@@ -45,6 +47,9 @@ interface BuyerDashboardProps {
   onAddReview?: (productId: string, review: ProductReview) => Promise<'published' | 'pending' | 'failed'>;
   productsList?: Product[];
 }
+
+/** Đơn chưa giao: chờ thanh toán, chờ shop xác nhận, đang đóng gói. */
+const IN_PROGRESS: readonly BuyerOrder['status'][] = ['AWAITING_PAYMENT', 'PENDING', 'PACKING'];
 
 export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
   initialTab = 'orders',
@@ -63,7 +68,8 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
     setDefaultAddress,
     buyerOrders,
     updateUserProfile,
-    cancelOrder
+    cancelOrder,
+    payCheckout
   } = useAuth();
 
   const [activeTab, setActiveTab] = useState<'orders' | 'settings'>(
@@ -198,6 +204,21 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
   const selectedBuyerOrderDetail = buyerOrders.find(order => order.id === selectedBuyerOrderId) ?? null;
   const setSelectedBuyerOrderDetail = (order: BuyerOrder | null) => setSelectedBuyerOrderId(order?.id ?? null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [payingCheckoutId, setPayingCheckoutId] = useState<string | null>(null);
+  // VietQR: hộp thoại mã chuyển khoản của lần đặt hàng (xác nhận tự động khi ngân hàng báo có).
+  const [qrCheckoutId, setQrCheckoutId] = useState<string | null>(null);
+  // Thẻ: cổng thanh toán giả lập, thanh toán cả lần đặt hàng chứa đơn này.
+  const handlePayOrder = async (order: BuyerOrder) => {
+    if (!order.checkoutId) return;
+    setPayingCheckoutId(order.checkoutId);
+    try {
+      await payCheckout(order.checkoutId);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : 'Không thanh toán được. Vui lòng thử lại.');
+    } finally {
+      setPayingCheckoutId(null);
+    }
+  };
   const handleCancelOrder = async (order: BuyerOrder) => {
     if (!window.confirm(`Hủy đơn #${order.orderNumber}?`)) return;
     setCancellingOrderId(order.id);
@@ -354,7 +375,8 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
 
   // Lọc danh sách đơn hàng
   const filteredOrders = buyerOrders.filter(order => {
-    const matchesFilter = orderStatusFilter === 'ALL' || order.status === orderStatusFilter;
+    const matchesFilter = orderStatusFilter === 'ALL' || order.status === orderStatusFilter
+      || (orderStatusFilter === 'PENDING' && IN_PROGRESS.includes(order.status));
     const matchesSearch = !orderSearchQuery.trim() || 
       order.orderNumber.toLowerCase().includes(orderSearchQuery.toLowerCase()) ||
       order.items.some(i => i.product.title.toLowerCase().includes(orderSearchQuery.toLowerCase()));
@@ -455,7 +477,7 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                   orderStatusFilter === 'PENDING' ? 'bg-amber-400 text-slate-950' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                 }`}
               >
-                Đang xử lý / Đóng gói ({buyerOrders.filter(o => o.status === 'PENDING' || o.status === 'PACKING').length})
+                Đang xử lý / Đóng gói ({buyerOrders.filter(o => IN_PROGRESS.includes(o.status)).length})
               </button>
               <button
                 onClick={() => setOrderStatusFilter('DELIVERED')}
@@ -516,6 +538,7 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                       }`}>
                         {order.status === 'DELIVERED' && '✓ Giao hàng thành công'}
                         {order.status === 'SHIPPED' && '🚚 Đang giao hàng hỏa tốc 2h'}
+                        {order.status === 'AWAITING_PAYMENT' && '💳 Chờ thanh toán'}
                         {order.status === 'PENDING' && '⏳ Chờ shop xác nhận & đóng gói'}
                         {order.status === 'PACKING' && '📦 Shop đang đóng hàng'}
                         {order.status === 'CANCELLED' && '✕ Đơn đã hủy'}
@@ -565,7 +588,7 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                           <div className="w-14 h-14 rounded-lg bg-slate-50 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
                             {item.product.image ? (
                               // eslint-disable-next-line @next/next/no-img-element
-                              <img src={item.product.image} alt={item.product.title} className="w-full h-full object-cover" />
+                              <img src={thumbnailUrl(item.product.image)} alt={item.product.title} className="w-full h-full object-cover" />
                             ) : (
                               <Package className="w-6 h-6 text-slate-400" />
                             )}
@@ -628,7 +651,37 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                           </button>
                         )}
 
-                        {order.status === 'PENDING' && (
+                        {order.status === 'AWAITING_PAYMENT' && order.paymentMethod === 'VIETQR' && order.checkoutId && (
+                          <button
+                            onClick={() => setQrCheckoutId(order.checkoutId!)}
+                            className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white font-bold rounded-lg text-xs transition cursor-pointer"
+                          >
+                            Xem mã QR thanh toán
+                          </button>
+                        )}
+                        {qrCheckoutId && qrCheckoutId === order.checkoutId && (
+                          <div className="fixed inset-0 z-50 bg-slate-950/50 flex items-center justify-center p-4" onClick={() => setQrCheckoutId(null)}>
+                            <div className="bg-white rounded-2xl p-3 max-w-md w-full space-y-2" onClick={event => event.stopPropagation()}>
+                              <VietQrPayment checkoutId={qrCheckoutId} onPaid={() => setQrCheckoutId(null)} />
+                              <button type="button" onClick={() => setQrCheckoutId(null)} className="w-full py-2 text-xs font-bold text-slate-600 cursor-pointer">
+                                Đóng
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {order.status === 'AWAITING_PAYMENT' && order.paymentMethod !== 'VIETQR' && (
+                          <button
+                            onClick={() => handlePayOrder(order)}
+                            disabled={payingCheckoutId === order.checkoutId}
+                            title={order.paymentDueAt ? `Hạn thanh toán: ${new Date(order.paymentDueAt).toLocaleString('vi-VN')}` : undefined}
+                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-xs transition cursor-pointer disabled:opacity-60"
+                          >
+                            {payingCheckoutId === order.checkoutId ? 'Đang xác nhận...' : 'Thanh toán (giả lập)'}
+                          </button>
+                        )}
+
+                        {(order.status === 'PENDING' || order.status === 'AWAITING_PAYMENT') && (
                           <button
                             onClick={() => handleCancelOrder(order)}
                             disabled={cancellingOrderId === order.id}
@@ -1245,6 +1298,7 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                     }`}>
                       {selectedBuyerOrderDetail.status === 'DELIVERED' && '✓ Đã nhận hàng'}
                       {selectedBuyerOrderDetail.status === 'SHIPPED' && '🚚 Đang giao 2h'}
+                      {selectedBuyerOrderDetail.status === 'AWAITING_PAYMENT' && '💳 Chờ thanh toán'}
                       {selectedBuyerOrderDetail.status === 'PENDING' && '⏳ Chờ đóng hàng'}
                       {selectedBuyerOrderDetail.status === 'CANCELLED' && '✕ Đã hủy'}
                     </span>
@@ -1301,7 +1355,7 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                         <div className="w-12 h-12 rounded-lg bg-slate-50 border border-slate-200 overflow-hidden shrink-0 flex items-center justify-center">
                           {item.product.image ? (
                             // eslint-disable-next-line @next/next/no-img-element
-                            <img src={item.product.image} alt={item.product.title} className="w-full h-full object-cover" />
+                            <img src={thumbnailUrl(item.product.image)} alt={item.product.title} className="w-full h-full object-cover" />
                           ) : (
                             <Package className="w-6 h-6 text-slate-400" />
                           )}
@@ -1390,7 +1444,7 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
               <div className="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-200">
                 {reviewModalProduct.image && (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={reviewModalProduct.image} alt={reviewModalProduct.title} className="w-12 h-12 rounded-xl object-cover shrink-0" />
+                  <img src={thumbnailUrl(reviewModalProduct.image)} alt={reviewModalProduct.title} className="w-12 h-12 rounded-xl object-cover shrink-0" />
                 )}
                 <div className="min-w-0">
                   <h4 className="font-bold text-xs text-slate-900 truncate">{reviewModalProduct.title}</h4>

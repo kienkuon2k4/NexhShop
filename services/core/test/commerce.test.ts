@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import type { UserRole } from '@nextshop/contracts';
+import {
+  ORDER_CANCELLED, ORDER_RETURN_APPROVED, ORDER_SHIPPED, PRODUCT_CHANGED, STOCK_REJECTED, STOCK_RESERVED, STOCK_RESTOCKED,
+} from '@nextshop/contracts';
 import { upsertVoucher } from '../src/modules/promotions/repository.ts';
 import { createShop } from '../src/modules/shops/repository.ts';
 import { createTestContext, type Session, type TestContext } from './helpers.ts';
@@ -12,8 +15,7 @@ before(async () => {
 });
 after(async () => { await ctx.close(); });
 
-let admin: Session, shopA: Session, shopB: Session, buyer: Session, otherBuyer: Session;
-let addressId: string;
+let admin: Session, shopA: Session, shopB: Session, buyer: Session;
 
 const account = (id: string, role: UserRole): Promise<Session> => ctx.signIn(id, role);
 
@@ -31,23 +33,12 @@ const stockOf = async (id: string) => {
   return rows[0];
 };
 
-const checkout = (who: Session, items: object[], extra: object = {}) =>
-  call(who, 'POST', '/orders/checkout', {
-    checkoutId: randomUUID(), items, addressId, paymentMethod: 'COD', ...extra,
-  });
-
 beforeEach(async () => {
   await ctx.reset();
   admin = await account('admin', 'ADMIN');
   shopA = await account('shop-a', 'SELLER');
   shopB = await account('shop-b', 'SELLER');
   buyer = await account('buyer', 'CUSTOMER');
-  otherBuyer = await account('buyer-2', 'CUSTOMER');
-  const address = await ctx.users.addAddress('buyer', {
-    receiverName: 'Người Mua', phone: '0988123456', addressLine: 'Số 1 Cầu Giấy', ward: 'Quan Hoa',
-    district: 'Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
-  });
-  addressId = address[0].id;
   await createShop(ctx.db, { sellerId: 'shop-a', shopName: 'Shop A', category: 'giadung' });
   await createShop(ctx.db, { sellerId: 'shop-b', shopName: 'Shop B', category: 'thoitrang' });
   assert.equal((await call(shopA, 'PUT', '/catalog/products/p-a', product({ shopName: 'Shop A' }))).statusCode, 200);
@@ -59,6 +50,12 @@ describe('danh mục', () => {
     assert.equal((await call(shopB, 'PUT', '/catalog/products/p-a', product({ price: 1 }))).statusCode, 403);
     assert.equal((await call(buyer, 'PUT', '/catalog/products/p-x', product())).statusCode, 403);
     assert.equal((await call(null, 'PUT', '/catalog/products/p-x', product())).statusCode, 401);
+    // Ảnh phải là URL (tải qua service media), không nhận ảnh nhúng.
+    const embedded = await call(shopA, 'PUT', '/catalog/products/p-a', product({ gallery: ['data:image/png;base64,AAAA'] }));
+    assert.equal(embedded.statusCode, 400);
+    const uploaded = await call(shopA, 'PUT', '/catalog/products/p-a',
+      product({ image: '/api/v1/media/files/0b6c2d8e-7f40-4c4a-9d55-2f6a3c1e7842/display.webp' }));
+    assert.equal(uploaded.statusCode, 200);
 
     const own = await call(shopA, 'PUT', '/catalog/products/p-a',
       product({ isFlashSale: true, flashSalePrice: 1_000, isSponsored: true }));
@@ -84,161 +81,147 @@ describe('danh mục', () => {
     const list = (await call(null, 'GET', '/catalog/products')).json().products;
     assert.deepEqual(list.map((p: { id: string }) => p.id), ['p-b']);
   });
+
+  test('tìm kiếm: sửa/xóa sản phẩm phát product.changed; API nội bộ trả dữ liệu tìm kiếm mới nhất', async () => {
+    const changed = async () => {
+      const { rows } = await ctx.db.query<{ envelope: { type: string; payload: { productIds: string[] } } }>(
+        `DELETE FROM messaging.outbox RETURNING envelope`);
+      return rows.filter(row => row.envelope.type === PRODUCT_CHANGED).flatMap(row => row.envelope.payload.productIds);
+    };
+    assert.deepEqual((await changed()).sort(), ['p-a', 'p-b']);
+    await call(shopA, 'PUT', '/catalog/products/p-a', product({ title: 'Nồi chiên mới', brand: 'Philips', rating: 4.5 }));
+    assert.deepEqual(await changed(), ['p-a']);
+    // Tồn kho không nằm trong index: nhập kho không phát sự kiện.
+    await call(shopA, 'POST', '/catalog/products/p-a/stock', { delta: 3 });
+    assert.deepEqual(await changed(), []);
+
+    const internal = (ids?: string[], key = ctx.config.internalApiKey) => ctx.app.inject({
+      method: 'POST', url: '/internal/catalog/search-documents', payload: ids ? { ids } : {},
+      headers: { 'x-internal-key': key },
+    });
+    assert.equal((await internal(undefined, 'sai')).statusCode, 404);
+    const [doc] = (await internal(['p-a'])).json().products;
+    assert.equal(doc.title, 'Nồi chiên mới');
+    assert.equal(doc.brand, 'Philips');
+    assert.equal(doc.category, 'giadung');
+    assert.equal(doc.shopName, 'Shop A');
+    assert.equal(doc.rating, 4.5);
+    assert.deepEqual(doc.bulletPoints, ['Bền']);
+
+    await call(shopA, 'DELETE', '/catalog/products/p-a');
+    assert.deepEqual(await changed(), ['p-a']);
+    assert.deepEqual((await internal(['p-a', 'p-b'])).json().products.map((p: { id: string }) => p.id), ['p-b']);
+    assert.equal((await internal()).json().products.length, 1);
+  });
 });
 
-describe('đặt hàng', () => {
-  test('giá lấy từ server, tách đơn theo shop, giữ hàng và áp voucher', async () => {
-    await upsertVoucher(ctx.db, {
-      code: 'GIAM40K', title: 'Giảm 40k', sellerId: null, shopName: null, discountType: 'FIXED', discountValue: 40_000,
-      minOrderValue: 0, maxDiscountAmount: null, freeshipMaxAmount: null, usageLimit: 1,
-      startsAt: '2020-01-01T00:00:00Z', endsAt: '2100-01-01T00:00:00Z',
-    });
-    const res = await checkout(buyer, [
-      { productId: 'p-a', quantity: 2, price: 1 },
+describe('giữ hàng cho đơn (saga đặt hàng)', () => {
+  const reservedShops = (reply: Awaited<ReturnType<TestContext['reserve']>>) => {
+    assert.equal(reply.type, STOCK_RESERVED, JSON.stringify(reply.payload));
+    return reply.payload.shops;
+  };
+  const voucher = (code: string, usageLimit: number) => upsertVoucher(ctx.db, {
+    code, title: 'Giảm 40k', sellerId: null, shopName: null, discountType: 'FIXED', discountValue: 40_000,
+    minOrderValue: 0, maxDiscountAmount: null, freeshipMaxAmount: null, usageLimit,
+    startsAt: '2020-01-01T00:00:00Z', endsAt: '2100-01-01T00:00:00Z',
+  });
+  const usedCount = async (code: string) =>
+    (await ctx.db.query<{ used_count: number }>('SELECT used_count FROM promotions.vouchers WHERE code = $1', [code])).rows[0].used_count;
+
+  test('giá lấy từ danh mục, tách theo shop, giữ hàng và áp voucher', async () => {
+    await voucher('GIAM40K', 1);
+    const shops = reservedShops(await ctx.reserve('buyer', [
+      { productId: 'p-a', quantity: 2, variant: 'Đen' },
       { productId: 'p-b', quantity: 1 },
-    ], { voucherCode: 'giam40k', expectedTotal: 500_000 - 40_000 + 60_000 });
-    assert.equal(res.statusCode, 201, res.body);
-    const orders = res.json().orders;
-    assert.equal(orders.length, 2);
-    const a = orders.find((o: { sellerId: string }) => o.sellerId === 'shop-a');
+    ], { voucherCode: 'giam40k', expectedTotal: 500_000 - 40_000 + 60_000 }));
+    assert.equal(shops.length, 2);
+    const a = shops.find(shop => shop.sellerId === 'shop-a')!;
     assert.equal(a.subtotal, 200_000);
     assert.equal(a.discount, 16_000);
     assert.equal(a.total, 200_000 - 16_000 + 30_000);
     assert.equal(a.shopName, 'Shop A');
-    assert.equal(a.items[0].unitPrice, 100_000);
-    assert.equal(a.shippingAddress.receiverName, 'Người Mua');
-    assert.equal(a.events[0].type, 'CREATED');
+    assert.equal(a.voucherCode, 'GIAM40K');
+    assert.deepEqual(a.lines.map(line => [line.productId, line.unitPrice, line.quantity, line.variant]), [['p-a', 100_000, 2, 'Đen']]);
+    assert.equal(a.lines[0].product.image, 'https://example.com/a.jpg');
     assert.deepEqual(await stockOf('p-a'), { on_hand: 5, reserved: 2 });
 
     // Voucher chỉ còn 1 lượt và đã dùng.
-    const again = await checkout(buyer, [{ productId: 'p-a', quantity: 1 }], { voucherCode: 'GIAM40K' });
-    assert.equal(again.statusCode, 400);
-    assert.match(again.json().error.message, /hết lượt/);
+    const again = await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 1 }], { voucherCode: 'GIAM40K' });
+    assert.equal(again.type, STOCK_REJECTED);
+    assert.match(again.payload.message, /hết lượt/);
   });
 
   test('lưu sản phẩm với số tồn cũ trên màn hình không ghi đè hàng đã giữ cho đơn', async () => {
-    assert.equal((await checkout(buyer, [{ productId: 'p-a', quantity: 2 }])).statusCode, 201);
+    reservedShops(await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 2 }]));
     const saved = await call(shopA, 'PUT', '/catalog/products/p-a', product({ stockQuantity: 5, title: 'Tên mới' }));
     assert.equal(saved.json().product.title, 'Tên mới');
     assert.deepEqual(await stockOf('p-a'), { on_hand: 5, reserved: 2 });
   });
 
-  test('giá đổi so với client thì không tạo đơn và không giữ hàng', async () => {
-    const res = await checkout(buyer, [{ productId: 'p-a', quantity: 1 }], { expectedTotal: 1 });
-    assert.equal(res.statusCode, 409);
-    assert.equal(res.json().error.code, 'PRICE_CHANGED');
+  test('từ chối thì hoàn tác hết: không giữ hàng, không trừ voucher', async () => {
+    await voucher('GIAM40K', 5);
+    const res = await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 1 }], { voucherCode: 'GIAM40K', expectedTotal: 1 });
+    assert.equal(res.type, STOCK_REJECTED);
+    assert.equal(res.payload.code, 'PRICE_CHANGED');
     assert.deepEqual(await stockOf('p-a'), { on_hand: 5, reserved: 0 });
-    assert.equal((await call(buyer, 'GET', '/me/orders')).json().orders.length, 0);
+    assert.equal(await usedCount('GIAM40K'), 0);
+    assert.equal((await ctx.db.query('SELECT 1 FROM catalog.reservations')).rowCount, 0);
   });
 
-  test('không bán vượt tồn kho khi nhiều người đặt cùng lúc', async () => {
-    const results = await Promise.all([buyer, otherBuyer, buyer, otherBuyer].map(async who => {
-      if (who === otherBuyer) {
-        const [address] = await ctx.users.addAddress('buyer-2', {
-          receiverName: 'Người Thứ Hai', phone: '0988123457', addressLine: 'Số 2 Cầu Giấy', ward: 'Quan Hoa',
-          district: 'Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
-        }).then(list => list.filter(a => a.isDefault));
-        return call(who, 'POST', '/orders/checkout', {
-          checkoutId: randomUUID(), items: [{ productId: 'p-a', quantity: 2 }], addressId: address.id, paymentMethod: 'COD',
-        });
-      }
-      return checkout(who, [{ productId: 'p-a', quantity: 2 }]);
-    }));
-    const codes = results.map(r => r.statusCode).sort();
-    assert.deepEqual(codes, [201, 201, 409, 409]);
-    assert.ok(results.filter(r => r.statusCode === 409).every(r => r.json().error.code === 'OUT_OF_STOCK'));
+  test('không bán vượt tồn kho khi nhiều đơn đến cùng lúc', async () => {
+    const results = await Promise.all(['buyer', 'buyer-2', 'buyer', 'buyer-2'].map(who =>
+      ctx.reserve(who, [{ productId: 'p-a', quantity: 2 }])));
+    assert.deepEqual(results.map(r => r.type).sort(), [STOCK_REJECTED, STOCK_REJECTED, STOCK_RESERVED, STOCK_RESERVED]);
+    assert.ok(results.filter(r => r.type === STOCK_REJECTED).every(r => r.payload.code === 'OUT_OF_STOCK'));
     assert.deepEqual(await stockOf('p-a'), { on_hand: 5, reserved: 4 });
   });
 
-  test('gửi lại cùng checkoutId không tạo đơn trùng; người khác không dùng lại được', async () => {
-    const body = { checkoutId: randomUUID(), items: [{ productId: 'p-a', quantity: 1 }], addressId, paymentMethod: 'COD' };
-    const first = await call(buyer, 'POST', '/orders/checkout', body);
-    const second = await call(buyer, 'POST', '/orders/checkout', body);
-    assert.equal(first.statusCode, 201);
-    assert.deepEqual(second.json().orders.map((o: { id: string }) => o.id), first.json().orders.map((o: { id: string }) => o.id));
-    assert.deepEqual(await stockOf('p-a'), { on_hand: 5, reserved: 1 });
-    assert.equal((await call(otherBuyer, 'POST', '/orders/checkout', body)).statusCode, 400); // địa chỉ không thuộc người này
+  test('từ chối sản phẩm của chính mình và sản phẩm không còn bán', async () => {
+    assert.equal((await ctx.reserve('shop-a', [{ productId: 'p-a', quantity: 1 }])).payload.code, 'OWN_PRODUCT');
+    assert.equal((await ctx.reserve('buyer', [{ productId: 'khong-co', quantity: 1 }])).payload.code, 'PRODUCT_UNAVAILABLE');
   });
 
-  test('từ chối địa chỉ của người khác, sản phẩm của chính mình và khách chưa đăng nhập', async () => {
-    assert.equal((await checkout(otherBuyer, [{ productId: 'p-a', quantity: 1 }])).json().error.code, 'ADDRESS_NOT_FOUND');
-    assert.equal((await call(null, 'POST', '/orders/checkout', {})).statusCode, 401);
-    await ctx.users.addAddress('shop-a', {
-      receiverName: 'Chủ Shop', phone: '0988123458', addressLine: 'Số 3 Cầu Giấy', ward: 'Quan Hoa',
-      district: 'Cầu Giấy', city: 'Hà Nội', label: 'HOME', isDefault: true,
-    }).then(([address]) => { addressId = address.id; });
-    assert.equal((await checkout(shopA, [{ productId: 'p-a', quantity: 1 }])).json().error.code, 'OWN_PRODUCT');
-  });
-});
+  test('hủy đơn trả lại hàng đúng một lần; xuất kho trừ hàng; sự kiện trễ sau đó không làm gì', async () => {
+    const checkoutId = randomUUID();
+    reservedShops(await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 2 }, { productId: 'p-b', quantity: 1 }], { checkoutId }));
+    const refA = { orderId: 'ord-a', checkoutId, sellerId: 'shop-a' };
+    const refB = { orderId: 'ord-b', checkoutId, sellerId: 'shop-b' };
 
-describe('xử lý đơn và đổi trả', () => {
-  async function placeOrder(quantity = 2) {
-    const res = await checkout(buyer, [{ productId: 'p-a', quantity }]);
-    assert.equal(res.statusCode, 201, res.body);
-    return res.json().orders[0].id as string;
-  }
-  const setStatus = (who: Session, id: string, status: string) =>
-    call(who, 'POST', `/seller/orders/${id}/status`, { status });
-
-  test('chỉ shop của đơn được xử lý; bàn giao vận chuyển trừ kho', async () => {
-    const id = await placeOrder();
-    assert.equal((await setStatus(shopB, id, 'PACKING')).statusCode, 404);
-    assert.equal((await setStatus(shopA, id, 'SHIPPED')).statusCode, 409);
-    assert.equal((await setStatus(shopA, id, 'PACKING')).statusCode, 200);
-    assert.equal((await setStatus(shopA, id, 'SHIPPED')).statusCode, 200);
-    assert.deepEqual(await stockOf('p-a'), { on_hand: 3, reserved: 0 });
-    const delivered = await setStatus(shopA, id, 'DELIVERED');
-    assert.deepEqual(delivered.json().order.events.map((e: { status: string }) => e.status),
-      ['PENDING', 'PACKING', 'SHIPPED', 'DELIVERED']);
-    assert.equal((await setStatus(shopA, id, 'CANCELLED')).statusCode, 409);
-
-    const sellerOrders = (await call(shopA, 'GET', '/seller/orders')).json().orders;
-    assert.deepEqual(sellerOrders.map((o: { id: string }) => o.id), [id]);
-    assert.equal((await call(shopB, 'GET', '/seller/orders')).json().orders.length, 0);
-  });
-
-  test('người mua chỉ hủy được đơn đang chờ; hủy trả lại hàng đã giữ', async () => {
-    const id = await placeOrder();
-    assert.equal((await call(otherBuyer, 'POST', `/me/orders/${id}/cancel`)).statusCode, 404);
-    const cancelled = await call(buyer, 'POST', `/me/orders/${id}/cancel`);
-    assert.equal(cancelled.json().order.status, 'CANCELLED');
+    await ctx.deliver(ORDER_CANCELLED, { ...refA, reason: 'BUYER' });
+    await ctx.deliver(ORDER_CANCELLED, { ...refA, reason: 'BUYER' });
     assert.deepEqual(await stockOf('p-a'), { on_hand: 5, reserved: 0 });
+    // Đơn của shop khác trong cùng lần đặt không bị ảnh hưởng.
+    assert.deepEqual(await stockOf('p-b'), { on_hand: 5, reserved: 1 });
 
-    const other = await placeOrder(1);
-    await setStatus(shopA, other, 'PACKING');
-    assert.equal((await call(buyer, 'POST', `/me/orders/${other}/cancel`)).statusCode, 409);
+    await ctx.deliver(ORDER_SHIPPED, refB);
+    assert.deepEqual(await stockOf('p-b'), { on_hand: 4, reserved: 0 });
+    await ctx.deliver(ORDER_CANCELLED, { ...refB, reason: 'SELLER' });
+    await ctx.deliver(ORDER_SHIPPED, refA);
+    assert.deepEqual(await stockOf('p-b'), { on_hand: 4, reserved: 0 });
+    assert.deepEqual(await stockOf('p-a'), { on_hand: 5, reserved: 0 });
   });
 
-  test('trả hàng: kiểm tra điều kiện, duyệt thì hoàn kho đúng một lần', async () => {
-    const id = await placeOrder(2);
-    const ask = (body: object) => call(buyer, 'POST', `/me/orders/${id}/returns`, body);
-    const valid = { items: [{ productId: 'p-a', quantity: 1 }], reason: 'Sản phẩm lỗi' };
-    assert.equal((await ask(valid)).statusCode, 409); // chưa giao
+  test('trả hàng được duyệt thì nhập lại kho; sản phẩm đã xóa thì bỏ qua', async () => {
+    const restock = await ctx.deliver(ORDER_RETURN_APPROVED, {
+      orderId: 'ord-1', returnId: 'rt-1',
+      items: [{ productId: 'p-a', title: 'Nồi', quantity: 2 }, { productId: 'p-b', title: 'Áo', quantity: 1 }],
+    });
+    assert.deepEqual(await stockOf('p-a'), { on_hand: 7, reserved: 0 });
+    assert.deepEqual(restock, [{ type: STOCK_RESTOCKED, payload: {
+      orderId: 'ord-1', returnId: 'rt-1',
+      items: [{ productId: 'p-a', title: 'Nồi', quantity: 2 }, { productId: 'p-b', title: 'Áo', quantity: 1 }],
+    } }]);
 
-    for (const status of ['PACKING', 'SHIPPED', 'DELIVERED']) await setStatus(shopA, id, status);
-    assert.equal((await ask({ ...valid, items: [{ productId: 'p-a', quantity: 3 }] })).statusCode, 400);
-    assert.equal((await ask({ ...valid, items: [{ productId: 'p-a', quantity: 0 }] })).statusCode, 400);
-    const created = await ask(valid);
-    assert.equal(created.statusCode, 201);
-    const ret = created.json().order.returns[0];
-    assert.equal(ret.refundAmount, 100_000);
-    assert.equal((await ask(valid)).statusCode, 409);
-
-    const resolve = (who: Session) => call(who, 'POST', `/seller/returns/${ret.id}/resolve`, { approve: true });
-    assert.equal((await resolve(shopB)).statusCode, 404);
-    const approved = await resolve(shopA);
-    assert.equal(approved.statusCode, 200);
-    assert.equal(approved.json().order.returns[0].status, 'APPROVED');
-    assert.deepEqual(approved.json().order.events.slice(-2).map((e: { type: string }) => e.type), ['RETURN_APPROVED', 'RESTOCKED']);
-    assert.equal((await resolve(shopA)).statusCode, 409);
-    assert.deepEqual(await stockOf('p-a'), { on_hand: 4, reserved: 0 });
+    assert.equal((await call(shopB, 'DELETE', '/catalog/products/p-b')).statusCode, 204);
+    const partial = await ctx.deliver(ORDER_RETURN_APPROVED, {
+      orderId: 'ord-2', returnId: 'rt-2', items: [{ productId: 'p-b', title: 'Áo', quantity: 1 }],
+    });
+    assert.deepEqual(partial[0].payload.items, []);
   });
 
-  test('mỗi người chỉ thấy đơn của mình; danh sách toàn sàn chỉ dành cho quản trị', async () => {
-    await placeOrder(1);
-    assert.equal((await call(buyer, 'GET', '/me/orders')).json().orders.length, 1);
-    assert.equal((await call(otherBuyer, 'GET', '/me/orders')).json().orders.length, 0);
-    assert.equal((await call(buyer, 'GET', '/admin/orders')).statusCode, 403);
-    assert.equal((await call(admin, 'GET', '/admin/orders')).json().orders.length, 1);
+  test('phí sàn chốt lúc giữ hàng', async () => {
+    assert.equal((await ctx.reserve('buyer', [{ productId: 'p-b', quantity: 1 }])).payload.commissionRate, 8);
+    assert.equal((await call(admin, 'PUT', '/admin/finance/commission', { rate: 10.5 })).json().rate, 10.5);
+    assert.equal((await ctx.reserve('buyer', [{ productId: 'p-b', quantity: 1 }])).payload.commissionRate, 10.5);
   });
 });

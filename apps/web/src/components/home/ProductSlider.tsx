@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Product } from '@/types';
 import { formatVND } from '@/utils/format';
+import { thumbnailUrl } from '@/lib/thumbnail';
 
 interface ProductSliderProps {
   products: Product[];
@@ -113,7 +114,7 @@ export const ProductSlider: React.FC<ProductSliderProps> = ({
                 {item.image ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img 
-                    src={item.image} 
+                    src={thumbnailUrl(item.image)} 
                     alt={item.title} 
                     className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                   />
