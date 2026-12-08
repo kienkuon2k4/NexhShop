@@ -9,11 +9,11 @@ import { AppError } from '@nextshop/platform/http';
 import { PgListener } from '@nextshop/platform/pg-listener';
 import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
-import { migrate } from '../src/db.ts';
-import { sendDueEmails, type EmailMessage, type SendResult } from '../src/email.ts';
-import { notificationHandlers } from '../src/handlers.ts';
-import { CHANNEL } from '../src/repository.ts';
-import { draftsFor, emailHtml } from '../src/templates.ts';
+import { migrate } from '../src/data/db.ts';
+import { sendDueEmails, type EmailMessage, type SendResult } from '../src/domain/email.ts';
+import { notificationHandlers } from '../src/events/handlers.ts';
+import { CHANNEL } from '../src/data/repository.ts';
+import { draftsFor, emailHtml } from '../src/domain/templates.ts';
 
 const TEST_DATABASE_URL = process.env.TEST_NOTIFICATION_DATABASE_URL
   ?? 'postgres://nextshop:nextshop@localhost:5432/nextshop_notification_test';

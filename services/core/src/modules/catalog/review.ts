@@ -2,7 +2,7 @@ import {
   PRODUCT_REVIEW_REQUESTED, productModerationContent, productReviewRequestedPayloadSchema, type ContentCheck, type UserDto,
 } from '@nextshop/contracts';
 import type { EventHandler } from '@nextshop/platform/messaging';
-import type { Queryable } from '../../db.ts';
+import type { Queryable } from '../../data/db.ts';
 import { AppError } from '../../http/errors.ts';
 import { ModerationUnavailableError, type ContentChecker } from '../moderation/checker.ts';
 import * as moderation from '../moderation/repository.ts';

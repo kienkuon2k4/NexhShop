@@ -6,7 +6,7 @@ import type { PgListener } from '@nextshop/platform/pg-listener';
 import { eventStreams } from '@nextshop/platform/sse';
 import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
-import * as repo from './repository.ts';
+import * as repo from './data/repository.ts';
 
 export type AppDeps = {
   config: Config;

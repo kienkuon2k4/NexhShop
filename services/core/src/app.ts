@@ -1,9 +1,9 @@
 import { registerJwtAuthentication, remoteKeySet, type KeySet } from '@nextshop/platform/auth';
 import { createInternalClient } from '@nextshop/platform/internal';
 import type { Config } from './config.ts';
-import type { Db } from './db.ts';
+import type { Db } from './data/db.ts';
 import { createServiceApp } from '@nextshop/platform/service';
-import { internalRoutes } from './internal.ts';
+import { internalRoutes } from './http/internal.ts';
 import { catalogRoutes } from './modules/catalog/routes.ts';
 import { financeRoutes } from './modules/finance/routes.ts';
 import * as catalog from './modules/catalog/repository.ts';
@@ -13,8 +13,8 @@ import * as reviews from './modules/reviews/repository.ts';
 import { reviewRoutes } from './modules/reviews/routes.ts';
 import { promotionRoutes } from './modules/promotions/routes.ts';
 import { shopRoutes } from './modules/shops/routes.ts';
-import type { RedisClient } from './redis.ts';
-import { httpUserDirectory, type UserDirectory } from './users.ts';
+import type { RedisClient } from './data/redis.ts';
+import { httpUserDirectory, type UserDirectory } from './clients/users.ts';
 
 export type AppDeps = {
   config: Config;

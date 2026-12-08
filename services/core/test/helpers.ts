@@ -12,11 +12,11 @@ import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } 
 import { ensureDatabase } from '@nextshop/platform/db';
 import { buildApp } from '../src/app.ts';
 import { loadConfig, type Config } from '../src/config.ts';
-import { createDb, migrate, withTransaction, type Db } from '../src/db.ts';
+import { createDb, migrate, withTransaction, type Db } from '../src/data/db.ts';
 import { inventoryEventHandlers } from '../src/modules/inventory/repository.ts';
-import { createRedis, type RedisClient } from '../src/redis.ts';
+import { createRedis, type RedisClient } from '../src/data/redis.ts';
 import { serviceUnavailable } from '../src/http/errors.ts';
-import type { UserDirectory } from '../src/users.ts';
+import type { UserDirectory } from '../src/clients/users.ts';
 
 // Test chạy với Postgres và Redis thật (npm run infra:up), trên DB và Redis db riêng để không đụng dữ liệu dev.
 // Identity được thay bằng danh bạ trong bộ nhớ; người dùng của request là token ký bằng khóa tạm của test.

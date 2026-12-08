@@ -4,8 +4,8 @@
 //   docker compose exec search node src/scripts/reindex.ts
 import { createInternalClient } from '@nextshop/platform/internal';
 import { loadConfig } from '../config.ts';
-import { httpCatalogSource, reindexAll } from '../indexer.ts';
-import { Meili } from '../meili.ts';
+import { httpCatalogSource, reindexAll } from '../events/indexer.ts';
+import { Meili } from '../clients/meili.ts';
 
 const config = loadConfig();
 const meili = new Meili({ url: config.meiliUrl, key: config.meiliKey, index: config.index });

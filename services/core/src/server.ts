@@ -4,11 +4,11 @@ import { Broker, EventConsumer, OutboxRelay } from '@nextshop/platform/messaging
 import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
-import { createDb, migrate } from './db.ts';
+import { createDb, migrate } from './data/db.ts';
 import { productReviewHandlers } from './modules/catalog/review.ts';
 import { inventoryEventHandlers } from './modules/inventory/repository.ts';
 import { createProductReviewer } from './modules/moderation/checker.ts';
-import { createRedis } from './redis.ts';
+import { createRedis } from './data/redis.ts';
 
 // Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
 startMetricsServer(metricsPortFromEnv());

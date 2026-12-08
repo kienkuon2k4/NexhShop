@@ -7,9 +7,9 @@ import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } 
 import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
 import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
-import { migrate } from '../src/db.ts';
-import { createProvider } from '../src/provider.ts';
-import { settlementHandlers } from '../src/settlement.ts';
+import { migrate } from '../src/data/db.ts';
+import { createProvider } from '../src/clients/provider.ts';
+import { settlementHandlers } from '../src/domain/settlement.ts';
 
 const TEST_DATABASE_URL = process.env.TEST_PAYMENT_DATABASE_URL ?? 'postgres://nextshop:nextshop@localhost:5432/nextshop_payment_test';
 await ensureDatabase(TEST_DATABASE_URL);

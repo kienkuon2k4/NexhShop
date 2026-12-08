@@ -7,9 +7,9 @@ import { createDb, ensureDatabase } from '@nextshop/platform/db';
 import { PgListener } from '@nextshop/platform/pg-listener';
 import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
-import { migrate } from '../src/db.ts';
-import type { Directory } from '../src/directory.ts';
-import { CHANNEL } from '../src/repository.ts';
+import { migrate } from '../src/data/db.ts';
+import type { Directory } from '../src/clients/directory.ts';
+import { CHANNEL } from '../src/data/repository.ts';
 
 const TEST_DATABASE_URL = process.env.TEST_CHAT_DATABASE_URL ?? 'postgres://nextshop:nextshop@localhost:5432/nextshop_chat_test';
 await ensureDatabase(TEST_DATABASE_URL);

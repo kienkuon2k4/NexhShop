@@ -6,7 +6,7 @@
 // Id tài khoản demo (usr-seller-01...) cố định, khớp với seed của identity.
 import { FLASH_SALE_SLOTS, type UserDto, type VoucherDto } from '@nextshop/contracts';
 import { loadConfig } from '../config.ts';
-import { createDb, migrate, type Db } from '../db.ts';
+import { createDb, migrate, type Db } from '../data/db.ts';
 import { displayData, productsChanged, setSponsored } from '../modules/catalog/repository.ts';
 import { requestFlashSale, upsertVoucher } from '../modules/promotions/repository.ts';
 import { createShop } from '../modules/shops/repository.ts';

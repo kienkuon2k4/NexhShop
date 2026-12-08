@@ -3,7 +3,7 @@ import { z } from 'zod';
 import {
   adjustStockRequestSchema, lowStockThresholdRequestSchema, productInputSchema, productModerationContent,
 } from '@nextshop/contracts';
-import type { Db } from '../../db.ts';
+import type { Db } from '../../data/db.ts';
 import { notFound } from '../../http/errors.ts';
 import { requireRole, requireUser } from '@nextshop/platform/auth';
 import { keywordCheck } from '../moderation/checker.ts';

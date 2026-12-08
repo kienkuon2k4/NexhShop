@@ -11,7 +11,7 @@ import {
   type flashSaleRequestInputSchema,
   type shopVoucherInputSchema,
 } from '@nextshop/contracts';
-import { withTransaction, type Db, type Queryable } from '../../db.ts';
+import { withTransaction, type Db, type Queryable } from '../../data/db.ts';
 import { AppError, notFound } from '../../http/errors.ts';
 import * as catalog from '../catalog/repository.ts';
 import { findShop } from '../shops/repository.ts';

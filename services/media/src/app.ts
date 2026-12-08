@@ -7,8 +7,8 @@ import { registerJwtAuthentication, remoteKeySet, requireRole, requireUser, type
 import { AppError, notFound } from '@nextshop/platform/http';
 import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
-import { processImage } from './images.ts';
-import type { Storage } from './storage.ts';
+import { processImage } from './domain/images.ts';
+import type { Storage } from './clients/storage.ts';
 
 export type AppDeps = { config: Config; storage: Storage; keySet?: KeySet };
 

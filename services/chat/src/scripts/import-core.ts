@@ -4,7 +4,7 @@
 import pg from 'pg';
 import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
 import { loadConfig } from '../config.ts';
-import { migrate } from '../db.ts';
+import { migrate } from '../data/db.ts';
 
 const sourceUrl = process.env.CORE_DATABASE_URL;
 if (!sourceUrl) {

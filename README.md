@@ -19,11 +19,28 @@ Monorepo dùng npm workspaces.
 | `services/chat` | Chat hỗ trợ giữa người dùng và ban quản trị (tách từ core), tin mới đến thời gian thực qua SSE; database `nextshop_chat` riêng |
 | `services/search` | Tìm kiếm sản phẩm bằng Meilisearch (có dấu/không dấu, sai chính tả nhẹ, lọc, sắp xếp); index cập nhật theo sự kiện của core |
 | `services/media` | Ảnh sản phẩm: presigned URL để trình duyệt tải thẳng lên kho S3, kiểm tra ảnh thật, tạo bản hiển thị và thumbnail WebP |
-| `services/core` | Backend modular monolith (Fastify + PostgreSQL + Redis): danh mục và tồn kho, voucher, shop, marketing, đánh giá, kiểm duyệt, hỗ trợ |
+| `services/core` | Backend modular monolith (Fastify + PostgreSQL + Redis): danh mục và tồn kho, voucher, shop, marketing, đánh giá, kiểm duyệt |
 | `packages/contracts` | Hợp đồng dùng chung: schema zod của API, hàm tính giá dùng cho cả web và core, domain event |
 | `packages/platform` | Hạ tầng dùng chung của các service: Postgres/migration, Redis, lỗi HTTP, xác minh token, API nội bộ, outbox/inbox RabbitMQ |
 | `docs/bao-cao` | Báo cáo bài tập lớn |
 | `docker-compose.yml` | Hạ tầng dev: PostgreSQL, Redis, RabbitMQ, Meilisearch, SeaweedFS (kho S3) |
+
+Mọi service sắp `src/` theo cùng một khuôn (thư mục không cần thì không có):
+
+| Trong `services/<tên>/` | Nội dung |
+|---|---|
+| `src/server.ts` | Khởi động tiến trình: tracing, migration, kết nối, relay/consumer, tắt êm |
+| `src/app.ts`, `src/config.ts` | Ghép Fastify app từ các phần bên dưới; đọc và kiểm biến môi trường |
+| `src/http/` | Route Fastify: API công khai, `/internal/*` cho service khác, webhook |
+| `src/domain/` | Nghiệp vụ: saga thanh toán, đối soát, mẫu thông báo, cổng suất flash sale, xử lý ảnh... |
+| `src/data/` | Postgres (`db.ts` áp migration, `repository.ts`) và kho trên Redis (phiên đăng nhập) |
+| `src/events/` | Xử lý sự kiện RabbitMQ nhận từ service khác |
+| `src/clients/` | Gọi service khác (identity, core) hoặc dịch vụ ngoài (payOS, S3, Meilisearch) |
+| `src/scripts/` | Lệnh chạy tay: migrate, seed, import dữ liệu |
+| `migrations/`, `test/` | File SQL đánh số; test chạy với Postgres/Redis/RabbitMQ thật |
+
+Core lớn hơn nên chia nghiệp vụ theo miền trong `src/modules/<miền>/` (`routes.ts`, `repository.ts`), phần còn lại
+theo khuôn trên.
 
 ## Bắt đầu
 

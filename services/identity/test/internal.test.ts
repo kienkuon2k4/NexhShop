@@ -5,9 +5,9 @@ import { SHOP_APPROVED } from '@nextshop/contracts';
 import { localKeySet, verifyUserToken } from '@nextshop/platform/auth';
 import { withTransaction } from '@nextshop/platform/db';
 import { INTERNAL_KEY_HEADER } from '@nextshop/platform/internal';
-import { eventHandlers } from '../src/internal.ts';
-import { hashPassword } from '../src/passwords.ts';
-import { createAddress, createUser, findUserById } from '../src/repository.ts';
+import { eventHandlers } from '../src/http/internal.ts';
+import { hashPassword } from '../src/domain/passwords.ts';
+import { createAddress, createUser, findUserById } from '../src/data/repository.ts';
 import { createTestContext, sessionCookie, type TestContext } from './helpers.ts';
 
 let ctx: TestContext;

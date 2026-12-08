@@ -6,8 +6,8 @@ import { Broker, EventConsumer } from '@nextshop/platform/messaging';
 import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
-import { httpCatalogSource, indexerHandlers, reindexAll } from './indexer.ts';
-import { Meili } from './meili.ts';
+import { httpCatalogSource, indexerHandlers, reindexAll } from './events/indexer.ts';
+import { Meili } from './clients/meili.ts';
 
 // Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
 startMetricsServer(metricsPortFromEnv());
@@ -19,7 +19,7 @@ const catalog = httpCatalogSource(createInternalClient({
 }));
 const app = await buildApp({ config, meili });
 
-// Không có database: index đúng nhờ sự kiện chỉ mang id (xem indexer.ts).
+// Không có database: index đúng nhờ sự kiện chỉ mang id (xem events/indexer.ts).
 const broker = new Broker(config.rabbitmqUrl, app.log).start();
 await new EventConsumer({ db: null, broker, queue: 'search', handlers: indexerHandlers(meili, catalog), log: app.log }).start();
 

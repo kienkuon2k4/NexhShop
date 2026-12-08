@@ -3,11 +3,11 @@ import type { Db } from '@nextshop/platform/db';
 import { createServiceApp } from '@nextshop/platform/service';
 import type { RedisClient } from '@nextshop/platform/redis';
 import type { Config } from './config.ts';
-import { googleRoutes } from './google.ts';
-import { internalRoutes, jwksRoutes } from './internal.ts';
-import { identityRoutes, registerAuthentication } from './routes.ts';
-import { LoginThrottle, SessionStore } from './sessions.ts';
-import { TokenIssuer } from './tokens.ts';
+import { googleRoutes } from './http/google.ts';
+import { internalRoutes, jwksRoutes } from './http/internal.ts';
+import { identityRoutes, registerAuthentication } from './http/routes.ts';
+import { LoginThrottle, SessionStore } from './data/sessions.ts';
+import { TokenIssuer } from './domain/tokens.ts';
 
 export type AppDeps = { config: Config; db: Db; redis: RedisClient; fetch?: typeof fetch };
 

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { commissionRateRequestSchema } from '@nextshop/contracts';
-import type { Db } from '../../db.ts';
+import type { Db } from '../../data/db.ts';
 import { requireRole, requireUser } from '@nextshop/platform/auth';
 import * as repo from './repository.ts';
 

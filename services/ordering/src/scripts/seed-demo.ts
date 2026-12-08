@@ -3,7 +3,7 @@
 import type { AddressDto } from '@nextshop/contracts';
 import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
 import { loadConfig } from '../config.ts';
-import { migrate } from '../db.ts';
+import { migrate } from '../data/db.ts';
 
 // Danh mục demo nằm trong web (giống seed của core); image Docker của ordering chép kèm thư mục này.
 type DemoProduct = Record<string, unknown> & {

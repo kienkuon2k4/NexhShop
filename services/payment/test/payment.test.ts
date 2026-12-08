@@ -9,12 +9,12 @@ import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } 
 import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
 import { buildApp } from '../src/app.ts';
 import { loadConfig, type Config } from '../src/config.ts';
-import { migrate } from '../src/db.ts';
-import { paymentHandlers, reconcileOnce } from '../src/handlers.ts';
-import { createLinkSignature, dataSignature } from '../src/payos.ts';
-import { createProvider, type Provider } from '../src/provider.ts';
-import { crc16, buildVietQr } from '../src/vietqr.ts';
-import { handleWebhook, signedWebhook, vietnamTime } from '../src/webhook.ts';
+import { migrate } from '../src/data/db.ts';
+import { paymentHandlers, reconcileOnce } from '../src/events/handlers.ts';
+import { createLinkSignature, dataSignature } from '../src/clients/payos.ts';
+import { createProvider, type Provider } from '../src/clients/provider.ts';
+import { crc16, buildVietQr } from '../src/domain/vietqr.ts';
+import { handleWebhook, signedWebhook, vietnamTime } from '../src/http/webhook.ts';
 
 // Postgres thật (npm run infra:up), database riêng cho test.
 const TEST_DATABASE_URL = process.env.TEST_PAYMENT_DATABASE_URL ?? 'postgres://nextshop:nextshop@localhost:5432/nextshop_payment_test';

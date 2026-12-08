@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { rejectShopApplicationSchema, shopApplicationInputSchema } from '@nextshop/contracts';
-import type { Db } from '../../db.ts';
-import type { UserDirectory } from '../../users.ts';
+import type { Db } from '../../data/db.ts';
+import type { UserDirectory } from '../../clients/users.ts';
 import { requireRole, requireUser } from '@nextshop/platform/auth';
 import * as repo from './repository.ts';
 

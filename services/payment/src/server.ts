@@ -5,10 +5,10 @@ import { Broker, EventConsumer, OutboxRelay } from '@nextshop/platform/messaging
 import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
-import { migrate } from './db.ts';
-import { paymentHandlers, startReconciler } from './handlers.ts';
-import { settlementHandlers } from './settlement.ts';
-import { createProvider } from './provider.ts';
+import { migrate } from './data/db.ts';
+import { paymentHandlers, startReconciler } from './events/handlers.ts';
+import { settlementHandlers } from './domain/settlement.ts';
+import { createProvider } from './clients/provider.ts';
 
 // Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
 startMetricsServer(metricsPortFromEnv());

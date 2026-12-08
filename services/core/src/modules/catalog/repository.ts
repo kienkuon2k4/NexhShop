@@ -4,9 +4,9 @@ import {
   type SearchProductDto, type UserDto,
 } from '@nextshop/contracts';
 import { enqueueEvent } from '@nextshop/platform/messaging';
-import { withTransaction, type Db, type Queryable } from '../../db.ts';
+import { withTransaction, type Db, type Queryable } from '../../data/db.ts';
 import { AppError, forbidden, notFound } from '../../http/errors.ts';
-import type { UserDirectory } from '../../users.ts';
+import type { UserDirectory } from '../../clients/users.ts';
 import { findShop } from '../shops/repository.ts';
 
 export type ProductRow = {

@@ -20,7 +20,7 @@ import {
   type VoucherDto,
 } from '@nextshop/contracts';
 import { enqueueEvent, type EventHandler } from '@nextshop/platform/messaging';
-import type { Queryable } from '../../db.ts';
+import type { Queryable } from '../../data/db.ts';
 import { AppError } from '../../http/errors.ts';
 import * as catalog from '../catalog/repository.ts';
 import { getCommissionRate } from '../finance/repository.ts';

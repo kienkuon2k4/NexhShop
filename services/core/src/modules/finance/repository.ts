@@ -1,5 +1,5 @@
 import type { UserDto } from '@nextshop/contracts';
-import type { Queryable } from '../../db.ts';
+import type { Queryable } from '../../data/db.ts';
 
 /** Tỉ lệ phí sàn hiện hành (%), áp cho đơn đặt từ bây giờ. */
 export async function getCommissionRate(db: Queryable): Promise<number> {

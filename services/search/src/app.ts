@@ -1,8 +1,8 @@
 import { searchQuerySchema, type SearchResultDto } from '@nextshop/contracts';
 import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
-import { normalizeVietnamese } from './documents.ts';
-import type { Meili } from './meili.ts';
+import { normalizeVietnamese } from './domain/documents.ts';
+import type { Meili } from './clients/meili.ts';
 
 export type AppDeps = { config: Config; meili: Meili };
 

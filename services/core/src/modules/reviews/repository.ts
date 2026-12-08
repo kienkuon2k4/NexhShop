@@ -3,7 +3,7 @@ import type { z } from 'zod';
 import type {
   ModerationEntryDto, PendingModerationResponse, ReviewDto, ReviewSummaryDto, UserDto, createReviewRequestSchema,
 } from '@nextshop/contracts';
-import type { Db, Queryable } from '../../db.ts';
+import type { Db, Queryable } from '../../data/db.ts';
 import { AppError, notFound } from '../../http/errors.ts';
 import * as catalog from '../catalog/repository.ts';
 import type { ContentChecker } from '../moderation/checker.ts';

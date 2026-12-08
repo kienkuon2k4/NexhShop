@@ -7,10 +7,10 @@ import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metri
 import { PgListener } from '@nextshop/platform/pg-listener';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
-import { migrate } from './db.ts';
-import { resendSender, startEmailLoop } from './email.ts';
-import { notificationHandlers } from './handlers.ts';
-import { CHANNEL } from './repository.ts';
+import { migrate } from './data/db.ts';
+import { resendSender, startEmailLoop } from './domain/email.ts';
+import { notificationHandlers } from './events/handlers.ts';
+import { CHANNEL } from './data/repository.ts';
 
 // Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
 startMetricsServer(metricsPortFromEnv());

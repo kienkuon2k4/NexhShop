@@ -2,8 +2,8 @@
 // Id tài khoản demo (usr-cust-01...) cố định, khớp với seed của identity.
 import { createDb, ensureDatabase, type Db } from '@nextshop/platform/db';
 import { loadConfig } from '../config.ts';
-import { migrate } from '../db.ts';
-import { seedConversation } from '../repository.ts';
+import { migrate } from '../data/db.ts';
+import { seedConversation } from '../data/repository.ts';
 
 /** Hai hội thoại hỗ trợ mẫu (giống bản demo cũ); không ghi đè nếu tài khoản đã có hội thoại. */
 async function seedSupport(db: Db) {

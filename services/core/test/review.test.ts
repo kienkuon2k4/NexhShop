@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { PRODUCT_REVIEW_REQUESTED, type ContentCheck } from '@nextshop/contracts';
-import { withTransaction } from '../src/db.ts';
+import { withTransaction } from '../src/data/db.ts';
 import { productReviewHandlers } from '../src/modules/catalog/review.ts';
 import { ModerationUnavailableError, type Content } from '../src/modules/moderation/checker.ts';
 import { createShop } from '../src/modules/shops/repository.ts';

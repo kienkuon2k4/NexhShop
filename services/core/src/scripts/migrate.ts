@@ -1,5 +1,5 @@
 import { loadConfig } from '../config.ts';
-import { createDb, migrate } from '../db.ts';
+import { createDb, migrate } from '../data/db.ts';
 
 const db = createDb(loadConfig().databaseUrl);
 try {

@@ -2,9 +2,9 @@
 // Giữ nguyên id cũ (usr-seller-01...) vì dữ liệu sản phẩm, shop và đơn demo của core gắn theo các id này.
 import { createDb, ensureDatabase } from '@nextshop/platform/db';
 import { loadConfig } from '../config.ts';
-import { migrate } from '../db.ts';
-import { hashPassword } from '../passwords.ts';
-import { createAddress, createUser, findUserById, type AddressFields } from '../repository.ts';
+import { migrate } from '../data/db.ts';
+import { hashPassword } from '../domain/passwords.ts';
+import { createAddress, createUser, findUserById, type AddressFields } from '../data/repository.ts';
 
 const DEMO_PASSWORD = '123456';
 

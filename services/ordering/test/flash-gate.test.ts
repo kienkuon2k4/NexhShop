@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { FLASH_SALE_ENDED, FLASH_SALE_STARTED, type CheckoutRequestedPayload } from '@nextshop/contracts';
 import { createRedis } from '@nextshop/platform/redis';
-import { FlashGate } from '../src/flash-gate.ts';
+import { FlashGate } from '../src/domain/flash-gate.ts';
 import { createTestContext, type Session, type TestContext } from './helpers.ts';
 
 let ctx: TestContext;

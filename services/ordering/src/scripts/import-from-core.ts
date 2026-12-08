@@ -6,7 +6,7 @@
 import pg from 'pg';
 import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
 import { loadConfig } from '../config.ts';
-import { migrate } from '../db.ts';
+import { migrate } from '../data/db.ts';
 
 const source = process.env.CORE_DATABASE_URL ?? process.env.DATABASE_URL ?? 'postgres://nextshop:nextshop@localhost:5432/nextshop';
 const config = loadConfig();

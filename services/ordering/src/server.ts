@@ -4,11 +4,11 @@ import { createDb, ensureDatabase } from '@nextshop/platform/db';
 import { Broker, EventConsumer, OutboxRelay } from '@nextshop/platform/messaging';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
-import { migrate } from './db.ts';
-import { FlashGate } from './flash-gate.ts';
+import { migrate } from './data/db.ts';
+import { FlashGate } from './domain/flash-gate.ts';
 import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { createRedis } from '@nextshop/platform/redis';
-import { sagaHandlers, startPaymentExpiry } from './saga.ts';
+import { sagaHandlers, startPaymentExpiry } from './events/saga.ts';
 
 // Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
 startMetricsServer(metricsPortFromEnv());

@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { endpointsProvidedBy, internalApi, type InternalEndpointName } from '@nextshop/contracts';
 import { INTERNAL_KEY_HEADER } from '@nextshop/platform/internal';
-import { hashPassword } from '../src/passwords.ts';
-import { createAddress, createUser } from '../src/repository.ts';
+import { hashPassword } from '../src/domain/passwords.ts';
+import { createAddress, createUser } from '../src/data/repository.ts';
 import { createTestContext, sessionCookie, type TestContext } from './helpers.ts';
 
 let ctx: TestContext;

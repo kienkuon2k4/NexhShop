@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { hashPassword, verifyPassword } from '../src/passwords.ts';
-import { createUser } from '../src/repository.ts';
+import { hashPassword, verifyPassword } from '../src/domain/passwords.ts';
+import { createUser } from '../src/data/repository.ts';
 import { createTestContext, sessionCookie, type TestContext } from './helpers.ts';
 
 let ctx: TestContext;

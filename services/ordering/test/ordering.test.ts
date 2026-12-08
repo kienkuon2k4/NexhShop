@@ -14,7 +14,7 @@ import {
   type CheckoutRequestedPayload,
   type OrderDto,
 } from '@nextshop/contracts';
-import { expireUnpaidOrders } from '../src/repository.ts';
+import { expireUnpaidOrders } from '../src/data/repository.ts';
 import { createTestContext, type Session, type TestContext } from './helpers.ts';
 
 let ctx: TestContext;

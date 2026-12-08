@@ -7,9 +7,9 @@ import { INTERNAL_KEY_HEADER, createInternalClient } from '@nextshop/platform/in
 import type { RedisClient } from '@nextshop/platform/redis';
 import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
-import { RateLimiter } from './rate-limit.ts';
-import { SERVICE_LABELS, isCredentialRequest, isInternalPath, serviceFor, type ServiceName } from './routing.ts';
-import { SessionTokenExchanger, type Exchange } from './session-tokens.ts';
+import { RateLimiter } from './domain/rate-limit.ts';
+import { SERVICE_LABELS, isCredentialRequest, isInternalPath, serviceFor, type ServiceName } from './http/routing.ts';
+import { SessionTokenExchanger, type Exchange } from './clients/session-tokens.ts';
 
 export type AppDeps = { config: Config; redis: RedisClient };
 
@@ -50,7 +50,7 @@ function pathOf(request: FastifyRequest): string {
 
 /**
  * API Gateway: cửa vào duy nhất từ web tới các service.
- * - Định tuyến theo đường dẫn (routing.ts); /internal/* không bao giờ được mở ra ngoài.
+ * - Định tuyến theo đường dẫn (http/routing.ts); /internal/* không bao giờ được mở ra ngoài.
  * - Request tới service nghiệp vụ: đổi cookie phiên lấy token nội bộ (Authorization: Bearer) và bỏ cookie.
  *   Request tới identity giữ cookie vì identity quản lý phiên.
  * - Giới hạn tần suất theo IP, gắn x-request-id, báo 503 khi service phía sau không trả lời.

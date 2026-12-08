@@ -2,7 +2,7 @@ import { createDb, ensureDatabase, type Db } from '@nextshop/platform/db';
 import { createRedis, type RedisClient } from '@nextshop/platform/redis';
 import { buildApp } from '../src/app.ts';
 import { loadConfig, type Config } from '../src/config.ts';
-import { migrate } from '../src/db.ts';
+import { migrate } from '../src/data/db.ts';
 
 // Test chạy với Postgres và Redis thật (npm run infra:up), trên database và Redis db riêng để không đụng dữ liệu dev.
 const TEST_DATABASE_URL = process.env.TEST_IDENTITY_DATABASE_URL ?? 'postgres://nextshop:nextshop@localhost:5432/nextshop_identity_test';

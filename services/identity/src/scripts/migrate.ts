@@ -1,6 +1,6 @@
 import { createDb, ensureDatabase } from '@nextshop/platform/db';
 import { loadConfig } from '../config.ts';
-import { migrate } from '../db.ts';
+import { migrate } from '../data/db.ts';
 
 const config = loadConfig();
 if (config.env !== 'production') await ensureDatabase(config.databaseUrl);

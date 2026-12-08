@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { ModerationEntryDto, ModerationKind, ModerationStatus, UserDto } from '@nextshop/contracts';
-import type { Queryable } from '../../db.ts';
+import type { Queryable } from '../../data/db.ts';
 import { AppError, notFound } from '../../http/errors.ts';
-import type { UserDirectory } from '../../users.ts';
+import type { UserDirectory } from '../../clients/users.ts';
 
 type EntryRow = {
   id: string; kind: ModerationKind; action: 'create' | 'edit' | null; target_id: string; submitted_by: string;

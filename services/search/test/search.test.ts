@@ -5,9 +5,9 @@ import { PRODUCT_CHANGED, type SearchProductDto } from '@nextshop/contracts';
 import { isTransientError } from '@nextshop/platform/transient';
 import { buildApp } from '../src/app.ts';
 import { DEV_MEILI_KEY, loadConfig } from '../src/config.ts';
-import { normalizeVietnamese } from '../src/documents.ts';
-import { indexerHandlers, reindexAll, syncProducts, type CatalogSource } from '../src/indexer.ts';
-import { Meili } from '../src/meili.ts';
+import { normalizeVietnamese } from '../src/domain/documents.ts';
+import { indexerHandlers, reindexAll, syncProducts, type CatalogSource } from '../src/events/indexer.ts';
+import { Meili } from '../src/clients/meili.ts';
 
 // Meilisearch thật (npm run infra:up). Mỗi lần chạy một index riêng, xóa khi xong.
 const MEILI_URL = process.env.TEST_MEILI_URL ?? 'http://localhost:7700';

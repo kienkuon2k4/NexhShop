@@ -14,12 +14,12 @@ import {
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } from '@nextshop/platform/auth';
 import { createDb, ensureDatabase, withTransaction, type Db } from '@nextshop/platform/db';
 import { serviceUnavailable } from '@nextshop/platform/http';
-import type { AddressBook } from '../src/addresses.ts';
+import type { AddressBook } from '../src/clients/addresses.ts';
 import { buildApp } from '../src/app.ts';
 import { loadConfig, type Config } from '../src/config.ts';
-import { migrate } from '../src/db.ts';
-import { FlashGate } from '../src/flash-gate.ts';
-import { sagaHandlers } from '../src/saga.ts';
+import { migrate } from '../src/data/db.ts';
+import { FlashGate } from '../src/domain/flash-gate.ts';
+import { sagaHandlers } from '../src/events/saga.ts';
 import { createRedis } from '@nextshop/platform/redis';
 
 // Test chạy với Postgres thật (npm run infra:up) trên database riêng. Identity và kho (core) được thay bằng bản giả.

@@ -8,7 +8,7 @@ import type { UserDto, UserRole } from '@nextshop/contracts';
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } from '@nextshop/platform/auth';
 import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
-import { Storage } from '../src/storage.ts';
+import { Storage } from '../src/clients/storage.ts';
 
 // Kho S3 thật (npm run infra:up: SeaweedFS ở cổng 8333). Mỗi lần chạy một bucket riêng.
 const S3_ENDPOINT = process.env.TEST_S3_ENDPOINT ?? 'http://localhost:8333';

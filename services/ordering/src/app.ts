@@ -2,10 +2,10 @@ import { registerJwtAuthentication, remoteKeySet, type KeySet } from '@nextshop/
 import type { Db } from '@nextshop/platform/db';
 import { createServiceApp } from '@nextshop/platform/service';
 import { createInternalClient } from '@nextshop/platform/internal';
-import { httpAddressBook, type AddressBook } from './addresses.ts';
+import { httpAddressBook, type AddressBook } from './clients/addresses.ts';
 import type { Config } from './config.ts';
-import type { FlashGate } from './flash-gate.ts';
-import { orderingRoutes } from './routes.ts';
+import type { FlashGate } from './domain/flash-gate.ts';
+import { orderingRoutes } from './http/routes.ts';
 
 export type AppDeps = {
   config: Config;

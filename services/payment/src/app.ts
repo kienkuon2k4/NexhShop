@@ -7,10 +7,10 @@ import type { Db } from '@nextshop/platform/db';
 import { AppError } from '@nextshop/platform/http';
 import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
-import type { Provider } from './provider.ts';
-import * as repo from './repository.ts';
-import * as settlement from './settlement.ts';
-import { handleWebhook, signedWebhook, vietnamTime } from './webhook.ts';
+import type { Provider } from './clients/provider.ts';
+import * as repo from './data/repository.ts';
+import * as settlement from './domain/settlement.ts';
+import { handleWebhook, signedWebhook, vietnamTime } from './http/webhook.ts';
 
 export type AppDeps = {
   config: Config;
