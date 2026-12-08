@@ -4,6 +4,7 @@ import { createServiceApp } from '@nextshop/platform/service';
 import type { RedisClient } from '@nextshop/platform/redis';
 import type { Config } from './config.ts';
 import { googleRoutes } from './http/google.ts';
+import { passwordResetRoutes } from './http/password-reset.ts';
 import { internalRoutes, jwksRoutes } from './http/internal.ts';
 import { identityRoutes, registerAuthentication } from './http/routes.ts';
 import { LoginThrottle, SessionStore } from './data/sessions.ts';
@@ -41,6 +42,7 @@ export async function buildApp({ config, db, redis, fetch: fetchImpl = fetch }: 
 
   await app.register(async scope => identityRoutes(scope, identity));
   await app.register(async scope => googleRoutes(scope, { ...identity, redis, fetch: fetchImpl }));
+  await app.register(async scope => passwordResetRoutes(scope, { ...identity, redis, fetch: fetchImpl }));
   await app.register(async scope => jwksRoutes(scope, { tokens }));
   await app.register(async scope => internalRoutes(scope, {
     db, sessions: identity.sessions, tokens, internalApiKey: config.internalApiKey,

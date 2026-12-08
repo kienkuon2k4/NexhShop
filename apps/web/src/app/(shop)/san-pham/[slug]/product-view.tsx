@@ -22,6 +22,7 @@ export function ProductView({ params }: { params: Promise<{ slug: string }> }) {
         <ProductDetailView
           key={product.id}
           product={product}
+          catalog={shop.productsList}
           onAddToCart={shop.addToCart}
           onBuyNow={shop.buyNow}
           onBackToHome={() => router.push(routes.home())}

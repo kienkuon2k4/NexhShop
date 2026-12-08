@@ -45,3 +45,4 @@ next-env.d.ts
 **/.orders_data.json
 **/.products_data.json
 *.backup
+docker-compose.override.yml

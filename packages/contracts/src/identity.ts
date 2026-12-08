@@ -9,9 +9,11 @@ const displayName = z.string().trim().min(2, 'Họ tên tối thiểu 2 ký tự
 
 export const PASSWORD_MIN_LENGTH = 8;
 
+const newPassword = z.string().min(PASSWORD_MIN_LENGTH, `Mật khẩu tối thiểu ${PASSWORD_MIN_LENGTH} ký tự.`).max(200);
+
 export const registerRequestSchema = z.object({
   email,
-  password: z.string().min(PASSWORD_MIN_LENGTH, `Mật khẩu tối thiểu ${PASSWORD_MIN_LENGTH} ký tự.`).max(200),
+  password: newPassword,
   name: displayName.optional(),
 });
 export type RegisterRequest = z.infer<typeof registerRequestSchema>;
@@ -19,8 +21,33 @@ export type RegisterRequest = z.infer<typeof registerRequestSchema>;
 export const loginRequestSchema = z.object({
   email,
   password: z.string().min(1).max(200),
+  /** "Ghi nhớ đăng nhập": mặc định có. false thì phiên mất khi đóng trình duyệt. */
+  remember: z.boolean().default(true),
 });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
+
+/** Quên mật khẩu: gửi link đặt lại tới email (trả lời như nhau dù email có tài khoản hay không). */
+export const forgotPasswordRequestSchema = z.object({ email });
+export type ForgotPasswordRequest = z.infer<typeof forgotPasswordRequestSchema>;
+
+/** Token trong link đặt lại mật khẩu: 32 byte ngẫu nhiên, base64url. */
+export const PASSWORD_RESET_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+export const resetPasswordRequestSchema = z.object({
+  token: z.string().regex(PASSWORD_RESET_TOKEN_PATTERN, 'Liên kết đặt lại mật khẩu không hợp lệ.'),
+  password: newPassword,
+});
+export type ResetPasswordRequest = z.infer<typeof resetPasswordRequestSchema>;
+
+/** Đổi mật khẩu khi đang đăng nhập: phải nhập đúng mật khẩu hiện tại. */
+export const changePasswordRequestSchema = z.object({
+  currentPassword: z.string().min(1, 'Vui lòng nhập mật khẩu hiện tại.').max(200),
+  newPassword,
+}).refine(input => input.currentPassword !== input.newPassword, {
+  message: 'Mật khẩu mới phải khác mật khẩu hiện tại.',
+  path: ['newPassword'],
+});
+export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
 
 /** Người dùng như API trả về. Không bao giờ chứa mật khẩu hay hash. */
 export const userSchema = z.object({

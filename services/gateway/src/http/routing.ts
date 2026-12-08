@@ -23,6 +23,7 @@ const ROUTES: Rule[] = [
   { service: 'identity', prefix: '/auth' },
   { service: 'identity', exact: '/me' },
   { service: 'identity', prefix: '/me/addresses' },
+  { service: 'identity', exact: '/me/password' },
   { service: 'identity', prefix: '/.well-known' },
   { service: 'ordering', prefix: '/orders' },
   { service: 'ordering', prefix: '/me/orders' },
@@ -37,6 +38,7 @@ const ROUTES: Rule[] = [
   { service: 'payment', prefix: '/seller/payouts' },
   { service: 'payment', prefix: '/admin/payouts' },
   { service: 'notification', prefix: '/notifications' },
+  { service: 'notification', prefix: '/newsletter' },
   { service: 'chat', prefix: '/support' },
   { service: 'chat', prefix: '/admin/support' },
 ];
@@ -54,6 +56,6 @@ export function serviceFor(path: string): ServiceName {
 /** API nội bộ giữa các service: không bao giờ mở ra ngoài qua gateway. */
 export const isInternalPath = (path: string) => path === '/internal' || path.startsWith('/internal/');
 
-/** Request đăng nhập/đăng ký/xác minh OTP: giới hạn tần suất chặt hơn để chống dò mật khẩu. */
+/** Request đăng nhập/đăng ký/xác minh OTP và các request gửi email: giới hạn tần suất chặt hơn để chống dò mật khẩu. */
 export const isCredentialRequest = (method: string, path: string) =>
-  method === 'POST' && ['/auth/login', '/auth/register', '/auth/google/verify'].includes(path);
+  method === 'POST' && ['/auth/login', '/auth/register', '/auth/google/verify', '/auth/password/forgot', '/auth/password/reset', '/me/password', '/newsletter/subscribe'].includes(path);

@@ -11,6 +11,7 @@ import { useMarketplace } from '@/components/marketplace/MarketplaceContext';
 import { StoreFrame } from '@/components/marketplace/StoreFrame';
 import { routes } from '@/components/marketplace/routes';
 import { useProductSearch } from '@/lib/use-product-search';
+import { filterByCategory } from '@/utils/catalog-filter';
 
 export function HomeView() {
   const router = useRouter();
@@ -23,7 +24,7 @@ export function HomeView() {
   const { results: searchResults } = useProductSearch(shop.productsList, searchQuery);
   const filteredProducts = useMemo(() => {
     const list = searchQuery.trim() ? searchResults : shop.productsList;
-    return selectedCategory === 'all' ? list : list.filter(p => p.category === selectedCategory);
+    return filterByCategory(list, selectedCategory);
   }, [shop.productsList, searchResults, selectedCategory, searchQuery]);
 
   return (
@@ -55,7 +56,7 @@ export function HomeView() {
         ) : (
           <>
             <HeroBanner
-              onExploreDeals={() => shop.openProduct('noi-chien-khong-dau-philips-6-5l')}
+              onExploreDeals={() => shop.selectCategory('flash')}
               onSelectCategory={shop.selectCategory}
             />
             <CardQuad onSelectProduct={shop.openProduct} onSelectCategory={shop.selectCategory} />

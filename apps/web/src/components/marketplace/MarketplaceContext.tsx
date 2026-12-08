@@ -1,18 +1,22 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   effectiveUnitPrice, type ModerationEntryDto, type ProductDto, type ReviewDto, type ReviewSummaryDto,
 } from '@nextshop/contracts';
 import { BecomeSellerModal } from '@/components/auth/BecomeSellerModal';
+import { CartToast, type CartToastState } from '@/components/cart/CartToast';
 import { LoginModal } from '@/components/auth/LoginModal';
 import type { ModerationEntry } from '@/components/admin/ModerationPanel';
 import { useAuth } from '@/context/AuthContext';
 import { MOCK_PRODUCTS } from '@/data/mockData';
 import { coreApi, toUiProduct } from '@/lib/core-api';
 import { useCoreResource } from '@/lib/use-core-resource';
-import type { CartItem, Product, ProductReview, UserRole } from '@/types';
+import type { Product, ProductReview, UserRole } from '@/types';
+import {
+  addLine, getCartSnapshot, getServerCartSnapshot, removeLine, resolveCart, setLineQuantity, subscribeCart, writeCart,
+} from '@/utils/cart-storage';
 import { toModerationEntry, type SubmissionResult } from '@/utils/moderation';
 import { routes, type BuyerTab } from './routes';
 
@@ -228,35 +232,27 @@ function useMarketplaceState() {
     }
   };
 
-  // ---- Giỏ hàng (trong bộ nhớ, giữ nguyên khi chuyển trang trong layout) ----
-  const [cartItems, setCartItems] = useState<CartItem[]>([
-    { product: MOCK_PRODUCTS[0], quantity: 1, selectedVariant: 'Bản Tiêu Chuẩn 6.5L' },
-    { product: MOCK_PRODUCTS[12], quantity: 1, selectedVariant: 'Size 41 (26cm)' },
-  ]);
-  // Giỏ hàng luôn dùng giá và tồn kho mới nhất của danh mục.
-  const liveCartItems = useMemo(() => cartItems.map(item => ({
-    ...item,
-    product: productsList.find(product => product.id === item.product.id) ?? item.product,
-  })), [cartItems, productsList]);
+  // ---- Giỏ hàng: lưu trong localStorage (giữ qua tải lại trang, đồng bộ giữa các tab) ----
+  // Chỉ lưu id + số lượng; giá và tồn kho luôn lấy từ danh mục mới nhất.
+  const cartLines = useSyncExternalStore(subscribeCart, getCartSnapshot, getServerCartSnapshot);
+  const liveCartItems = useMemo(() => resolveCart(cartLines, productsList), [cartLines, productsList]);
   const cartCount = liveCartItems.reduce((acc, item) => acc + item.quantity, 0);
   const cartTotal = liveCartItems.reduce((acc, item) => acc + effectiveUnitPrice(item.product) * item.quantity, 0);
 
+  const [cartToast, setCartToast] = useState<CartToastState | null>(null);
+  const dismissCartToast = useCallback(() => setCartToast(null), []);
   const addToCart = (product: Product, quantity: number = 1) => {
-    setCartItems(prev => prev.some(item => item.product.id === product.id)
-      ? prev.map(item => item.product.id === product.id ? { ...item, quantity: item.quantity + quantity } : item)
-      : [...prev, { product, quantity }]);
-    alert(`Đã thêm "${product.title.slice(0, 30)}..." vào giỏ hàng!`);
+    writeCart(lines => addLine(lines, product.id, quantity));
+    // Thêm liên tiếp (vd. cả bộ mua kèm) thì gộp vào một thông báo.
+    setCartToast(prev => ({ key: Date.now(), title: product.title, lines: (prev?.lines ?? 0) + 1 }));
   };
-  const updateCartQuantity = (productId: string, quantity: number) =>
-    setCartItems(prev => prev.map(item => item.product.id === productId ? { ...item, quantity } : item));
-  const removeFromCart = (productId: string) => setCartItems(prev => prev.filter(item => item.product.id !== productId));
-  const clearCart = () => setCartItems([]);
+  const updateCartQuantity = (productId: string, quantity: number) => writeCart(lines => setLineQuantity(lines, productId, quantity));
+  const removeFromCart = (productId: string) => writeCart(lines => removeLine(lines, productId));
+  const clearCart = () => writeCart(() => []);
 
   // ---- Điều hướng ----
   const openProduct = (slug: string) => router.push(routes.product(slug));
   const selectCategory = (cat: string) => {
-    // "Flash sale" trên menu mở thẳng sản phẩm đang giảm giá.
-    if (cat === 'flash') return openProduct('noi-chien-khong-dau-philips-6-5l');
     // Đang ở trang chủ thì giữ từ khóa tìm kiếm, chỉ đổi ngành hàng.
     const q = window.location.pathname === '/' ? new URLSearchParams(window.location.search).get('q') ?? undefined : undefined;
     router.push(routes.home({ cat, q }));
@@ -290,6 +286,7 @@ function useMarketplaceState() {
 
   const modals = (
     <>
+      <CartToast toast={cartToast} onDismiss={dismissCartToast} />
       <LoginModal
         isOpen={isLoginModalOpen}
         onClose={() => setIsLoginModalOpen(false)}

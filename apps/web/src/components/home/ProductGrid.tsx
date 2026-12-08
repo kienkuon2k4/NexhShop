@@ -39,6 +39,7 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
 
   const categories = [
     { id: 'all', label: 'Tất Cả Sản Phẩm' },
+    { id: 'flash', label: '⚡ Flash Sale' },
     { id: 'giadung', label: '🍳 Gia Dụng & Bếp' },
     { id: 'thoitrang', label: '👗 Thời Trang & Sneaker' },
     { id: 'dientu', label: '📱 Điện Tử & Thiết Bị Số' },
@@ -112,7 +113,9 @@ export const ProductGrid: React.FC<ProductGridProps> = ({
           <Package className="w-10 h-10 text-slate-300 mx-auto" />
           <p className="font-bold text-slate-700 text-sm">Không tìm thấy sản phẩm nào phù hợp</p>
           <p className="text-xs text-slate-500 max-w-sm mx-auto">
-            Vui lòng thử tìm kiếm với từ khóa khác hoặc xóa bộ lọc danh mục để xem toàn bộ sản phẩm.
+            {selectedCategory === 'flash'
+              ? 'Hiện chưa có chương trình flash sale nào đang diễn ra. Quay lại sau nhé!'
+              : 'Vui lòng thử tìm kiếm với từ khóa khác hoặc xóa bộ lọc danh mục để xem toàn bộ sản phẩm.'}
           </p>
         </div>
       ) : (

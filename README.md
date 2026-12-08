@@ -68,16 +68,20 @@ Các trang của web (`apps/web/src/app`):
 
 | Đường dẫn | Trang |
 |---|---|
-| `/` (`?q=` từ khóa, `?cat=` ngành hàng) | Trang chủ, tìm kiếm |
+| `/` (`?q=` từ khóa, `?cat=` ngành hàng hoặc `flash` cho sản phẩm đang flash sale) | Trang chủ, tìm kiếm |
 | `/san-pham/<slug>` | Chi tiết sản phẩm, đánh giá |
 | `/gio-hang` | Giỏ hàng và đặt hàng |
 | `/tai-khoan` (`?tab=orders\|addresses\|profile\|settings`) | Đơn mua, sổ địa chỉ, hồ sơ (cần đăng nhập) |
 | `/kenh-nguoi-ban` (`?tab=`, `?subtab=`) | Kênh người bán (tài khoản SELLER) |
 | `/quan-tri` (`?tab=`) | Cổng quản trị (tài khoản ADMIN) |
 | `/xac-minh-google` | Nhập mã OTP khi đăng nhập Google |
+| `/quen-mat-khau` | Nhận link đặt lại mật khẩu qua email |
+| `/dat-lai-mat-khau#token=...` | Đặt mật khẩu mới từ link trong email |
+| `/nhan-tin#confirm=...`, `/nhan-tin#unsubscribe=...` | Xác nhận / hủy đăng ký nhận tin từ link trong email |
 
-Các trang mua sắm nằm trong route group `(shop)`, layout chung giữ danh mục, giỏ hàng và các modal nên chuyển trang
-không mất giỏ hàng. Link cũ dạng `/?view=...` được chuyển hướng sang trang mới (`redirects` trong `next.config.ts`).
+Các trang mua sắm nằm trong route group `(shop)`, layout chung giữ danh mục và các modal. Giỏ hàng lưu trong
+`localStorage` của trình duyệt (`nextshop:cart:v1`, chỉ id sản phẩm và số lượng; giá luôn lấy từ danh mục mới nhất),
+nên không mất khi tải lại trang và đồng bộ giữa các tab. Link cũ dạng `/?view=...` được chuyển hướng sang trang mới (`redirects` trong `next.config.ts`).
 Giao diện quản lý RabbitMQ: http://localhost:15672 (mặc định `nextshop` / `nextshop`).
 
 Chạy toàn bộ trong container:
@@ -113,8 +117,8 @@ core     ── product.changed ────────────────
   (`POST /internal/session-token` của identity, nhớ tạm 15 giây), gắn `Authorization: Bearer` và bỏ cookie.
   Request tới identity giữ nguyên cookie. Header `Authorization`, `x-internal-key`, `X-Forwarded-*` do client gửi
   bị bỏ; `/internal/*` luôn trả 404. Service không trả lời thì gateway trả 503 kèm thông báo tiếng Việt.
-  Giới hạn tần suất theo IP trong Redis (`RATE_LIMIT_PER_MINUTE`, riêng đăng nhập/đăng ký/OTP
-  `AUTH_RATE_LIMIT_PER_MINUTE`). `GET /health` báo trạng thái từng service.
+  Giới hạn tần suất theo IP trong Redis (`RATE_LIMIT_PER_MINUTE`, riêng đăng nhập/đăng ký/OTP/quên,
+  đặt lại và đổi mật khẩu `AUTH_RATE_LIMIT_PER_MINUTE`). `GET /health` báo trạng thái từng service.
   IP client lấy từ `X-Forwarded-For`; Next.js giữ nguyên header này nếu client tự gửi, nên khi mở web ra internet
   phải đặt reverse proxy ghi đè/nối header trước web. Khóa đăng nhập ở identity còn có trần 20 lần sai theo email
   ở mọi IP, nên IP giả không giúp dò mật khẩu.
@@ -378,11 +382,14 @@ Service identity:
 | Endpoint | Mô tả |
 |---|---|
 | `POST /auth/register` | Tạo tài khoản người mua và đăng nhập (mật khẩu tối thiểu 8 ký tự) |
-| `POST /auth/login` | Đăng nhập; khóa 15 phút sau 5 lần sai từ một IP hoặc 20 lần sai từ mọi IP |
+| `POST /auth/login` | Đăng nhập; khóa 15 phút sau 5 lần sai từ một IP hoặc 20 lần sai từ mọi IP. `remember: false` (bỏ chọn "Ghi nhớ đăng nhập"): cookie mất khi đóng trình duyệt, phiên server hết hạn sau 12 giờ không dùng |
 | `POST /auth/logout` | Hủy phiên phía server |
 | `GET /auth/me` | Người dùng hiện tại |
 | `GET /auth/google/start`, `/callback`, `/challenge`, `POST /auth/google/verify` | Đăng nhập Google + OTP qua email |
+| `POST /auth/password/forgot` | Gửi link đặt lại mật khẩu (hạn 30 phút, một lần dùng) tới email; trả 202 như nhau dù email có tài khoản hay không; mỗi email 1 lần/phút |
+| `POST /auth/password/reset` | Đặt mật khẩu mới bằng token trong link; thu hồi mọi phiên cũ, gỡ khóa đăng nhập sai, đăng nhập bằng phiên mới |
 | `PATCH /me` | Sửa tên, số điện thoại |
+| `POST /me/password` | Đổi mật khẩu (cần mật khẩu hiện tại; sai tính vào khóa đăng nhập); đăng xuất thiết bị khác. Tài khoản Google chưa có mật khẩu trả 409 `PASSWORD_NOT_SET` |
 | `GET/POST /me/addresses`, `PUT/DELETE /me/addresses/:id`, `POST /me/addresses/:id/default` | Sổ địa chỉ |
 
 Service ordering:
@@ -412,6 +419,8 @@ Service core:
 | `GET /admin/payouts`, `POST /admin/payouts`, `POST /admin/payouts/:id/paid`, `.../cancel` | Số dư các shop, lập lệnh chi, ghi đã chuyển khoản, hủy lệnh |
 | `GET /notifications?before=&limit=`, `POST /notifications/read` | Thông báo của tôi và số chưa đọc; đánh dấu đã đọc (theo `ids` hoặc tất cả) |
 | `GET /notifications/stream` | Luồng thông báo thời gian thực (SSE; `Last-Event-ID` hoặc `?after=` để nhận bù) |
+| `POST /newsletter/subscribe` | Đăng ký nhận tin (không cần tài khoản): gửi email xác nhận, trả 202 như nhau dù email đã đăng ký hay chưa; mỗi email 1 lần/phút |
+| `POST /newsletter/confirm`, `POST /newsletter/unsubscribe` | Xác nhận (link hạn 24 giờ, dùng một lần) / hủy nhận tin bằng token trong link của email |
 | `GET /search?q=&category=&minPrice=&maxPrice=&sort=&limit=&offset=` | Tìm sản phẩm (service search): `ids` theo thứ tự liên quan, `total`, số kết quả theo ngành hàng; `sort`: `relevance`, `price_asc`, `price_desc`, `rating` |
 | `PUT/DELETE /catalog/products/:id` | Người bán tạo, sửa, xóa sản phẩm của mình; quản trị viên duyệt nội dung và flash sale |
 | `GET /catalog/products/:id/versions` | Lịch sử phiên bản và kết quả kiểm duyệt AI (người bán: sản phẩm của mình) |
@@ -508,6 +517,30 @@ Khi chưa cấu hình `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` và không chạ
 vào một tài khoản demo cố định (`khachhang.google@gmail.com`); chưa cấu hình `RESEND_API_KEY` thì mã OTP hiện
 ngay trên trang xác minh. Production thiếu cấu hình thì nút Google báo chưa cấu hình. Khi triển khai qua HTTPS,
 đặt `GOOGLE_AUTH_ORIGIN` thành origin công khai và đăng ký URI callback tương ứng trong Google.
+
+### Quên và đổi mật khẩu
+
+**Đăng nhập → Quên mật khẩu?** mở `/quen-mat-khau`. Identity gửi qua Resend (cùng `RESEND_API_KEY`/`OTP_FROM_EMAIL`
+với OTP) link `<GOOGLE_AUTH_ORIGIN>/dat-lai-mat-khau#token=...`. Token 32 byte ngẫu nhiên, Redis chỉ lưu hash,
+hạn 30 phút, dùng một lần; yêu cầu link mới làm link cũ hết hiệu lực. Token nằm sau dấu `#` nên không đi qua
+server web, log hay header Referer. Đặt lại xong thì mọi phiên cũ bị thu hồi (kẻ đã chiếm phiên cũng bị đăng
+xuất), khóa đăng nhập sai của email được gỡ, và người dùng được đăng nhập luôn. Tài khoản tạo qua Google cũng
+dùng cách này để tạo mật khẩu.
+
+Chưa cấu hình `RESEND_API_KEY` và không phải production: response trả thêm `devResetUrl`, trang hiện link để
+bấm thử. Production thiếu cấu hình email thì trả 503. Ở chế độ thử của Resend (`onboarding@resend.dev`), email
+chỉ gửi được tới chính email của tài khoản Resend.
+
+Đang đăng nhập thì đổi mật khẩu ở **Tài khoản → Thiết lập → Hồ sơ** (`POST /me/password`).
+
+### Đăng ký nhận tin
+
+Form ở chân trang gọi `POST /newsletter/subscribe` của service notification (bảng
+`notification.newsletter_subscribers`). Đăng ký theo kiểu double opt-in: email ở trạng thái `PENDING` cho tới khi
+người nhận bấm link xác nhận trong email, chỉ `SUBSCRIBED` mới được gửi bản tin. Mỗi email đều có link hủy
+(`UNSUBSCRIBED`), đăng ký lại phải xác nhận lại. Trang `/nhan-tin` chỉ gửi yêu cầu khi người dùng bấm nút, nên
+trình quét link của hộp thư không tự xác nhận hay hủy thay. Email gửi bằng `RESEND_API_KEY`/`EMAIL_FROM` của
+notification; chưa cấu hình và không phải production thì response trả `devConfirmUrl` để thử.
 
 ### Kiểm duyệt nội dung
 

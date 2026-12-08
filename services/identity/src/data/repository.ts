@@ -194,6 +194,17 @@ export async function deleteAddress(db: Db, userId: string, id: string) {
   return listAddresses(db, userId);
 }
 
+/** Đặt mật khẩu mới (đã băm). Tài khoản tạo qua Google chưa có mật khẩu cũng đặt được, từ đó đăng nhập được bằng email. */
+export async function findPasswordHash(db: Queryable, userId: string): Promise<string | null> {
+  const { rows } = await db.query<{ password_hash: string }>(`SELECT password_hash FROM identity.users WHERE id = $1`, [userId]);
+  return rows[0]?.password_hash ?? null;
+}
+
+export async function setPasswordHash(db: Queryable, userId: string, passwordHash: string) {
+  const result = await db.query(`UPDATE identity.users SET password_hash = $2, updated_at = now() WHERE id = $1`, [userId, passwordHash]);
+  return (result.rowCount ?? 0) > 0;
+}
+
 /** password_hash của tài khoản tạo qua Google: không phải định dạng scrypt nên không mật khẩu nào khớp. */
 export const NO_PASSWORD = '!no-password';
 

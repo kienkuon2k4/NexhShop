@@ -29,8 +29,8 @@ export async function internalRoutes(app: FastifyInstance, { db, sessions, token
   // Gateway đổi cookie phiên của trình duyệt lấy token ngắn hạn. Mỗi lần đổi cũng gia hạn phiên.
   app.post('/internal/session-token', async request => {
     const { sessionToken } = sessionTokenSchema.parse(request.body);
-    const userId = await sessions.resolve(sessionToken);
-    const user = userId ? await repo.findUserById(db, userId) : null;
+    const session = await sessions.resolve(sessionToken);
+    const user = session ? await repo.findUserById(db, session.userId) : null;
     if (!user) throw unauthorized();
     return { token: await tokens.sign(user), expiresIn: tokens.expiresInSeconds };
   });

@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React from 'react';
+import { NewsletterForm } from './NewsletterForm';
 import { 
   Truck, 
   ShieldCheck, 
@@ -12,18 +13,6 @@ import {
 } from 'lucide-react';
 
 export const Footer: React.FC = () => {
-  const [email, setEmail] = useState('');
-  const [subscribed, setSubscribed] = useState(false);
-
-  const handleSubscribe = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (email) {
-      setSubscribed(true);
-      setTimeout(() => setSubscribed(false), 4000);
-      setEmail('');
-    }
-  };
-
   const scrollToTop = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -101,27 +90,7 @@ export const Footer: React.FC = () => {
             Đại siêu thị mua sắm trực tuyến đa ngành hàng: Gia dụng thông minh, Thời trang xu hướng và Thiết bị điện tử chính hãng. Giao hàng hỏa tốc trong 2 giờ.
           </p>
 
-          <form onSubmit={handleSubscribe} className="space-y-2 pt-2">
-            <span className="font-bold text-white text-xs block">Đăng ký nhận mã giảm giá đến 100K:</span>
-            <div className="flex items-center rounded-xl bg-slate-900 border border-slate-700 p-1 focus-within:border-amber-400">
-              <input 
-                type="email" 
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                required
-                placeholder="Nhập email của bạn..." 
-                className="bg-transparent px-3 py-1.5 text-xs text-white outline-none flex-1 placeholder:text-slate-500" 
-              />
-              <button type="submit" className="bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold px-4 py-1.5 rounded-lg text-xs transition">
-                Đăng Ký
-              </button>
-            </div>
-            {subscribed && (
-              <p className="text-emerald-400 text-[11px] flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Đã đăng ký thành công! Mã giảm giá đã gửi tới hộp thư của bạn.
-              </p>
-            )}
-          </form>
+          <NewsletterForm />
         </div>
 
         {/* Cột 2: Hỗ Trợ Khách Hàng */}

@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { AppError } from '@nextshop/platform/http';
 import type { RedisClient } from '@nextshop/platform/redis';
+import { resendMailer } from '../clients/mailer.ts';
 import { findOrCreateGoogleUser } from '../data/repository.ts';
 import { startSession, type IdentityDeps } from './routes.ts';
 
@@ -48,24 +49,15 @@ export async function googleRoutes(app: FastifyInstance, deps: GoogleDeps) {
   const toVerifyPage = (reply: FastifyReply, status: string) =>
     reply.header('Cache-Control', 'no-store').redirect(`${origin}/xac-minh-google?status=${status}`);
 
+  const mailer = config.otpEmail ? resendMailer({ ...config.otpEmail, fetch: deps.fetch }) : null;
+
   async function sendCode(email: string, code: string) {
-    if (!config.otpEmail) return echoCode;
-    try {
-      const response = await deps.fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${config.otpEmail.apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          from: config.otpEmail.from,
-          to: [email],
-          subject: 'Mã xác minh đăng nhập NextShop',
-          text: `Mã xác minh NextShop của bạn là ${code}. Mã có hiệu lực trong 5 phút. Nếu bạn không yêu cầu đăng nhập, hãy bỏ qua email này.`,
-        }),
-        signal: AbortSignal.timeout(8_000),
-      });
-      return response.ok;
-    } catch {
-      return false;
-    }
+    if (!mailer) return echoCode;
+    return mailer({
+      to: email,
+      subject: 'Mã xác minh đăng nhập NextShop',
+      text: `Mã xác minh NextShop của bạn là ${code}. Mã có hiệu lực trong 5 phút. Nếu bạn không yêu cầu đăng nhập, hãy bỏ qua email này.`,
+    });
   }
 
   /** Tạo mã OTP cho định danh đã xác minh, gửi email, rồi chuyển sang trang nhập mã. */

@@ -26,12 +26,13 @@ const listener = new PgListener({
   databaseUrl: config.databaseUrl, channel: CHANNEL,
   log: { info: message => console.log(message), warn: (obj, message) => console.warn(message, obj) },
 }).start();
-const app = await buildApp({ config, db, listener });
+const sender = config.resendApiKey ? resendSender(config.resendApiKey) : null;
+const app = await buildApp({ config, db, listener, newsletterSender: sender });
 const broker = new Broker(config.rabbitmqUrl, app.log).start();
 await new EventConsumer({ db, broker, queue: 'notification', handlers: notificationHandlers(config.webUrl), log: app.log }).start();
 const emails = startEmailLoop({
   db,
-  sender: config.resendApiKey ? resendSender(config.resendApiKey) : null,
+  sender,
   identity: createInternalClient({ name: 'tài khoản', baseUrl: config.identityUrl, key: config.internalApiKey }),
   from: config.emailFrom,
   log: app.log,

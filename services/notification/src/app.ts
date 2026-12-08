@@ -7,6 +7,8 @@ import { eventStreams } from '@nextshop/platform/sse';
 import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
 import * as repo from './data/repository.ts';
+import type { EmailSender } from './domain/email.ts';
+import { newsletterRoutes } from './http/newsletter.ts';
 
 export type AppDeps = {
   config: Config;
@@ -17,6 +19,8 @@ export type AppDeps = {
   keySet?: KeySet;
   /** Nhịp giữ kết nối SSE (phải ngắn hơn thời gian chờ của gateway và proxy). */
   heartbeatMs?: number;
+  /** Gửi email xác nhận nhận tin ngay trong request (null: chưa cấu hình nhà cung cấp email). */
+  newsletterSender?: EmailSender | null;
 };
 
 const listQuery = z.object({
@@ -39,7 +43,7 @@ function cursorOf(request: FastifyRequest) {
  * SSE thay vì WebSocket: một chiều server → trình duyệt là đủ, đi qua gateway/Next như HTTP thường, EventSource tự
  * nối lại và gửi Last-Event-ID để nhận bù.
  */
-export async function buildApp({ config, db, listener, keySet, heartbeatMs }: AppDeps) {
+export async function buildApp({ config, db, listener, keySet, heartbeatMs, newsletterSender = null }: AppDeps) {
   const app = createServiceApp({ name: 'notification', env: config.env, logLevel: config.logLevel, bodyLimit: 16 * 1024 });
   registerJwtAuthentication(app, keySet ?? remoteKeySet(`${config.identityUrl}/.well-known/jwks.json`));
   const openStream = eventStreams(app, { heartbeatMs });
@@ -50,6 +54,8 @@ export async function buildApp({ config, db, listener, keySet, heartbeatMs }: Ap
       status: ok ? 'ok' : 'degraded', postgres: ok ? 'up' : 'down', listen: listener.listening ? 'up' : 'down', streams: listener.connections,
     });
   });
+
+  await newsletterRoutes(app, { config, db, sender: newsletterSender });
 
   app.get('/notifications', async request => {
     const user = requireUser(request);

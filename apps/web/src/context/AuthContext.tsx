@@ -12,7 +12,7 @@ interface AuthContextType {
   currentUser: User | null;
   isAuthLoaded: boolean;
   /** Ném CoreApiError (message hiển thị được) khi sai thông tin hoặc lỗi mạng. */
-  login: (email: string, password: string) => Promise<User>;
+  login: (email: string, password: string, remember?: boolean) => Promise<User>;
   register: (email: string, password: string, name?: string) => Promise<User>;
   logout: () => Promise<void>;
   /** Hồ sơ mở shop: của chính mình (người mua) hoặc toàn sàn (quản trị viên). */
@@ -281,8 +281,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     applyServerAddresses(list);
   };
 
-  const login = async (email: string, password: string): Promise<User> => {
-    const { user } = await coreApi<{ user: UserDto }>('/auth/login', { method: 'POST', body: { email, password } });
+  const login = async (email: string, password: string, remember = true): Promise<User> => {
+    const { user } = await coreApi<{ user: UserDto }>('/auth/login', { method: 'POST', body: { email, password, remember } });
     authChanged.current = true;
     const uiUser = await loadUiUser(user);
     setCurrentUser(uiUser);

@@ -25,11 +25,13 @@ import { useCoreResource } from '@/lib/use-core-resource';
 import { toUiReview } from '@/utils/moderation';
 import type { ReviewDto } from '@nextshop/contracts';
 import { BuyBox } from './BuyBox';
-import { FREQUENTLY_BOUGHT_TOGETHER } from '@/data/mockData';
+import { CompanionsPanel } from './CompanionsPanel';
 import { formatVND } from '@/utils/format';
 
 interface ProductDetailViewProps {
   product: Product;
+  /** Danh mục để gợi ý sản phẩm mua kèm. */
+  catalog?: Product[];
   onAddToCart: (product: Product, quantity?: number) => void;
   onBuyNow: (product: Product, quantity?: number) => void;
   onBackToHome: () => void;
@@ -38,6 +40,7 @@ interface ProductDetailViewProps {
 
 export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   product,
+  catalog = [],
   onAddToCart,
   onBuyNow,
   onBackToHome,
@@ -81,8 +84,6 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   const regularPrice = product.variants?.options[selectedVariantIndex]?.price || product.price;
   const isFlashActive = !!(product.isFlashSale && product.flashSalePrice);
   const selectedPrice = isFlashActive ? (product.flashSalePrice as number) : regularPrice;
-
-  const comboData = FREQUENTLY_BOUGHT_TOGETHER[0];
 
   return (
     <div className="space-y-6 text-xs">
@@ -620,47 +621,8 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
         {/* Cột phải: Frequently bought together combo & Top Deals */}
         <div className="lg:col-span-4 space-y-6">
           
-          {/* Frequently Bought Together (Upsell Combo) */}
-          {comboData && (
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">
-              <h3 className="font-bold text-slate-900">
-                Thường được mua cùng nhau (Combo tiết kiệm)
-              </h3>
-              
-              <div className="space-y-3">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={comboData.complementary[0].image} alt="combo" className="w-14 h-14 rounded-lg object-cover" />
-                  <div className="flex-1">
-                    <div className="font-bold text-slate-900 truncate">{comboData.complementary[0].title}</div>
-                    <div className="text-rose-700 font-bold mt-0.5">{formatVND(comboData.complementary[0].price)}</div>
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-3">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={comboData.complementary[1].image} alt="combo" className="w-14 h-14 rounded-lg object-cover" />
-                  <div className="flex-1">
-                    <div className="font-bold text-slate-900 truncate">{comboData.complementary[1].title}</div>
-                    <div className="text-rose-700 font-bold mt-0.5">{formatVND(comboData.complementary[1].price)}</div>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
-                  <div>
-                    <span className="text-slate-400 block text-[10px]">Tiết kiệm {formatVND(comboData.savings)}:</span>
-                    <strong className="text-rose-700 text-base">{formatVND(comboData.comboPrice)}</strong>
-                  </div>
-                  <button
-                    onClick={() => onAddToCart(product)}
-                    className="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black cursor-pointer shadow-xs transition"
-                  >
-                    Mua cả combo
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* Thường được mua cùng: gợi ý từ danh mục thật */}
+          <CompanionsPanel product={product} catalog={catalog} onAddToCart={onAddToCart} />
 
           {/* Gian hàng chính hãng Badge */}
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-3">

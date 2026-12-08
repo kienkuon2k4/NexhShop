@@ -1339,27 +1339,3 @@ export const MOCK_PRODUCTS: Product[] = RAW_MOCK_PRODUCTS.map(p => {
     shopName: p.shopName || 'Gia Dụng Thông Minh Việt'
   };
 });
-
-export const FREQUENTLY_BOUGHT_TOGETHER = [
-  {
-    product: MOCK_PRODUCTS[0], // Philips Airfryer
-    complementary: [
-      {
-        id: 'comp-01',
-        title: 'Bộ Khay Nướng Silicon Chống Dính Tái Sử Dụng Cho Nồi Chiên Không Dầu',
-        price: 250000,
-        originalPrice: 380000,
-        image: 'https://images.unsplash.com/photo-1590794056226-79ef3a8147e1?auto=format&fit=crop&w=400&q=80'
-      },
-      {
-        id: 'comp-02',
-        title: 'Bình Xịt Dầu Ăn Thủy Tinh Cao Cấp Phun Sương Tiết Kiệm 200ml',
-        price: 120000,
-        originalPrice: 180000,
-        image: 'https://images.unsplash.com/photo-1602143407151-7111542de6e8?auto=format&fit=crop&w=400&q=80'
-      }
-    ],
-    comboPrice: 2150000,
-    savings: 420000
-  }
-];

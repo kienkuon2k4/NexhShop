@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { 
   X, 
   Lock, 
@@ -108,7 +109,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       }
 
       // 2. Đăng nhập: quyền do server quyết định
-      const user = await login(email, passwordInput);
+      const user = await login(email, passwordInput, rememberMe);
       const roleLabels: Record<UserRole, string> = {
         ADMIN: '🛡️ Quản Trị Viên Toàn Sàn (Super Admin)',
         SELLER: '🏪 Chủ Gian Hàng (Seller Central)',
@@ -223,13 +224,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             <div className="flex items-center justify-between mb-1">
               <label className="font-bold text-slate-700">Mật khẩu *</label>
               {!isRegisterMode && (
-                <button 
-                  type="button" 
-                  onClick={() => alert('Vui lòng liên hệ Quản Trị Viên qua Hotline 1900 8888 để được cấp lại mật khẩu.')}
+                <Link
+                  href="/quen-mat-khau"
+                  onClick={onClose}
                   className="text-[11px] text-amber-600 hover:underline font-semibold cursor-pointer"
                 >
                   Quên mật khẩu?
-                </button>
+                </Link>
               )}
             </div>
             <div className="relative">

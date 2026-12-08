@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
   addressInputSchema,
+  changePasswordRequestSchema,
   loginRequestSchema,
   registerRequestSchema,
   updateProfileRequestSchema,
@@ -16,6 +17,7 @@ import { LoginThrottle, SESSION_COOKIE, SessionStore } from '../data/sessions.ts
 declare module 'fastify' {
   interface FastifyRequest {
     sessionToken: string | null;
+    sessionPersistent: boolean;
   }
 }
 
@@ -33,25 +35,35 @@ export type IdentityDeps = {
 export function registerAuthentication(app: FastifyInstance, { db, sessions }: IdentityDeps) {
   app.decorateRequest('user', null);
   app.decorateRequest('sessionToken', null);
+  app.decorateRequest('sessionPersistent', true);
   app.addHook('onRequest', async request => {
     const token = request.cookies[SESSION_COOKIE];
     if (!token) return;
-    const userId = await sessions.resolve(token);
-    if (!userId) return;
+    const session = await sessions.resolve(token);
+    if (!session) return;
     request.sessionToken = token;
-    request.user = await repo.findUserById(db, userId);
+    request.sessionPersistent = session.persistent;
+    request.user = await repo.findUserById(db, session.userId);
   });
 }
 
-/** Tạo phiên đăng nhập mới và đặt cookie phiên. */
-export async function startSession(reply: FastifyReply, { config, sessions }: Pick<IdentityDeps, 'config' | 'sessions'>, userId: string) {
-  const token = await sessions.create(userId);
+/**
+ * Tạo phiên đăng nhập mới và đặt cookie phiên. `persistent: false` (bỏ chọn "Ghi nhớ đăng nhập"):
+ * cookie không có Max-Age nên mất khi đóng trình duyệt, phía server phiên cũng ngắn hơn.
+ */
+export async function startSession(
+  reply: FastifyReply,
+  { config, sessions }: Pick<IdentityDeps, 'config' | 'sessions'>,
+  userId: string,
+  { persistent = true }: { persistent?: boolean } = {},
+) {
+  const token = await sessions.create(userId, { persistent });
   reply.setCookie(SESSION_COOKIE, token, {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
     secure: config.cookieSecure,
-    maxAge: config.sessionTtlSeconds,
+    ...(persistent ? { maxAge: config.sessionTtlSeconds } : {}),
   });
 }
 
@@ -70,7 +82,7 @@ export async function identityRoutes(app: FastifyInstance, deps: IdentityDeps) {
   });
 
   app.post('/auth/login', async (request, reply) => {
-    const { email, password } = loginRequestSchema.parse(request.body);
+    const { email, password, remember } = loginRequestSchema.parse(request.body);
     if (await throttle.isBlocked(email, request.ip)) {
       throw new AppError(429, 'TOO_MANY_ATTEMPTS', 'Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.');
     }
@@ -81,7 +93,7 @@ export async function identityRoutes(app: FastifyInstance, deps: IdentityDeps) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Email hoặc mật khẩu không đúng.');
     }
     await throttle.reset(email, request.ip);
-    await startSession(reply, deps, credentials.id);
+    await startSession(reply, deps, credentials.id, { persistent: remember });
     return { user: await repo.findUserById(db, credentials.id) };
   });
 
@@ -97,6 +109,34 @@ export async function identityRoutes(app: FastifyInstance, deps: IdentityDeps) {
     const user = requireUser(request);
     const patch = updateProfileRequestSchema.parse(request.body);
     return { user: await repo.updateProfile(db, user.id, patch) };
+  });
+
+  /**
+   * Đổi mật khẩu: sai mật khẩu hiện tại thì tính vào bộ đếm khóa đăng nhập (chống dò mật khẩu bằng phiên bị chiếm).
+   * Thành công: thu hồi mọi phiên khác, thiết bị hiện tại nhận phiên mới.
+   */
+  app.post('/me/password', async (request, reply) => {
+    const user = requireUser(request);
+    const { currentPassword, newPassword } = changePasswordRequestSchema.parse(request.body);
+    const { email } = user;
+    if (await throttle.isBlocked(email, request.ip)) {
+      throw new AppError(429, 'TOO_MANY_ATTEMPTS', 'Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.');
+    }
+    const stored = await repo.findPasswordHash(db, user.id);
+    if (!stored || stored === repo.NO_PASSWORD) {
+      throw new AppError(409, 'PASSWORD_NOT_SET',
+        'Tài khoản đăng nhập bằng Google chưa có mật khẩu. Hãy dùng "Quên mật khẩu" để tạo mật khẩu qua email.');
+    }
+    if (!await verifyPassword(currentPassword, stored)) {
+      await throttle.recordFailure(email, request.ip);
+      throw new AppError(400, 'WRONG_PASSWORD', 'Mật khẩu hiện tại không đúng.');
+    }
+    await repo.setPasswordHash(db, user.id, await hashPassword(newPassword));
+    await throttle.reset(email, request.ip);
+    await sessions.revokeAll(user.id);
+    await startSession(reply, deps, user.id, { persistent: request.sessionPersistent });
+    request.log.info({ userId: user.id }, 'Đã đổi mật khẩu');
+    return { user };
   });
 
   app.get('/me/addresses', async request => ({

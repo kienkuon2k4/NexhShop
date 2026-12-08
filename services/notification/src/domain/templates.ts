@@ -61,7 +61,7 @@ export function draftsFor(event: OrderStatusChangedPayload): Draft[] {
   }
 }
 
-const escape = (value: string) => value.replace(/[&<>"']/g, char =>
+export const escape = (value: string) => value.replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 
 /** Email đơn giản (HTML) cho một thông báo; mọi nội dung đều được escape. */

@@ -38,6 +38,7 @@ import { OrderTimeline } from '@/components/orders/OrderTimeline';
 import { ReturnRequestModal } from '@/components/orders/ReturnRequestModal';
 import { thumbnailUrl } from '@/lib/thumbnail';
 import VietQrPayment from '@/components/cart/VietQrPayment';
+import { ChangePasswordForm } from '@/components/auth/ChangePasswordForm';
 
 interface BuyerDashboardProps {
   initialTab?: 'orders' | 'addresses' | 'profile' | 'settings';
@@ -1066,6 +1067,7 @@ export const BuyerDashboard: React.FC<BuyerDashboardProps> = ({
                   </button>
                 </div>
               </form>
+              <ChangePasswordForm />
             </div>
           )}
 
