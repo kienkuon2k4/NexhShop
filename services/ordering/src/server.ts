@@ -1,3 +1,5 @@
+// Tracing phải nạp trước mọi module khác (gắn instrumentation trước khi Fastify, pg được nạp).
+import '@nextshop/platform/tracing';
 import { createDb, ensureDatabase } from '@nextshop/platform/db';
 import { Broker, EventConsumer, OutboxRelay } from '@nextshop/platform/messaging';
 import { buildApp } from './app.ts';

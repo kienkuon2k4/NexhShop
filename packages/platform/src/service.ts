@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
+import { trace } from '@opentelemetry/api';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import { CORRELATION_HEADER, CORRELATION_PATTERN, currentContext, runWithContext } from './context.ts';
 import { errorHandler } from './http.ts';
 import { httpDuration, setServiceLabel } from './metrics.ts';
+import { shutdownTracing } from './tracing.ts';
 
 export type ServiceAppOptions = {
   /** Tên service: gắn vào mọi dòng log và mọi metric. */
@@ -21,6 +23,7 @@ export type ServiceAppOptions = {
  * - log JSON có tên service và correlationId; mỗi request một dòng (trừ healthcheck);
  * - metric thời gian xử lý theo route mẫu (không theo URL thật, tránh bùng số chuỗi metric);
  * - /health/live: tiến trình còn sống (cho liveness probe; /health của từng service là readiness);
+ * - khi bật tracing (tracing.ts): span HTTP mang tên route mẫu, log mang traceId để nhảy sang trace;
  * - errorHandler chung.
  */
 export function createServiceApp(options: ServiceAppOptions) {
@@ -33,7 +36,11 @@ export function createServiceApp(options: ServiceAppOptions) {
       // Log ghi trong lúc xử lý sự kiện (không có request) vẫn có correlationId.
       mixin: () => {
         const context = currentContext();
-        return context ? { correlationId: context.correlationId } : {};
+        const span = trace.getActiveSpan()?.spanContext();
+        return {
+          ...(context ? { correlationId: context.correlationId } : {}),
+          ...(span && span.traceFlags & 1 ? { traceId: span.traceId } : {}),
+        };
       },
     },
     bodyLimit: options.bodyLimit ?? 1024 * 1024,
@@ -49,6 +56,9 @@ export function createServiceApp(options: ServiceAppOptions) {
 
   // Chạy phần còn lại của request trong ngữ cảnh (done gọi trong run nên các hook và handler sau đều thấy).
   app.addHook('onRequest', (request, _reply, done) => {
+    // Span HTTP của instrumentation chỉ có tên "GET"; đặt theo route mẫu (không theo URL thật).
+    const route = request.routeOptions.url;
+    if (route) trace.getActiveSpan()?.updateName(`${request.method} ${route}`).setAttribute('http.route', route);
     runWithContext({ correlationId: request.id }, done);
   });
   app.addHook('onSend', async (request, reply) => {
@@ -64,6 +74,7 @@ export function createServiceApp(options: ServiceAppOptions) {
     }, 'request');
   });
 
+  app.addHook('onClose', shutdownTracing);
   app.get('/health/live', async () => ({ status: 'ok' }));
   return app;
 }

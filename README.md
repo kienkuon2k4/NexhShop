@@ -281,6 +281,8 @@ helm upgrade --install nextshop deploy/helm/nextshop -n nextshop --create-namesp
 - **NetworkPolicy**: pod NextShop chỉ nhận kết nối từ pod NextShop khác; web nhận từ ingress controller.
   Prometheus ở namespace khác cần thêm luật cho cổng 9464.
 - **Metrics**: pod có annotation `prometheus.io/*`; dùng Prometheus Operator thì bật `podMonitor.enabled=true`.
+- **Trace**: đặt `tracing.otlpEndpoint` (Tempo hoặc OpenTelemetry Collector, OTLP HTTP) để bật; mặc định lấy mẫu
+  10% trace (`tracing.sampleRatio`). NetworkPolicy chỉ chặn chiều vào nên span gửi ra được.
 
 CI chạy `helm lint`, `helm template` và kiểm schema bằng kubeconform.
 
@@ -294,7 +296,15 @@ Phần chung của mọi service nằm trong `@nextshop/platform/service` (`crea
   `checkoutId` làm correlation id của mọi sự kiện (một lần đặt hàng trải qua nhiều request: đặt, trả tiền, webhook);
   log "Nhận đặt hàng" nối mã request với `checkoutId`. Consumer xử lý sự kiện trong ngữ cảnh đó và ghi một dòng
   "Đã xử lý sự kiện" cho mỗi tin.
-- **Log**: JSON (pino) ra stdout, có `service`, `correlationId`; mỗi request một dòng (trừ healthcheck).
+- **Log**: JSON (pino) ra stdout, có `service`, `correlationId` (và `traceId` khi bật tracing); mỗi request một
+  dòng (trừ healthcheck).
+- **Trace** OpenTelemetry (`@nextshop/platform/tracing`, import đầu tiên trong `server.ts` của mỗi service): bật khi
+  đặt `OTEL_EXPORTER_OTLP_ENDPOINT` (compose mặc định `http://tempo:4318`; đặt rỗng để tắt). Span tự động cho HTTP vào
+  (tên theo route mẫu), `fetch` ra (API nội bộ, payOS, Resend; gửi kèm `traceparent` nên service sau nối tiếp trace)
+  và truy vấn Postgres. Sự kiện ghi `traceparent` vào envelope lúc vào outbox; consumer tạo span `process <loại>` là
+  con của span đã phát sự kiện, nên một lần đặt hàng (gateway → ordering → core → payment → notification) nằm trong
+  một trace dù relay gửi sau. `OTEL_TRACES_SAMPLER_ARG` (0..1) đặt tỉ lệ lấy mẫu; request đã có `traceparent` theo
+  quyết định của bên gọi.
 - **Metrics** Prometheus ở cổng nội bộ `METRICS_PORT` (compose đặt 9464; không qua gateway nên không lộ ra
   ngoài): `http_server_duration_seconds` theo route mẫu, `events_handled_total` theo hàng đợi/loại/kết quả (`ok`,
   `duplicate`, `retry`, `outage`, `dlq`), `event_handler_duration_seconds`, `outbox_published_total`, cùng metric
@@ -315,6 +325,8 @@ docker compose --profile app --profile observability up -d
 - Log trong Grafana → Explore → Loki (Alloy đọc stdout container qua Docker socket). Truy một lần đặt hàng:
   `{service=~".+"} |= "<x-request-id>"` ra dòng "Nhận đặt hàng" có `checkoutId`, rồi
   `{service=~".+"} | correlation_id="<checkoutId>"` ra mọi bước saga ở core, ordering, payment, notification.
+- Trace trong Grafana → Explore → Tempo (tìm theo service, route, thời gian; xem bản đồ service). Từ một dòng log
+  có `traceId`, nút **traceId** mở trace; từ một span, **Logs for this span** mở log của trace đó.
 - Prometheus http://localhost:9090, tab Alerts: `ServiceDown`, `HighErrorRate`, `SlowRequests`, `EventsToDlq`,
   `DlqNotEmpty`, `InfrastructureOutage` (`infra/observability/alerts.yml`; nối Alertmanager khi chạy thật).
 

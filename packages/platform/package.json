@@ -15,6 +15,7 @@
     "./redis": "./src/redis.ts",
     "./service": "./src/service.ts",
     "./sse": "./src/sse.ts",
+    "./tracing": "./src/tracing.ts",
     "./transient": "./src/transient.ts"
   },
   "scripts": {
@@ -23,6 +24,16 @@
   },
   "dependencies": {
     "@nextshop/contracts": "*",
+    "@opentelemetry/api": "~1.10.0",
+    "@opentelemetry/context-async-hooks": "^3.1.2",
+    "@opentelemetry/core": "^3.1.2",
+    "@opentelemetry/exporter-trace-otlp-proto": "^0.302.0",
+    "@opentelemetry/instrumentation": "^0.302.0",
+    "@opentelemetry/instrumentation-http": "^0.302.0",
+    "@opentelemetry/instrumentation-pg": "^0.79.1",
+    "@opentelemetry/instrumentation-undici": "^0.36.1",
+    "@opentelemetry/resources": "^3.1.2",
+    "@opentelemetry/sdk-trace": "^3.1.2",
     "amqplib": "^2.4.3",
     "fastify": "^5.12.8",
     "jose": "^6.3.0",

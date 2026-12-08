@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import { context, propagation, ROOT_CONTEXT, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
 import amqp, { type ChannelModel, type ConfirmChannel, type ConsumeMessage } from 'amqplib';
 import type { EventEnvelope } from '@nextshop/contracts';
 import { correlationId as currentCorrelationId, runWithContext } from './context.ts';
@@ -30,6 +31,15 @@ const consoleLog: Log = {
 
 export type AnyEvent = EventEnvelope<string, unknown>;
 
+const tracer = trace.getTracer('@nextshop/platform/messaging');
+
+/** traceparent của span đang chạy (rỗng khi không bật tracing hoặc trace không được lấy mẫu). */
+function currentTraceparent(): string | undefined {
+  const carrier: Record<string, string> = {};
+  propagation.inject(context.active(), carrier);
+  return carrier.traceparent;
+}
+
 /**
  * Ghi sự kiện vào outbox; gọi trong transaction của thay đổi nghiệp vụ.
  * correlationId mặc định lấy từ ngữ cảnh hiện tại (request HTTP hoặc sự kiện đang xử lý).
@@ -45,6 +55,7 @@ export async function enqueueEvent<TType extends string, TPayload>(
     occurredAt: new Date().toISOString(),
     producer: event.producer,
     ...((event.correlationId ?? currentCorrelationId()) ? { correlationId: event.correlationId ?? currentCorrelationId() } : {}),
+    ...(currentTraceparent() ? { traceparent: currentTraceparent() } : {}),
     payload: event.payload,
   };
   await client.query(`INSERT INTO messaging.outbox (id, type, envelope) VALUES ($1, $2, $3)`,
@@ -320,12 +331,29 @@ export class EventConsumer {
       channel.ack(message);
       return;
     }
-    // Xử lý trong ngữ cảnh của luồng nghiệp vụ gốc: log và sự kiện phát ra tiếp mang cùng correlationId.
-    await runWithContext({ correlationId: event.correlationId ?? event.id }, () => this.process(channel, message, event, handler, attempt, labels));
+    // Xử lý trong ngữ cảnh của luồng nghiệp vụ gốc: log và sự kiện phát ra tiếp mang cùng correlationId;
+    // span xử lý là con của span đã phát sự kiện (traceparent trong envelope), nên saga nằm trong một trace.
+    const parent = event.traceparent ? propagation.extract(ROOT_CONTEXT, { traceparent: event.traceparent }) : ROOT_CONTEXT;
+    await tracer.startActiveSpan(`process ${event.type}`, {
+      kind: SpanKind.CONSUMER,
+      attributes: {
+        'messaging.system': 'rabbitmq', 'messaging.destination.name': this.queue,
+        'messaging.message.id': event.id, 'messaging.operation.type': 'process', 'nextshop.event.attempt': attempt,
+      },
+    }, parent, async span => {
+      try {
+        const outcome = await runWithContext({ correlationId: event.correlationId ?? event.id },
+          () => this.process(channel, message, event, handler, attempt, labels));
+        span.setAttribute('nextshop.event.outcome', outcome);
+        if (outcome === 'retry' || outcome === 'dlq') span.setStatus({ code: SpanStatusCode.ERROR });
+      } finally {
+        span.end();
+      }
+    });
   }
 
   private async process(channel: ConfirmChannel, message: ConsumeMessage, event: AnyEvent, handler: EventHandler, attempt: number,
-    labels: { queue: string; type: string }) {
+    labels: { queue: string; type: string }): Promise<'ok' | 'duplicate' | 'outage' | 'retry' | 'dlq'> {
     const stop = eventDuration.startTimer(labels);
     try {
       let fresh = true;
@@ -344,7 +372,9 @@ export class EventConsumer {
       this.log.info({ eventId: event.id, type: event.type, queue: this.queue, duplicate: !fresh, ms: Math.round(seconds * 1000) },
         'Đã xử lý sự kiện');
       channel.ack(message);
+      return fresh ? 'ok' : 'duplicate';
     } catch (error) {
+      trace.getActiveSpan()?.recordException(error as Error);
       stop();
       if (isTransientError(error) && this.retryDelaysMs.length) {
         const outages = Number(message.properties.headers?.[OUTAGE_HEADER] ?? 0) + 1;
@@ -356,7 +386,7 @@ export class EventConsumer {
         eventsHandled.inc({ ...labels, outcome: 'outage' });
         const queue = this.retryQueue(Math.min(outages, Math.max(1, this.retryDelaysMs.length - 1)));
         await this.forward(channel, message, queue, attempt, error as Error, { [OUTAGE_HEADER]: outages });
-        return;
+        return 'outage';
       }
       const next = attempt + 1;
       const target = next <= this.retryDelaysMs.length ? this.retryQueue(next) : this.dlq;
@@ -364,6 +394,7 @@ export class EventConsumer {
       this.log.warn({ err: error, eventId: event.id, type: event.type, attempt: next },
         target === this.dlq ? 'Xử lý sự kiện thất bại, chuyển vào DLQ' : 'Xử lý sự kiện thất bại, sẽ thử lại');
       await this.forward(channel, message, target, next, error as Error);
+      return target === this.dlq ? 'dlq' : 'retry';
     }
   }
 

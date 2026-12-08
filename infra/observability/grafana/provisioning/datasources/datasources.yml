@@ -9,3 +9,26 @@ datasources:
     uid: loki
     type: loki
     url: http://loki:3100
+    jsonData:
+      # Dòng log có traceId (pino, khi bật tracing): nút mở trace tương ứng trong Tempo.
+      derivedFields:
+        - name: traceId
+          matcherRegex: '"traceId":"(\w+)"'
+          url: '$${__value.raw}'
+          datasourceUid: tempo
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    url: http://tempo:3200
+    jsonData:
+      # Từ một span: mở log của đúng trace đó trong Loki.
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: -5m
+        spanEndTimeShift: 5m
+        customQuery: true
+        query: '{service="$${__span.tags["service.name"]}"} | trace_id="$${__trace.traceId}"'
+      serviceMap:
+        datasourceUid: prometheus
+      nodeGraph:
+        enabled: true

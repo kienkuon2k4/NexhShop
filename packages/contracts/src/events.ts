@@ -2,7 +2,8 @@ import { z } from 'zod';
 
 /**
  * Envelope chung cho mọi domain event đi qua RabbitMQ.
- * `id` dùng để consumer khử trùng lặp, `correlationId` để nối trace xuyên service.
+ * `id` dùng để consumer khử trùng lặp, `correlationId` để nối log xuyên service,
+ * `traceparent` (W3C, có khi bật tracing) để span xử lý sự kiện nối vào trace của thao tác gốc.
  */
 export const eventEnvelopeSchema = <T extends z.ZodType>(type: string, payload: T) =>
   z.object({
@@ -12,6 +13,7 @@ export const eventEnvelopeSchema = <T extends z.ZodType>(type: string, payload: 
     occurredAt: z.iso.datetime({ offset: true }),
     producer: z.string().min(1),
     correlationId: z.string().min(1).optional(),
+    traceparent: z.string().min(1).max(100).optional(),
     payload,
   });
 
@@ -22,6 +24,7 @@ export type EventEnvelope<TType extends string, TPayload> = {
   occurredAt: string;
   producer: string;
   correlationId?: string;
+  traceparent?: string;
   payload: TPayload;
 };
 

@@ -1,4 +1,5 @@
 import replyFrom from '@fastify/reply-from';
+import { trace } from '@opentelemetry/api';
 import type { FastifyRequest } from 'fastify';
 import { SESSION_COOKIE } from '@nextshop/platform/auth';
 import { AppError, notFound, serviceUnavailable } from '@nextshop/platform/http';
@@ -104,6 +105,8 @@ export async function buildApp({ config, redis }: AppDeps) {
     }
 
     const service = serviceFor(path);
+    // Route proxy là "/*": đặt tên span theo service đích để trace dễ đọc (không dùng URL thật: quá nhiều giá trị).
+    trace.getActiveSpan()?.updateName(`${request.method} → ${service}`).setAttribute('nextshop.upstream', service);
     const session = readCookie(request.headers.cookie, SESSION_COOKIE);
     let exchange: Exchange = { token: null, unavailable: false };
     if (service === 'identity') {

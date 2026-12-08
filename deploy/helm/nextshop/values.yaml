@@ -159,6 +159,12 @@ migrations:
   activeDeadlineSeconds: 600
 
 # Prometheus Operator: tạo PodMonitor thu /metrics (cổng 9464) của mọi service.
+# Tracing OpenTelemetry: địa chỉ OTLP HTTP (Tempo, OpenTelemetry Collector...), vd. http://tempo.monitoring:4318.
+# Để trống: tắt. sampleRatio: tỉ lệ trace gốc được lấy mẫu (0..1).
+tracing:
+  otlpEndpoint: ""
+  sampleRatio: "0.1"
+
 podMonitor:
   enabled: false
   interval: 15s

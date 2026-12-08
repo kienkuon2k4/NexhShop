@@ -87,6 +87,9 @@ services:
       dockerfile: services/identity/Dockerfile
     environment:
       METRICS_PORT: 9464
+      # Tracing: gửi span tới Tempo (profile observability). Đặt OTEL_EXPORTER_OTLP_ENDPOINT= (rỗng) để tắt.
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://tempo:4318}
+      OTEL_SERVICE_NAME: identity
       IDENTITY_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_identity
       REDIS_URL: redis://redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
@@ -117,6 +120,8 @@ services:
       dockerfile: services/core/Dockerfile
     environment:
       METRICS_PORT: 9464
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://tempo:4318}
+      OTEL_SERVICE_NAME: core
       DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/${POSTGRES_DB:-nextshop}
       REDIS_URL: redis://redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
@@ -143,6 +148,8 @@ services:
       dockerfile: services/ordering/Dockerfile
     environment:
       METRICS_PORT: 9464
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://tempo:4318}
+      OTEL_SERVICE_NAME: ordering
       ORDERING_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_ordering
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
       REDIS_URL: redis://redis:6379
@@ -167,6 +174,8 @@ services:
       dockerfile: services/search/Dockerfile
     environment:
       METRICS_PORT: 9464
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://tempo:4318}
+      OTEL_SERVICE_NAME: search
       MEILI_URL: http://meilisearch:7700
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-dev-meili-master-key}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
@@ -188,6 +197,8 @@ services:
       dockerfile: services/media/Dockerfile
     environment:
       METRICS_PORT: 9464
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://tempo:4318}
+      OTEL_SERVICE_NAME: media
       S3_ENDPOINT: http://seaweedfs:8333
       # Địa chỉ trình duyệt dùng để PUT ảnh (presigned URL); đổi khi web mở ra ngoài máy này.
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:8333}
@@ -209,6 +220,8 @@ services:
       dockerfile: services/payment/Dockerfile
     environment:
       METRICS_PORT: 9464
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://tempo:4318}
+      OTEL_SERVICE_NAME: payment
       PAYMENT_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_payment
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
       IDENTITY_URL: http://identity:4100
@@ -236,6 +249,8 @@ services:
       dockerfile: services/notification/Dockerfile
     environment:
       METRICS_PORT: 9464
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://tempo:4318}
+      OTEL_SERVICE_NAME: notification
       NOTIFICATION_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_notification
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
       IDENTITY_URL: http://identity:4100
@@ -260,6 +275,8 @@ services:
       dockerfile: services/chat/Dockerfile
     environment:
       METRICS_PORT: 9464
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://tempo:4318}
+      OTEL_SERVICE_NAME: chat
       CHAT_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_chat
       IDENTITY_URL: http://identity:4100
       CORE_URL: http://core:4000
@@ -279,6 +296,8 @@ services:
       dockerfile: services/gateway/Dockerfile
     environment:
       METRICS_PORT: 9464
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://tempo:4318}
+      OTEL_SERVICE_NAME: gateway
       CORE_URL: http://core:4000
       ORDERING_URL: http://ordering:4200
       SEARCH_URL: http://search:4300
@@ -316,7 +335,7 @@ services:
 
   # ---- Quan sát hệ thống: docker compose --profile app --profile observability up -d ----
   # Grafana http://localhost:3001 (admin / GRAFANA_PASSWORD, mặc định admin): dashboard "NextShop — tổng quan service",
-  # Explore → Loki để xem log theo service/correlation id. Prometheus http://localhost:9090 (tab Alerts: cảnh báo).
+  # Explore → Loki để xem log theo service/correlation id, Explore → Tempo để xem trace. Prometheus http://localhost:9090 (tab Alerts: cảnh báo).
   prometheus:
     restart: unless-stopped
     profiles: [observability]
@@ -350,6 +369,18 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on: [loki]
 
+  # Lưu trace (OTLP HTTP :4318 từ các service), Grafana đọc qua cổng 3200.
+  tempo:
+    restart: unless-stopped
+    profiles: [observability]
+    image: grafana/tempo:2.8.2
+    # Image chạy với uid 10001; volume mới tạo thuộc root nên chạy root cho đơn giản (chỉ trong mạng nội bộ).
+    user: "0"
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+    volumes:
+      - ./infra/observability/tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo-data:/var/tempo
+
   grafana:
     restart: unless-stopped
     profiles: [observability]
@@ -363,7 +394,7 @@ services:
       - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./infra/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
-    depends_on: [prometheus, loki]
+    depends_on: [prometheus, loki, tempo]
 
 volumes:
   postgres-data:
@@ -373,4 +404,5 @@ volumes:
   seaweed-data:
   prometheus-data:
   loki-data:
+  tempo-data:
   grafana-data:

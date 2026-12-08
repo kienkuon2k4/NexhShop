@@ -1,5 +1,5 @@
 // Grafana Alloy: đọc log stdout của các container trong project compose, đẩy vào Loki.
-// Log của service là JSON (pino): tách service, level, correlationId để lọc trong Grafana.
+// Log của service là JSON (pino): tách service, level, correlationId, traceId để lọc trong Grafana.
 discovery.docker "containers" {
   host = "unix:///var/run/docker.sock"
 }
@@ -26,7 +26,7 @@ loki.source.docker "containers" {
 
 loki.process "json" {
   stage.json {
-    expressions = { level = "level", correlation_id = "correlationId", service = "service" }
+    expressions = { level = "level", correlation_id = "correlationId", trace_id = "traceId", service = "service" }
   }
   // pino ghi level dạng số: 30 info, 40 warn, 50 error.
   stage.template {
@@ -37,9 +37,9 @@ loki.process "json" {
   stage.labels {
     values = { level = "", service = "" }
   }
-  // correlationId nhiều giá trị: để ở structured metadata, không làm nhãn.
+  // correlationId, traceId nhiều giá trị: để ở structured metadata, không làm nhãn.
   stage.structured_metadata {
-    values = { correlation_id = "" }
+    values = { correlation_id = "", trace_id = "" }
   }
   forward_to = [loki.write.default.receiver]
 }

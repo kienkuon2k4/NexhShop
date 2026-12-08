@@ -38,6 +38,11 @@ spec:
             - { name: http, containerPort: {{ $svc.port }} }
             - { name: metrics, containerPort: 9464 }
           env: {{- include "nextshop.env" (list $ $svc) | nindent 12 }}
+            - { name: OTEL_SERVICE_NAME, value: {{ $name }} }
+            {{- with $.Values.tracing.otlpEndpoint }}
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: {{ . | quote }} }
+            - { name: OTEL_TRACES_SAMPLER_ARG, value: {{ $.Values.tracing.sampleRatio | quote }} }
+            {{- end }}
           # Liveness: tiến trình còn sống. Readiness: phụ thuộc (Postgres, Redis...) trả lời; lỗi thì ngừng nhận traffic.
           startupProbe:
             httpGet: { path: /health/live, port: http }

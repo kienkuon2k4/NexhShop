@@ -13,6 +13,7 @@
     "@fastify/reply-from": "^12.9.2",
     "@nextshop/contracts": "*",
     "@nextshop/platform": "*",
+    "@opentelemetry/api": "~1.10.0",
     "fastify": "^5.12.8",
     "zod": "^4.6.7"
   },
