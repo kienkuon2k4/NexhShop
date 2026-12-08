@@ -16,10 +16,10 @@ Monorepo dùng npm workspaces.
 | `services/ordering` | Đặt hàng (saga với kho của core), xử lý đơn, trả hàng, cổng suất flash sale (Redis); database `nextshop_ordering` riêng |
 | `services/payment` | Thu tiền chuyển khoản VietQR (payOS hoặc sandbox), webhook ngân hàng có chữ ký, đối soát; database `nextshop_payment` riêng |
 | `services/notification` | Thông báo trong ứng dụng (chuông, thời gian thực qua SSE) và email qua Resend cho các mốc của đơn; database `nextshop_notification` riêng |
+| `services/chat` | Chat hỗ trợ giữa người dùng và ban quản trị (tách từ core), tin mới đến thời gian thực qua SSE; database `nextshop_chat` riêng |
 | `services/search` | Tìm kiếm sản phẩm bằng Meilisearch (có dấu/không dấu, sai chính tả nhẹ, lọc, sắp xếp); index cập nhật theo sự kiện của core |
 | `services/media` | Ảnh sản phẩm: presigned URL để trình duyệt tải thẳng lên kho S3, kiểm tra ảnh thật, tạo bản hiển thị và thumbnail WebP |
 | `services/core` | Backend modular monolith (Fastify + PostgreSQL + Redis): danh mục và tồn kho, voucher, shop, marketing, đánh giá, kiểm duyệt, hỗ trợ |
-| `services/order-worker` | Worker xử lý yêu cầu đặt hàng qua RabbitMQ, lưu SQLite (`schema.sql`) |
 | `packages/contracts` | Hợp đồng dùng chung: schema zod của API, hàm tính giá dùng cho cả web và core, domain event |
 | `packages/platform` | Hạ tầng dùng chung của các service: Postgres/migration, Redis, lỗi HTTP, xác minh token, API nội bộ, outbox/inbox RabbitMQ |
 | `docs/bao-cao` | Báo cáo bài tập lớn |
@@ -34,9 +34,8 @@ npm install
 cp .env.example .env          # biến cho Docker Compose, các service và worker
 npm run infra:up              # Postgres, Redis, RabbitMQ (đợi đến khi healthy)
 npm run db:seed               # áp migration, nạp tài khoản (mật khẩu 123456) ở identity; shop, sản phẩm, voucher ở core
-npm run dev:services          # identity :4100, core :4000, ordering :4200, search :4300, media :4400, payment :4500, notification :4600, gateway :8080 (log gộp, Ctrl+C tắt hết)
+npm run dev:services          # identity :4100, core :4000, ordering :4200, search :4300, media :4400, payment :4500, notification :4600, chat :4700, gateway :8080 (log gộp, Ctrl+C tắt hết)
 npm run dev                   # web tại http://localhost:3000 (terminal khác)
-npm run orders:worker         # (tùy chọn) worker đặt hàng
 ```
 
 Web chuyển mọi request `/api/v1/*` sang API Gateway (rewrite trong `apps/web/next.config.ts`), nên trình duyệt
@@ -108,6 +107,12 @@ core     ── product.changed ────────────────
 - **API nội bộ** (`/internal/*`) cần header `x-internal-key` = `INTERNAL_API_KEY`: core tra tên/email người dùng
   (`POST /internal/users/lookup`), ordering lấy địa chỉ nhận hàng khi đặt hàng. Identity tắt thì các thao tác đó
   trả 503, còn danh mục, giỏ hàng vẫn chạy.
+- **Hợp đồng API nội bộ** (`internalApi` trong `packages/contracts/src/internal-api.ts`): mỗi endpoint khai báo
+  một lần (provider, các service gọi, đường dẫn, schema body và phản hồi). Bên gọi dùng `callInternal`: body kiểm
+  trước khi gửi, phản hồi kiểm theo hợp đồng và chỉ giữ trường đã khai báo; sai hợp đồng thì 502
+  `CONTRACT_MISMATCH`, chi tiết ghi log. Bên cung cấp có `test/contract.test.ts` (identity, core) chạy từng
+  endpoint thật và kiểm phản hồi theo schema; endpoint mới chưa có ca xác minh thì test đỏ. Provider thêm trường
+  thoải mái; đổi tên, xóa hay đổi kiểu một trường đang dùng thì CI chặn trước khi lên môi trường thật.
 - **Sự kiện**: service ghi sự kiện vào bảng `messaging.outbox` trong cùng transaction với thay đổi dữ liệu;
   tiến trình relay đẩy lên RabbitMQ (có xác nhận), RabbitMQ tắt thì sự kiện nằm chờ. Bên nhận ghi id sự kiện vào
   `messaging.inbox` để xử lý đúng một lần; lỗi thì thử lại sau 1 giây, 5 giây, 30 giây, 2 phút rồi chuyển vào hàng đợi
@@ -156,6 +161,15 @@ core     ── product.changed ────────────────
   `Cache-Control: no-transform` để Next không nén (nén sẽ gom dữ liệu lại). Email: tiến trình riêng lấy email người
   nhận từ identity lúc gửi, gửi qua Resend với `Idempotency-Key` = id email, lỗi tạm thời thử lại chậm dần (tối đa 8
   lần), không đặt `RESEND_API_KEY` thì ghi `SKIPPED`.
+- **Chat hỗ trợ** (service chat, tách từ core): gửi tin bằng POST, nhận qua SSE `GET /support/stream`. Mỗi thay đổi
+  hội thoại gọi `pg_notify` trong cùng transaction; luồng phát `changed` (gộp trong 100ms) kèm id hội thoại để web
+  tải lại: người dùng chỉ nhận tín hiệu hội thoại của mình, quản trị viên nhận của mọi hội thoại. Web tải lại mỗi lần
+  (nối lại) kết nối để bù tin lỡ; luồng bị từ chối thì hỏi lại 10 giây một lần cho tới khi nối lại được.
+  Chọn SSE thay vì WebSocket vì WebSocket không đi qua rewrite của Next và proxy `@fastify/reply-from` của gateway,
+  còn SSE là HTTP thường. LISTEN/NOTIFY dùng chung trong `@nextshop/platform/pg-listener` và `/sse` (notification
+  cũng dùng). Tên shop của người bán lấy từ core qua `POST /internal/shops/lookup` (core tắt: chỉ thiếu tên shop).
+  Nâng cấp từ bản cũ: `CORE_DATABASE_URL=... npm run import:core -w @nextshop/chat` chuyển hội thoại cũ trong core
+  sang (giữ id tin nhắn, chạy lại không tạo trùng).
 - **Saga đặt hàng** (choreography, không có điều phối viên trung tâm):
   1. `POST /orders/checkout`: ordering lưu lần đặt hàng (`PROCESSING`), phát `checkout.requested`, trả 202 ngay.
   2. Core (kho) trong một transaction: khóa sản phẩm, tính giá, kiểm tra voucher và flash sale, giữ hàng theo từng
@@ -187,6 +201,7 @@ core     ── product.changed ────────────────
 | media / kho S3 | Ảnh đã có vẫn hiện nếu trình duyệt đã cache; tải ảnh mới báo 503; mọi chức năng khác chạy | Như cũ |
 | payment / payOS | Đặt hàng vẫn chạy; đơn VietQR chờ ở "chờ thanh toán", mã QR chưa hiện (web tự hỏi lại); webhook lỗi thì payOS gửi lại | Tạo mã cho đơn đang chờ; đối soát hỏi lại payOS các khoản lỡ webhook |
 | notification | Mọi chức năng chạy, chuông không cập nhật (web tự thử lại); sự kiện chờ trong hàng đợi `notification` | Ghi thông báo còn lỡ, web nối lại và nhận bù |
+| chat | Mọi chức năng khác chạy; khung chat báo lỗi khi gửi, web hỏi lại định kỳ | Web nối lại luồng và tải lại hội thoại |
 | Redis | Đăng nhập và kiểm tra phiên trả 503 (phiên vừa dùng còn chạy thêm tối đa 15 giây nhờ cache của gateway); danh mục, đơn đang xử lý vẫn chạy; gateway tạm bỏ giới hạn tần suất; ordering mở cổng suất flash sale (kho vẫn chặn bán vượt) | Client tự nối lại |
 
 - Lỗi do hạ tầng tạm mất (mất kết nối Postgres/Redis, mạng) không tính là một lượt thử của sự kiện: tin thử lại mãi
@@ -195,7 +210,7 @@ core     ── product.changed ────────────────
 - Tiến trình dừng ngoài ý muốn thì Docker tự chạy lại (`restart: unless-stopped`).
 - Xử lý DLQ: `npm run dlq -- <consumer>` liệt kê tin (không lấy ra), `npm run dlq -- <consumer> replay [id]` đưa tin
   về hàng đợi chính sau khi đã sửa nguyên nhân (nhận trùng vẫn an toàn), `npm run dlq -- <consumer> drop <id>` bỏ tin.
-  Consumer là `identity`, `core` hoặc `ordering`. Trong Docker:
+  Consumer là tên hàng đợi của service: `identity`, `core`, `core.review`, `ordering`, `search`, `payment`, `notification`. Trong Docker:
   `docker compose exec core node /app/packages/platform/src/scripts/dlq.ts core`.
 
 Môi trường đã có dữ liệu trước khi tách service (tài khoản và đơn hàng nằm trong schema `identity`, `ordering` của
@@ -205,7 +220,121 @@ core trước (`npm run db:migrate`): migration 0007 dựng phần hàng đã gi
 ```sh
 CORE_DATABASE_URL=postgres://nextshop:nextshop@localhost:5432/nextshop npm run import:from-core -w @nextshop/identity
 CORE_DATABASE_URL=postgres://nextshop:nextshop@localhost:5432/nextshop npm run import:from-core -w @nextshop/ordering
+CORE_DATABASE_URL=postgres://nextshop:nextshop@localhost:5432/nextshop npm run import:core -w @nextshop/chat
 ```
+
+Sau khi chép xong và kiểm tra, xóa các schema cũ `identity`, `ordering`, `support` khỏi database core. Script chỉ
+xóa schema nào mà mọi bản ghi chính (người dùng, đơn, tin nhắn) đã có ở database của service mới; không có
+`--confirm` thì chỉ in báo cáo. Không hoàn tác được: sao lưu database core trước.
+
+```sh
+npm run drop-legacy -w @nextshop/core               # kiểm tra
+npm run drop-legacy -w @nextshop/core -- --confirm  # xóa
+```
+
+## Kubernetes (Helm)
+
+Chart `deploy/helm/nextshop` triển khai 9 service và web. Hạ tầng (Postgres, Redis, RabbitMQ, Meilisearch,
+kho S3) không nằm trong chart: dùng dịch vụ managed hoặc chart riêng. Mỗi namespace một bản cài; tên Service
+giữ nguyên tên service (`gateway`, `core`...) nên web build với `API_GATEWAY_URL=http://gateway:8080`.
+
+Chart không tạo Secret. Tạo trước Secret `nextshop-secrets` (đổi tên bằng `secretName`) bằng `kubectl`,
+External Secrets hoặc Sealed Secrets, với các khóa:
+
+| Khóa | Service | Bắt buộc |
+|---|---|---|
+| `INTERNAL_API_KEY` | tất cả | có |
+| `IDENTITY_DATABASE_URL`, `JWT_PRIVATE_KEY` | identity | có |
+| `DATABASE_URL` | core | có |
+| `ORDERING_DATABASE_URL` | ordering | có |
+| `PAYMENT_DATABASE_URL` | payment | có |
+| `NOTIFICATION_DATABASE_URL` | notification | có |
+| `CHAT_DATABASE_URL` | chat | có |
+| `REDIS_URL` | identity, core, ordering, gateway | có |
+| `RABBITMQ_URL` | identity, core, ordering, search, payment, notification | có |
+| `MEILI_URL`, `MEILI_MASTER_KEY` | search | có |
+| `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | media | có |
+| `S3_PUBLIC_ENDPOINT` | media | không |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OTP_FROM_EMAIL` | identity | không |
+| `RESEND_API_KEY` | identity, notification | không |
+| `EMAIL_FROM` | notification | không |
+| `OPENAI_API_KEY` | core | không |
+| `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` | payment | có khi `PAYMENT_PROVIDER=payos` (mặc định của chart) |
+
+Ở Kubernetes nên đặt `JWT_PRIVATE_KEY` (PKCS#8 PEM, EC P-256) để mọi bản identity ký cùng một khóa.
+
+```bash
+helm upgrade --install nextshop deploy/helm/nextshop -n nextshop --create-namespace \
+  --set image.registry=ghcr.io/<tổ-chức> --set image.tag=<phiên-bản> --set ingress.host=shop.example.com
+```
+
+- **Migration**: pod chạy với `MIGRATE_ON_START=false`. Trước mỗi lần cài hoặc nâng cấp, Helm chạy Job
+  `migrate-<service>` (hook `pre-install,pre-upgrade`) cho 6 service có database. Job lỗi (vd. file migration
+  đã áp bị sửa, sai checksum) thì Helm dừng và bản đang chạy giữ nguyên. Xem log bằng `kubectl logs job/migrate-core`.
+  Migration phải tương thích ngược với bản đang chạy (thêm cột/bảng trước, xóa ở bản sau), vì pod cũ vẫn chạy
+  trong lúc rolling update.
+- **Probe**: startup và liveness gọi `/health/live` (tiến trình còn sống), readiness gọi `/health` (phụ thuộc
+  trả lời). Mất Postgres hay Redis thì pod ngừng nhận traffic nhưng không bị khởi động lại.
+- **Tắt êm**: `preStop` chờ 5 giây cho load balancer bỏ pod, rồi service đóng luồng SSE và xử lý nốt request.
+- **Mở rộng**: gateway có HPA (2–10 bản theo CPU); mọi service có PodDisruptionBudget `minAvailable: 1`.
+- **Ingress** (nginx): tắt buffering, timeout đọc 1 giờ cho SSE.
+- **NetworkPolicy**: pod NextShop chỉ nhận kết nối từ pod NextShop khác; web nhận từ ingress controller.
+  Prometheus ở namespace khác cần thêm luật cho cổng 9464.
+- **Metrics**: pod có annotation `prometheus.io/*`; dùng Prometheus Operator thì bật `podMonitor.enabled=true`.
+
+CI chạy `helm lint`, `helm template` và kiểm schema bằng kubeconform.
+
+## Quan sát hệ thống
+
+Phần chung của mọi service nằm trong `@nextshop/platform/service` (`createServiceApp`):
+
+- **Correlation id**: gateway đặt `x-request-id` (nhận từ client nếu hợp lệ, không thì tạo mới) và trả lại trong
+  response. Mỗi service chạy request trong ngữ cảnh AsyncLocalStorage (`@nextshop/platform/context`): mọi dòng log có
+  `correlationId`, lời gọi API nội bộ gửi kèm header, sự kiện phát ra ghi `correlationId`. Saga đặt hàng dùng
+  `checkoutId` làm correlation id của mọi sự kiện (một lần đặt hàng trải qua nhiều request: đặt, trả tiền, webhook);
+  log "Nhận đặt hàng" nối mã request với `checkoutId`. Consumer xử lý sự kiện trong ngữ cảnh đó và ghi một dòng
+  "Đã xử lý sự kiện" cho mỗi tin.
+- **Log**: JSON (pino) ra stdout, có `service`, `correlationId`; mỗi request một dòng (trừ healthcheck).
+- **Metrics** Prometheus ở cổng nội bộ `METRICS_PORT` (compose đặt 9464; không qua gateway nên không lộ ra
+  ngoài): `http_server_duration_seconds` theo route mẫu, `events_handled_total` theo hàng đợi/loại/kết quả (`ok`,
+  `duplicate`, `retry`, `outage`, `dlq`), `event_handler_duration_seconds`, `outbox_published_total`, cùng metric
+  mặc định của Node (bộ nhớ, event loop lag, GC).
+- **Health**: `/health/live` (tiến trình còn sống, cho liveness probe) và `/health` của từng service (kiểm tra
+  Postgres/Redis/LISTEN..., cho readiness). Mọi service dừng êm khi nhận SIGTERM: đóng HTTP (kể cả luồng SSE), rồi
+  relay, consumer, kết nối database.
+
+Stack quan sát cho dev (`infra/observability/`):
+
+```sh
+docker compose --profile app --profile observability up -d
+```
+
+- Grafana http://localhost:3001 (admin / `GRAFANA_PASSWORD`, mặc định `admin`): dashboard **NextShop — tổng quan
+  service** (request/giây, tỉ lệ 5xx, p95, route chậm nhất, sự kiện theo kết quả, độ dài hàng đợi gồm retry/DLQ,
+  bộ nhớ, event loop lag, log cảnh báo/lỗi lọc theo correlation id).
+- Log trong Grafana → Explore → Loki (Alloy đọc stdout container qua Docker socket). Truy một lần đặt hàng:
+  `{service=~".+"} |= "<x-request-id>"` ra dòng "Nhận đặt hàng" có `checkoutId`, rồi
+  `{service=~".+"} | correlation_id="<checkoutId>"` ra mọi bước saga ở core, ordering, payment, notification.
+- Prometheus http://localhost:9090, tab Alerts: `ServiceDown`, `HighErrorRate`, `SlowRequests`, `EventsToDlq`,
+  `DlqNotEmpty`, `InfrastructureOutage` (`infra/observability/alerts.yml`; nối Alertmanager khi chạy thật).
+
+## Thử tải (k6)
+
+Kịch bản trong `load/k6/`, chạy qua web như trình duyệt (`/api/v1`). Mọi request đến từ một IP nên phải nới giới hạn
+tần suất của gateway khi thử, ví dụ chạy stack với `RATE_LIMIT_PER_MINUTE=1000000 AUTH_RATE_LIMIT_PER_MINUTE=1000`.
+
+```sh
+# Flash sale: QUOTA suất, BUYERS lượt mua dồn cùng lúc. Đạt khi số đơn nhận ≤ QUOTA, phần còn lại 409, không 5xx.
+docker run --rm --network host -v "$PWD/load/k6:/scripts:ro" grafana/k6 run \
+  -e BASE_URL=http://127.0.0.1:3000 -e QUOTA=100 -e BUYERS=400 /scripts/flash-sale.js
+# Tải thường ngày: xem danh mục, tìm kiếm, xem đơn, đặt hàng COD tăng dần tới PEAK_RPS; đo cả thời gian saga.
+docker run --rm --network host -v "$PWD/load/k6:/scripts:ro" grafana/k6 run \
+  -e BASE_URL=http://127.0.0.1:3000 -e PEAK_RPS=60 /scripts/checkout.js
+```
+
+Kết quả tham khảo trên một máy dev (stack Docker đầy đủ): flash sale 400 lượt / 100 suất → đúng 100 đơn, kho bán
+100/100, p95 ~220 ms; tải thường ngày ~156 request/giây, 0% lỗi, p95 đặt hàng ~23 ms, saga hoàn tất p95 ~1 giây.
+Kịch bản tự thêm hàng vào kho sản phẩm thử: chỉ chạy trên môi trường thử.
 
 ## API
 
@@ -269,7 +398,8 @@ Service core:
 | `GET /finance/commission`, `PUT /admin/finance/commission` | Tỉ lệ phí sàn |
 | `GET /reviews/summary`, `GET/POST /catalog/products/:id/reviews` | Đánh giá (chỉ người đã nhận hàng, mỗi người một lần) |
 | `GET /admin/moderation`, `POST /admin/moderation/:id/approve`, `.../reject`, `GET /seller/moderation` | Hàng đợi kiểm duyệt nội dung |
-| `GET /support/conversation`, `POST /support/messages`, `/support/agent`, `/support/bot` | Chat hỗ trợ của người dùng (chỉ hội thoại của mình) |
+| `GET /support/conversation`, `POST /support/messages`, `/support/agent`, `/support/bot` | Chat hỗ trợ của người dùng (chỉ hội thoại của mình) — service chat |
+| `GET /support/stream` | Tín hiệu thời gian thực (SSE) khi hội thoại đổi: của mình, hoặc mọi hội thoại với quản trị viên |
 | `GET /admin/support/conversations`, `POST .../:userId/messages`, `POST .../:userId/read` | Quản trị viên trả lời chat hỗ trợ |
 | `GET /health` | Gateway: trạng thái identity, ordering và core (mỗi service còn có `/health` riêng) |
 
@@ -300,9 +430,9 @@ flash sale hay nhãn tài trợ. Phí sàn do quản trị viên đặt; mỗi �
 | Lệnh | Việc làm |
 |---|---|
 | `npm run dev` | Chạy web ở chế độ dev |
-| `npm run dev:services` / `dev:identity` / `dev:core` / `dev:ordering` / `dev:search` / `dev:media` / `dev:payment` / `dev:notification` / `dev:gateway` | Chạy tất cả hoặc riêng từng service |
+| `npm run dev:services` / `dev:identity` / `dev:core` / `dev:ordering` / `dev:search` / `dev:media` / `dev:payment` / `dev:notification` / `dev:chat` / `dev:gateway` | Chạy tất cả hoặc riêng từng service |
 | `npm run db:migrate` | Áp migration PostgreSQL của identity, core và ordering |
-| `npm run db:seed` | Nạp dữ liệu demo của identity, core và ordering (chạy lại không tạo bản trùng) |
+| `npm run db:seed` | Nạp dữ liệu demo của identity, core, ordering và chat (chạy lại không tạo bản trùng) |
 | `npm run search:reindex` | Dựng lại index tìm kiếm từ danh mục của core |
 | `npm run build` | Build mọi workspace |
 | `npm run lint` | ESLint |
@@ -372,22 +502,6 @@ Nội dung chờ duyệt nằm ở **Quản trị → Kiểm duyệt nội dung*
 
 Đánh giá chỉ nhận từ người mua có đơn đã giao chứa sản phẩm đó. Các chính sách riêng của sàn như danh mục hàng cấm
 cần quy tắc bổ sung.
-
-### Worker đặt hàng
-
-Worker dùng `RABBITMQ_URL` (mặc định `amqp://localhost`) và lưu dữ liệu trong
-`NEXTSHOP_DB_PATH` (mặc định `.nextshop.sqlite` trong thư mục chạy lệnh).
-Với broker từ `docker-compose.yml`, đặt `RABBITMQ_URL=amqp://nextshop:nextshop@localhost:5672`.
-
-```sh
-npm run orders:worker
-npm test -w @nextshop/order-worker
-npm run seed:demo -w @nextshop/order-worker   # nạp dữ liệu demo vào SQLite
-```
-
-Worker đọc yêu cầu đã lưu từ `OrderStore.enqueue()` và gửi mã yêu cầu vào
-hàng đợi RabbitMQ. Checkout của giao diện đi qua service ordering (`POST /orders/checkout`), không dùng worker này;
-service ordering (giai đoạn 2) đã thay vai trò này, worker chỉ còn là bản thử nghiệm cũ.
 
 ### Dev server từ thiết bị khác
 

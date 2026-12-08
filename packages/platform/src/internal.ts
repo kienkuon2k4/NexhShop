@@ -1,5 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
+import type { InternalEndpoint } from '@nextshop/contracts';
+import { CORRELATION_HEADER, correlationId } from './context.ts';
 import { AppError, serviceUnavailable } from './http.ts';
 
 /**
@@ -42,7 +44,12 @@ export function createInternalClient(options: {
     try {
       response = await fetchImpl(`${base}${path}`, {
         method,
-        headers: { [INTERNAL_KEY_HEADER]: key, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+        headers: {
+          [INTERNAL_KEY_HEADER]: key,
+          // Nối log của service được gọi với request gốc.
+          ...(correlationId() ? { [CORRELATION_HEADER]: correlationId()! } : {}),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -56,4 +63,29 @@ export function createInternalClient(options: {
     }
     return data as T;
   };
+}
+
+/**
+ * Gọi một endpoint đã khai báo trong `internalApi` (@nextshop/contracts): body kiểm trước khi gửi, phản hồi kiểm
+ * theo hợp đồng và chỉ giữ các trường đã khai báo (bên gọi không vô tình phụ thuộc trường ngoài hợp đồng).
+ * Phản hồi sai hợp đồng: 502 CONTRACT_MISMATCH.
+ */
+export async function callInternal<Params, Body, Response>(
+  call: InternalClient,
+  endpoint: InternalEndpoint<Params, Body, Response>,
+  input: { params?: Params; body?: Body } = {},
+): Promise<Response> {
+  const body = endpoint.request.safeParse(input.body);
+  if (!body.success) {
+    throw new Error(`Body gửi ${endpoint.method} ${endpoint.route} không đúng hợp đồng: ${body.error.message}`);
+  }
+  const data = await call<unknown>(endpoint.method, endpoint.path(input.params as Params), body.data);
+  const parsed = endpoint.response.safeParse(data);
+  if (!parsed.success) {
+    // Chi tiết chỉ vào log (thuộc tính của lỗi), không trả cho trình duyệt.
+    throw Object.assign(
+      new AppError(502, 'CONTRACT_MISMATCH', `Dịch vụ ${endpoint.provider} trả dữ liệu không đúng hợp đồng.`),
+      { contract: { route: endpoint.route, issues: parsed.error.issues } });
+  }
+  return parsed.data;
 }

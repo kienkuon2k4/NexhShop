@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import Fastify from 'fastify';
 import { z } from 'zod';
 import {
   MEDIA_MAX_BYTES, createUploadRequestSchema, type MediaImageDto, type UploadTicketDto,
 } from '@nextshop/contracts';
 import { registerJwtAuthentication, remoteKeySet, requireRole, requireUser, type KeySet } from '@nextshop/platform/auth';
-import { AppError, errorHandler, notFound } from '@nextshop/platform/http';
+import { AppError, notFound } from '@nextshop/platform/http';
+import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
 import { processImage } from './images.ts';
 import type { Storage } from './storage.ts';
@@ -28,8 +28,7 @@ const imageKey = (id: string, file: 'display.webp' | 'thumb.webp') => `images/${
  * Ảnh đã xử lý được phát lại ở GET /media/files/:id/(display|thumb).webp (công khai, cache lâu).
  */
 export async function buildApp({ config, storage, keySet }: AppDeps) {
-  const app = Fastify({ logger: config.env === 'test' ? false : { level: config.logLevel }, bodyLimit: 16 * 1024 });
-  app.setErrorHandler(errorHandler);
+  const app = createServiceApp({ name: 'media', env: config.env, logLevel: config.logLevel, bodyLimit: 16 * 1024 });
   registerJwtAuthentication(app, keySet ?? remoteKeySet(`${config.identityUrl}/.well-known/jwks.json`));
 
   const publicUrl = (id: string, file: 'display.webp' | 'thumb.webp') => `${config.publicUrl}/${id}/${file}`;

@@ -11,9 +11,9 @@ COPY services/gateway/package.json services/gateway/
 COPY services/ordering/package.json services/ordering/
 COPY services/payment/package.json services/payment/
 COPY services/notification/package.json services/notification/
+COPY services/chat/package.json services/chat/
 COPY services/search/package.json services/search/
 COPY services/media/package.json services/media/
-COPY services/order-worker/package.json services/order-worker/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/platform/package.json packages/platform/
 RUN npm ci --omit=dev --workspace @nextshop/core

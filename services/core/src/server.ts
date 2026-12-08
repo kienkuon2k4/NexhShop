@@ -1,4 +1,5 @@
 import { Broker, EventConsumer, OutboxRelay } from '@nextshop/platform/messaging';
+import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { createDb, migrate } from './db.ts';
@@ -7,12 +8,16 @@ import { inventoryEventHandlers } from './modules/inventory/repository.ts';
 import { createProductReviewer } from './modules/moderation/checker.ts';
 import { createRedis } from './redis.ts';
 
+// Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
+startMetricsServer(metricsPortFromEnv());
+
 const config = loadConfig();
 const db = createDb(config.databaseUrl);
 const redis = await createRedis(config.redisUrl);
 const app = await buildApp({ config, db, redis });
 
-await migrate(db, message => app.log.info(message));
+// Triển khai thật (Kubernetes) chạy migration bằng Job riêng trước khi rollout: đặt MIGRATE_ON_START=false.
+if (process.env.MIGRATE_ON_START !== 'false') await migrate(db, message => app.log.info(message));
 
 // Đẩy sự kiện trong outbox (shop.approved, stock.reserved...) lên RabbitMQ. Broker tắt thì sự kiện nằm chờ, gửi khi nối lại.
 const broker = new Broker(config.rabbitmqUrl, app.log).start();

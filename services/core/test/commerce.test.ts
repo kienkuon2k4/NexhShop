@@ -113,6 +113,17 @@ describe('danh mục', () => {
     assert.deepEqual((await internal(['p-a', 'p-b'])).json().products.map((p: { id: string }) => p.id), ['p-b']);
     assert.equal((await internal()).json().products.length, 1);
   });
+
+  test('API nội bộ tra tên shop theo id người bán (cho service chat)', async () => {
+    const lookup = (sellerIds: string[], key = ctx.config.internalApiKey) => ctx.app.inject({
+      method: 'POST', url: '/internal/shops/lookup', payload: { sellerIds }, headers: { 'x-internal-key': key },
+    });
+    assert.equal((await lookup(['shop-a'], 'sai')).statusCode, 404);
+    assert.deepEqual((await lookup(['shop-b', 'shop-a', 'nobody'])).json().shops
+      .sort((x: { sellerId: string }, y: { sellerId: string }) => x.sellerId.localeCompare(y.sellerId)),
+    [{ sellerId: 'shop-a', shopName: 'Shop A' }, { sellerId: 'shop-b', shopName: 'Shop B' }]);
+    assert.deepEqual((await lookup([])).json(), { shops: [] });
+  });
 });
 
 describe('giữ hàng cho đơn (saga đặt hàng)', () => {

@@ -1,6 +1,6 @@
 # Hạ tầng dev cho NextShop.
 #   npm run infra:up              -> chỉ chạy hạ tầng (Postgres, Redis, RabbitMQ, Meilisearch, SeaweedFS), app chạy bằng npm run dev
-#   docker compose --profile app up -d --build  -> chạy cả identity, core, ordering, search, media, gateway, web và order-worker
+#   docker compose --profile app up -d --build  -> chạy cả identity, core, ordering, search, media, payment, notification, chat, gateway và web
 #   docker compose exec identity node src/scripts/seed-demo.ts   -> tài khoản demo
 #   docker compose exec core node src/scripts/seed-demo.ts       -> shop, sản phẩm, voucher demo
 #   docker compose exec ordering node src/scripts/seed-demo.ts   -> đơn demo
@@ -86,6 +86,7 @@ services:
       context: .
       dockerfile: services/identity/Dockerfile
     environment:
+      METRICS_PORT: 9464
       IDENTITY_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_identity
       REDIS_URL: redis://redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
@@ -115,6 +116,7 @@ services:
       context: .
       dockerfile: services/core/Dockerfile
     environment:
+      METRICS_PORT: 9464
       DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/${POSTGRES_DB:-nextshop}
       REDIS_URL: redis://redis:6379
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
@@ -140,6 +142,7 @@ services:
       context: .
       dockerfile: services/ordering/Dockerfile
     environment:
+      METRICS_PORT: 9464
       ORDERING_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_ordering
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
       REDIS_URL: redis://redis:6379
@@ -163,6 +166,7 @@ services:
       context: .
       dockerfile: services/search/Dockerfile
     environment:
+      METRICS_PORT: 9464
       MEILI_URL: http://meilisearch:7700
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-dev-meili-master-key}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
@@ -183,6 +187,7 @@ services:
       context: .
       dockerfile: services/media/Dockerfile
     environment:
+      METRICS_PORT: 9464
       S3_ENDPOINT: http://seaweedfs:8333
       # Địa chỉ trình duyệt dùng để PUT ảnh (presigned URL); đổi khi web mở ra ngoài máy này.
       S3_PUBLIC_ENDPOINT: ${S3_PUBLIC_ENDPOINT:-http://localhost:8333}
@@ -203,6 +208,7 @@ services:
       context: .
       dockerfile: services/payment/Dockerfile
     environment:
+      METRICS_PORT: 9464
       PAYMENT_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_payment
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
       IDENTITY_URL: http://identity:4100
@@ -229,6 +235,7 @@ services:
       context: .
       dockerfile: services/notification/Dockerfile
     environment:
+      METRICS_PORT: 9464
       NOTIFICATION_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_notification
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
       IDENTITY_URL: http://identity:4100
@@ -245,6 +252,25 @@ services:
       rabbitmq: { condition: service_healthy }
       identity: { condition: service_started }
 
+  chat:
+    restart: unless-stopped
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: services/chat/Dockerfile
+    environment:
+      METRICS_PORT: 9464
+      CHAT_DATABASE_URL: postgres://${POSTGRES_USER:-nextshop}:${POSTGRES_PASSWORD:-nextshop}@postgres:5432/nextshop_chat
+      IDENTITY_URL: http://identity:4100
+      CORE_URL: http://core:4000
+      INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key}
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4700/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      identity: { condition: service_started }
+
   gateway:
     restart: unless-stopped
     profiles: [app]
@@ -252,15 +278,20 @@ services:
       context: .
       dockerfile: services/gateway/Dockerfile
     environment:
+      METRICS_PORT: 9464
       CORE_URL: http://core:4000
       ORDERING_URL: http://ordering:4200
       SEARCH_URL: http://search:4300
       MEDIA_URL: http://media:4400
       PAYMENT_URL: http://payment:4500
       NOTIFICATION_URL: http://notification:4600
+      CHAT_URL: http://chat:4700
       IDENTITY_URL: http://identity:4100
       REDIS_URL: redis://redis:6379
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key}
+      # Giới hạn request mỗi IP mỗi phút; chạy thử tải (load/k6) từ một máy thì nới ra.
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-600}
+      AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-20}
     healthcheck:
       <<: *healthcheck
       # Gateway sống là đủ; /health của nó báo cả service phía sau, có thể 503 khi một service tắt.
@@ -280,23 +311,59 @@ services:
       - path: .env
         required: false
     ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
-    volumes: [web-data:/app/apps/web/data]
     depends_on:
       gateway: { condition: service_healthy }
-      rabbitmq: { condition: service_healthy }
 
-  order-worker:
+  # ---- Quan sát hệ thống: docker compose --profile app --profile observability up -d ----
+  # Grafana http://localhost:3001 (admin / GRAFANA_PASSWORD, mặc định admin): dashboard "NextShop — tổng quan service",
+  # Explore → Loki để xem log theo service/correlation id. Prometheus http://localhost:9090 (tab Alerts: cảnh báo).
+  prometheus:
     restart: unless-stopped
-    profiles: [app]
-    build:
-      context: .
-      dockerfile: services/order-worker/Dockerfile
+    profiles: [observability]
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+    volumes:
+      - ./infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/observability/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+
+  loki:
+    restart: unless-stopped
+    profiles: [observability]
+    image: grafana/loki:3.5.3
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./infra/observability/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+
+  # Gom log stdout của các container trong project này (qua Docker socket, chỉ đọc) đẩy vào Loki.
+  alloy:
+    restart: unless-stopped
+    profiles: [observability]
+    image: grafana/alloy:v1.10.0
+    command: ["run", "/etc/alloy/config.alloy", "--storage.path=/var/lib/alloy/data"]
     environment:
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
-      NEXTSHOP_DB_PATH: /data/nextshop.sqlite
-    volumes: [order-data:/data]
-    depends_on:
-      rabbitmq: { condition: service_healthy }
+      COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-nextshop}
+    volumes:
+      - ./infra/observability/alloy.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [loki]
+
+  grafana:
+    restart: unless-stopped
+    profiles: [observability]
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3001}:3000"]
+    volumes:
+      - ./infra/observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [prometheus, loki]
 
 volumes:
   postgres-data:
@@ -304,5 +371,6 @@ volumes:
   rabbitmq-data:
   meili-data:
   seaweed-data:
-  web-data:
-  order-data:
+  prometheus-data:
+  loki-data:
+  grafana-data:

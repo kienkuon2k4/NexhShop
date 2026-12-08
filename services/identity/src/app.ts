@@ -1,7 +1,6 @@
 import cookie from '@fastify/cookie';
-import Fastify, { type FastifyServerOptions } from 'fastify';
 import type { Db } from '@nextshop/platform/db';
-import { errorHandler } from '@nextshop/platform/http';
+import { createServiceApp } from '@nextshop/platform/service';
 import type { RedisClient } from '@nextshop/platform/redis';
 import type { Config } from './config.ts';
 import { googleRoutes } from './google.ts';
@@ -14,14 +13,11 @@ export type AppDeps = { config: Config; db: Db; redis: RedisClient; fetch?: type
 
 /** Service identity: tài khoản, phiên đăng nhập, sổ địa chỉ, đăng nhập Google, và ký token nội bộ. */
 export async function buildApp({ config, db, redis, fetch: fetchImpl = fetch }: AppDeps) {
-  const options: FastifyServerOptions = {
-    logger: config.env === 'test' ? false : { level: config.logLevel },
+  const app = createServiceApp({
+    name: 'identity', env: config.env, logLevel: config.logLevel, bodyLimit: 256 * 1024,
     // Xem IDENTITY_TRUST_PROXY trong config.ts. request.ip dùng cho giới hạn đăng nhập.
-    trustProxy: config.trustProxy === false ? false : (_address: string, hop: number) => hop < (config.trustProxy as number),
-    bodyLimit: 256 * 1024,
-  };
-  const app = Fastify(options);
-  app.setErrorHandler(errorHandler);
+    fastify: { trustProxy: config.trustProxy === false ? false : (_address: string, hop: number) => hop < (config.trustProxy as number) },
+  });
   await app.register(cookie);
 
   const tokens = await TokenIssuer.load(db, { privateKeyPem: config.jwtPrivateKey, ttlSeconds: config.accessTokenTtlSeconds });

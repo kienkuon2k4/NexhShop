@@ -132,37 +132,3 @@ describe('đánh giá', () => {
     assert.equal(review.comment, 'Shop lừa đảo, hàng nhái');
   });
 });
-
-describe('hỗ trợ khách hàng', () => {
-  test('mỗi người chỉ thấy hội thoại của mình; quản trị viên thấy và trả lời mọi hội thoại', async () => {
-    assert.equal((await call(null, 'GET', '/support/conversation')).statusCode, 401);
-    assert.equal((await call(buyer, 'GET', '/support/conversation')).json().conversation, null);
-    assert.equal((await call(buyer, 'POST', '/support/messages', { text: '   ' })).statusCode, 400);
-
-    const sent = (await call(buyer, 'POST', '/support/messages', { text: 'Đơn của tôi khi nào giao?' })).json().conversation;
-    assert.equal(sent.isConnectingAgent, true);
-    assert.equal(sent.unreadCountForAdmin, 1);
-    assert.equal(sent.messages[0].senderName, 'Tài khoản buyer');
-    assert.equal((await call(otherBuyer, 'GET', '/support/conversation')).json().conversation, null);
-    assert.equal((await call(buyer, 'GET', '/admin/support/conversations')).statusCode, 403);
-    assert.equal((await call(buyer, 'POST', '/admin/support/conversations/buyer/messages', { text: 'giả admin' })).statusCode, 403);
-
-    // Yêu cầu gặp người thật khi đang chờ thì không thêm thông báo trùng.
-    await call(buyer, 'POST', '/support/agent');
-    assert.equal((await call(buyer, 'GET', '/support/conversation')).json().conversation.messages.length, 1);
-    await call(buyer, 'POST', '/support/bot');
-    const reconnected = (await call(buyer, 'POST', '/support/agent')).json().conversation;
-    assert.equal(reconnected.messages.at(-1).senderName, 'Hệ Thống');
-    assert.equal(reconnected.unreadCountForAdmin, 2);
-
-    const [conversation] = (await call(admin, 'GET', '/admin/support/conversations')).json().conversations;
-    assert.equal(conversation.userEmail, 'buyer@test.vn');
-    assert.equal((await call(admin, 'POST', '/admin/support/conversations/buyer/read')).statusCode, 204);
-    const replied = (await call(admin, 'POST', '/admin/support/conversations/buyer/messages', { text: 'Chiều nay ạ.' }))
-      .json().conversation;
-    assert.equal(replied.unreadCountForAdmin, 0);
-    assert.equal(replied.messages.at(-1).sender, 'agent');
-    assert.equal((await call(buyer, 'GET', '/support/conversation')).json().conversation.messages.at(-1).text, 'Chiều nay ạ.');
-    assert.equal((await call(admin, 'POST', '/admin/support/conversations/nobody/messages', { text: 'x' })).statusCode, 404);
-  });
-});

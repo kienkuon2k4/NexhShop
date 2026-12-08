@@ -6,12 +6,13 @@ import { ORDER_STATUS_CHANGED, type OrderStatusChangedPayload, type UserDto } fr
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } from '@nextshop/platform/auth';
 import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
 import { AppError } from '@nextshop/platform/http';
+import { PgListener } from '@nextshop/platform/pg-listener';
 import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { migrate } from '../src/db.ts';
 import { sendDueEmails, type EmailMessage, type SendResult } from '../src/email.ts';
 import { notificationHandlers } from '../src/handlers.ts';
-import { NotificationHub } from '../src/hub.ts';
+import { CHANNEL } from '../src/repository.ts';
 import { draftsFor, emailHtml } from '../src/templates.ts';
 
 const TEST_DATABASE_URL = process.env.TEST_NOTIFICATION_DATABASE_URL
@@ -21,10 +22,10 @@ const config = { ...loadConfig({ NODE_ENV: 'test' }), databaseUrl: TEST_DATABASE
 const db = createDb(TEST_DATABASE_URL);
 await migrate(db);
 const quiet = { info: () => {}, warn: () => {} };
-const hub = new NotificationHub(TEST_DATABASE_URL, quiet).start();
+const hub = new PgListener({ databaseUrl: TEST_DATABASE_URL, channel: CHANNEL, log: quiet }).start();
 const { privateKey, publicKey } = await generateKeyPair(JWT_ALGORITHM);
 const jwk = { ...(await exportJWK(publicKey)), kid: 'test', alg: JWT_ALGORITHM };
-const app = await buildApp({ config, db, hub, keySet: localKeySet({ keys: [jwk] }), heartbeatMs: 200 });
+const app = await buildApp({ config, db, listener: hub, keySet: localKeySet({ keys: [jwk] }), heartbeatMs: 200 });
 await app.listen({ host: '127.0.0.1', port: 0 });
 const address = app.server.address();
 const base = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
@@ -185,7 +186,10 @@ describe('luồng SSE', () => {
 
 describe('gửi email', () => {
   const identity = (emails: Record<string, string | null>) => (async (_method: string, _path: string, body: unknown) => ({
-    users: (body as { ids: string[] }).ids.filter(id => id in emails).map(id => ({ id, email: emails[id] })),
+    // Đúng hợp đồng internalApi.usersLookup: người identity không biết (null ở đây) thì không có trong kết quả.
+    users: (body as { ids: string[] }).ids.filter(id => emails[id]).map(id => ({
+      id, email: emails[id], name: id, role: 'CUSTOMER', phone: null,
+    })),
   })) as Parameters<typeof sendDueEmails>[0]['identity'];
 
   const statuses = async () => (await db.query(`

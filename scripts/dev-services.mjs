@@ -1,4 +1,4 @@
-// Chạy identity, core, ordering, search, media, payment, notification và gateway cùng lúc (chế độ watch), gộp log có tiền tố tên service.
+// Chạy identity, core, ordering, search, media, payment, notification, chat và gateway cùng lúc (chế độ watch), gộp log có tiền tố tên service.
 // Dừng bằng Ctrl+C: tắt tất cả. Một service thoát thì các service khác vẫn chạy.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -11,6 +11,7 @@ const services = [
   { name: 'media', color: 31 },
   { name: 'payment', color: 92 },
   { name: 'notification', color: 95 },
+  { name: 'chat', color: 96 },
   { name: 'gateway', color: 33 },
 ];
 

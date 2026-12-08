@@ -1,21 +1,30 @@
 import { createDb, ensureDatabase } from '@nextshop/platform/db';
 import { createInternalClient } from '@nextshop/platform/internal';
 import { Broker, EventConsumer } from '@nextshop/platform/messaging';
+import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
+import { PgListener } from '@nextshop/platform/pg-listener';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { migrate } from './db.ts';
 import { resendSender, startEmailLoop } from './email.ts';
 import { notificationHandlers } from './handlers.ts';
-import { NotificationHub } from './hub.ts';
+import { CHANNEL } from './repository.ts';
+
+// Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
+startMetricsServer(metricsPortFromEnv());
 
 const config = loadConfig();
 // Tạo database riêng của notification nếu chưa có (cần quyền CREATEDB; không có quyền thì database phải được tạo sẵn).
 await ensureDatabase(config.databaseUrl).catch(error => console.warn('Không tự tạo được database notification:', error.message));
 const db = createDb(config.databaseUrl);
-await migrate(db, message => console.log(message));
+// Triển khai thật (Kubernetes) chạy migration bằng Job riêng trước khi rollout: đặt MIGRATE_ON_START=false.
+if (process.env.MIGRATE_ON_START !== 'false') await migrate(db, message => console.log(message));
 
-const hub = new NotificationHub(config.databaseUrl, { info: message => console.log(message), warn: (obj, message) => console.warn(message, obj) }).start();
-const app = await buildApp({ config, db, hub });
+const listener = new PgListener({
+  databaseUrl: config.databaseUrl, channel: CHANNEL,
+  log: { info: message => console.log(message), warn: (obj, message) => console.warn(message, obj) },
+}).start();
+const app = await buildApp({ config, db, listener });
 const broker = new Broker(config.rabbitmqUrl, app.log).start();
 await new EventConsumer({ db, broker, queue: 'notification', handlers: notificationHandlers(config.webUrl), log: app.log }).start();
 const emails = startEmailLoop({
@@ -37,7 +46,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     app.log.info(`Nhận ${signal}, đang dừng...`);
     await app.close();
     await emails.close();
-    await hub.close();
+    await listener.close();
     await broker.close();
     await db.end().catch(() => {});
     process.exit(0);

@@ -132,7 +132,7 @@ export async function createTestContext(options: { config?: Partial<Config>; aiR
     async reset() {
       await db.query(`TRUNCATE catalog.products,
         promotions.vouchers, promotions.flash_sale_requests, promotions.boosts, catalog.reservations, reviews.purchases,
-        shops.shops, shops.applications, reviews.reviews, moderation.entries, support.conversations,
+        shops.shops, shops.applications, reviews.reviews, moderation.entries,
         messaging.outbox, messaging.inbox CASCADE`);
       await db.query(`UPDATE finance.settings SET commission_rate = 8`);
       await redis.flushDb();

@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@fastify/reply-from": "^12.9.2",
+    "@nextshop/contracts": "*",
     "@nextshop/platform": "*",
     "fastify": "^5.12.8",
     "zod": "^4.6.7"

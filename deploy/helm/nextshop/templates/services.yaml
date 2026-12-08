@@ -1,0 +1,99 @@
+{{- range $name, $svc := .Values.services }}
+{{- $resources := $svc.resources | default $.Values.defaults.resources }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "nextshop.labels" (list $ $name) | nindent 4 }}
+spec:
+  {{- if not ($svc.hpa | default $.Values.defaults.hpa) }}
+  replicas: {{ $svc.replicas | default 1 }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  selector:
+    matchLabels: {{- include "nextshop.selector" (list $ $name) | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "nextshop.labels" (list $ $name) | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9464"
+        prometheus.io/path: /metrics
+    spec:
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml $.Values.common.podSecurityContext | nindent 8 }}
+      terminationGracePeriodSeconds: {{ $.Values.common.terminationGracePeriodSeconds }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "nextshop.image" (list $ $name) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          securityContext: {{- toYaml $.Values.common.securityContext | nindent 12 }}
+          ports:
+            - { name: http, containerPort: {{ $svc.port }} }
+            - { name: metrics, containerPort: 9464 }
+          env: {{- include "nextshop.env" (list $ $svc) | nindent 12 }}
+          # Liveness: tiến trình còn sống. Readiness: phụ thuộc (Postgres, Redis...) trả lời; lỗi thì ngừng nhận traffic.
+          startupProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 2
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: { path: /health/live, port: http }
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          lifecycle:
+            preStop:
+              exec: { command: ["sleep", "{{ $.Values.common.preStopSleepSeconds }}"] }
+          resources: {{- toYaml $resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "nextshop.labels" (list $ $name) | nindent 4 }}
+spec:
+  selector: {{- include "nextshop.selector" (list $ $name) | nindent 4 }}
+  ports:
+    - { name: http, port: {{ $svc.port }}, targetPort: http }
+    - { name: metrics, port: 9464, targetPort: metrics }
+{{- with ($svc.hpa | default $.Values.defaults.hpa) }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+  labels: {{- include "nextshop.labels" (list $ $name) | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ $name }} }
+  minReplicas: {{ .minReplicas }}
+  maxReplicas: {{ .maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: {{ .targetCPUUtilizationPercentage }} }
+{{- end }}
+{{- with ($svc.pdb | default $.Values.defaults.pdb) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "nextshop.labels" (list $ $name) | nindent 4 }}
+spec:
+  minAvailable: {{ .minAvailable }}
+  selector:
+    matchLabels: {{- include "nextshop.selector" (list $ $name) | nindent 6 }}
+{{- end }}
+{{- end }}

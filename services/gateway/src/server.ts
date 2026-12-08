@@ -1,6 +1,10 @@
+import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { createRedis } from '@nextshop/platform/redis';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
+
+// Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
+startMetricsServer(metricsPortFromEnv());
 
 const config = loadConfig();
 const redis = await createRedis(config.redisUrl);

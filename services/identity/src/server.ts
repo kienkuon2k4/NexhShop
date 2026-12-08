@@ -1,16 +1,21 @@
 import { createDb, ensureDatabase } from '@nextshop/platform/db';
 import { Broker, EventConsumer } from '@nextshop/platform/messaging';
+import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { createRedis } from '@nextshop/platform/redis';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { migrate } from './db.ts';
 import { eventHandlers } from './internal.ts';
 
+// Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
+startMetricsServer(metricsPortFromEnv());
+
 const config = loadConfig();
 // Tạo database riêng của identity nếu chưa có (cần quyền CREATEDB; không có quyền thì database phải được tạo sẵn).
 await ensureDatabase(config.databaseUrl).catch(error => console.warn('Không tự tạo được database identity:', error.message));
 const db = createDb(config.databaseUrl);
-await migrate(db, message => console.log(message));
+// Triển khai thật (Kubernetes) chạy migration bằng Job riêng trước khi rollout: đặt MIGRATE_ON_START=false.
+if (process.env.MIGRATE_ON_START !== 'false') await migrate(db, message => console.log(message));
 const redis = await createRedis(config.redisUrl);
 const app = await buildApp({ config, db, redis });
 

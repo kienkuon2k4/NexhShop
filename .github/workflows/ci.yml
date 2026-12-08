@@ -72,6 +72,19 @@ jobs:
           restore-keys: nextjs-${{ hashFiles('package-lock.json') }}-
       - run: npm run build
 
+  helm:
+    name: Helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/helm/nextshop
+      # Render với mọi tùy chọn bật rồi kiểm schema Kubernetes (PodMonitor là CRD: bỏ qua khi không có schema).
+      - run: helm template ci deploy/helm/nextshop --set podMonitor.enabled=true > rendered.yaml
+      - run: |
+          docker run --rm -v "$PWD:/w" ghcr.io/yannh/kubeconform:v0.7.0 \
+            -strict -summary -ignore-missing-schemas -kubernetes-version 1.31.0 /w/rendered.yaml
+
   docker:
     name: Docker images
     runs-on: ubuntu-latest
@@ -82,8 +95,8 @@ jobs:
       - run: docker compose --profile app build
       - name: Smoke test
         run: |
-          docker compose --profile app up -d --wait postgres redis rabbitmq meilisearch seaweedfs identity core ordering search media payment notification gateway
-          docker compose --profile app up -d web order-worker
+          docker compose --profile app up -d --wait postgres redis rabbitmq meilisearch seaweedfs identity core ordering search media payment notification chat gateway
+          docker compose --profile app up -d web
           for i in $(seq 1 30); do
             curl -sf -o /dev/null http://127.0.0.1:3000/ && break
             sleep 2
@@ -95,15 +108,20 @@ jobs:
           curl -s -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:3000/?view=cart" | grep -q '/gio-hang'
           # Identity chạy production, chưa cấu hình Google: không có chế độ demo, chuyển về trang báo chưa cấu hình.
           curl -s -o /dev/null -w '%{redirect_url}' http://127.0.0.1:3000/api/v1/auth/google/start | grep -q 'xac-minh-google?status=config'
-          test "$(docker compose ps order-worker --format '{{.State}}')" = running
           # Web chuyển /api/v1 sang gateway; gateway báo các service phía sau đều chạy.
-          curl -sf http://127.0.0.1:3000/api/v1/health | grep -q '"identity":"up","ordering":"up","search":"up","media":"up","payment":"up","notification":"up","core":"up"'
+          curl -sf http://127.0.0.1:3000/api/v1/health | grep -q '"identity":"up","ordering":"up","search":"up","media":"up","payment":"up","notification":"up","chat":"up","core":"up"'
+          # Metrics chỉ ở cổng nội bộ của từng service, không qua gateway/web.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/v1/metrics)" = 404
+          docker compose exec -T core wget -qO- http://127.0.0.1:9464/metrics | grep -q 'http_server_duration_seconds_count{service="core"'
+          # Mã request đi xuyên qua và được trả lại.
+          curl -s -D - -o /dev/null -H 'x-request-id: ci-trace-1' http://127.0.0.1:3000/api/v1/catalog/products | grep -qi '^x-request-id: ci-trace-1'
           # API nội bộ không mở ra ngoài.
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/v1/internal/users/lookup)" = 404
           # Tài khoản demo ở identity, shop và sản phẩm ở core, đơn ở ordering. Đăng nhập và dùng lại cookie phiên.
           docker compose exec -T identity node src/scripts/seed-demo.ts
           docker compose exec -T core node src/scripts/seed-demo.ts
           docker compose exec -T ordering node src/scripts/seed-demo.ts
+          docker compose exec -T chat node src/scripts/seed-demo.ts
           curl -sf -c jar.txt -H 'content-type: application/json' \
             -d '{"email":"customer@nextshop.vn","password":"123456"}' http://127.0.0.1:3000/api/v1/auth/login
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/auth/me | grep -q usr-cust-01
@@ -202,7 +220,7 @@ jobs:
           for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:3000/api/v1/catalog/products && break; sleep 1; done
           AGAIN=$(checkout COD)
           wait_checkout "$AGAIN" 30
-          for service in identity core ordering search media payment notification gateway; do
+          for service in identity core ordering search media payment notification chat gateway; do
             test "$(docker inspect -f '{{.RestartCount}}' "$(docker compose ps -q $service)")" = 0
           done
           # Gian hàng: hồ sơ demo chờ duyệt; duyệt xong core phát sự kiện shop.approved qua RabbitMQ,
@@ -242,6 +260,15 @@ jobs:
           # Chat hỗ trợ: phải đăng nhập, mỗi người chỉ thấy hội thoại của mình.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/v1/support/conversation)" = 401
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/support/conversation | grep -q 'customer@nextshop.vn'
+          # Chat thời gian thực (service chat, SSE): quản trị viên trả lời thì luồng của người dùng nhận tín hiệu ngay.
+          curl -sN -b jar.txt --max-time 15 http://127.0.0.1:3000/api/v1/support/stream > chat-sse.txt &
+          CHAT_SSE=$!
+          sleep 1
+          curl -sf -b admin.txt -H 'content-type: application/json' -d '{"text":"Chào bạn, shop hỗ trợ ngay"}' \
+            http://127.0.0.1:3000/api/v1/admin/support/conversations/usr-cust-01/messages | grep -q 'shop hỗ trợ ngay'
+          for i in $(seq 1 10); do grep -q '^event: changed' chat-sse.txt && break; sleep 1; done
+          kill "$CHAT_SSE" 2>/dev/null || true
+          grep -q '"conversationId":"usr-cust-01"' chat-sse.txt
           curl -sf -b admin.txt http://127.0.0.1:3000/api/v1/admin/moderation | grep -q '"entries"'
       - name: Logs khi lỗi
         if: failure()

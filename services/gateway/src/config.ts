@@ -11,6 +11,7 @@ const configSchema = z.object({
   MEDIA_URL: z.url().default('http://localhost:4400'),
   PAYMENT_URL: z.url().default('http://localhost:4500'),
   NOTIFICATION_URL: z.url().default('http://localhost:4600'),
+  CHAT_URL: z.url().default('http://localhost:4700'),
   IDENTITY_URL: z.url().default('http://localhost:4100'),
   REDIS_URL: z.string().default('redis://localhost:6379'),
   // Khóa cho API nội bộ (/internal/*) giữa các service. Bắt buộc ở production.
@@ -36,6 +37,7 @@ export type Config = {
   mediaUrl: string;
   paymentUrl: string;
   notificationUrl: string;
+  chatUrl: string;
   identityUrl: string;
   redisUrl: string;
   internalApiKey: string;
@@ -67,6 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     mediaUrl: c.MEDIA_URL.replace(/\/+$/, ''),
     paymentUrl: c.PAYMENT_URL.replace(/\/+$/, ''),
     notificationUrl: c.NOTIFICATION_URL.replace(/\/+$/, ''),
+    chatUrl: c.CHAT_URL.replace(/\/+$/, ''),
     identityUrl: c.IDENTITY_URL.replace(/\/+$/, ''),
     redisUrl: c.REDIS_URL,
     internalApiKey: c.INTERNAL_API_KEY || DEV_INTERNAL_API_KEY,

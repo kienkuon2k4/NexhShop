@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyBaseLogger } from 'fastify';
-import type { InternalClient } from '@nextshop/platform/internal';
+import { internalApi } from '@nextshop/contracts';
+import { callInternal, type InternalClient } from '@nextshop/platform/internal';
 import { AppError } from '@nextshop/platform/http';
 
 type Entry = { token: string; expiresAt: number };
@@ -34,6 +35,8 @@ export class SessionTokenExchanger {
    * request đi tiếp như khách (xem danh mục vẫn được), route cần đăng nhập ở service sẽ trả 401.
    */
   async tokenFor(sessionToken: string): Promise<Exchange> {
+    // Cookie không thể là phiên hợp lệ (rỗng, quá dài): khỏi hỏi identity.
+    if (!internalApi.sessionToken.request.safeParse({ sessionToken }).success) return { token: null, unavailable: false };
     const key = hash(sessionToken);
     const cached = this.cache.get(key);
     if (cached && cached.expiresAt > this.now()) return { token: cached.token, unavailable: false };
@@ -53,8 +56,7 @@ export class SessionTokenExchanger {
 
   private async exchange(key: string, sessionToken: string) {
     try {
-      const { token, expiresIn } = await this.call<{ token: string; expiresIn: number }>(
-        'POST', '/internal/session-token', { sessionToken });
+      const { token, expiresIn } = await callInternal(this.call, internalApi.sessionToken, { body: { sessionToken } });
       // Giữ token ít hơn hạn của nó ít nhất 10 giây để service không nhận token sắp hết hạn.
       const keepMs = Math.min(this.cacheMs, (expiresIn - 10) * 1000);
       if (keepMs > 0) {

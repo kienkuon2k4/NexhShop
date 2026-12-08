@@ -1,5 +1,5 @@
-import { PRODUCT_CHANGED, productChangedPayloadSchema, type SearchProductDto } from '@nextshop/contracts';
-import type { InternalClient } from '@nextshop/platform/internal';
+import { internalApi, PRODUCT_CHANGED, productChangedPayloadSchema, type SearchProductDto } from '@nextshop/contracts';
+import { callInternal, type InternalClient } from '@nextshop/platform/internal';
 import type { EventHandler } from '@nextshop/platform/messaging';
 import { toDocument } from './documents.ts';
 import type { Meili } from './meili.ts';
@@ -8,7 +8,7 @@ import type { Meili } from './meili.ts';
 export type CatalogSource = (ids?: string[]) => Promise<SearchProductDto[]>;
 
 export const httpCatalogSource = (call: InternalClient): CatalogSource => async ids => {
-  const { products } = await call<{ products: SearchProductDto[] }>('POST', '/internal/catalog/search-documents', { ids });
+  const { products } = await callInternal(call, internalApi.catalogSearchDocuments, { body: { ids } });
   return products;
 };
 

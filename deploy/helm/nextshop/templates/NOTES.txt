@@ -1,0 +1,4 @@
+NextShop đã cài vào namespace {{ .Release.Namespace }}.
+- Web: https://{{ .Values.ingress.host }}
+- Secret cần có: {{ .Values.secretName }} (xem README, mục Kubernetes).
+- Migration chạy bằng Job migrate-<service> trước mỗi lần cài/nâng cấp: kubectl logs job/migrate-core

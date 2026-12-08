@@ -1,7 +1,6 @@
-import Fastify from 'fastify';
 import { registerJwtAuthentication, remoteKeySet, type KeySet } from '@nextshop/platform/auth';
 import type { Db } from '@nextshop/platform/db';
-import { errorHandler } from '@nextshop/platform/http';
+import { createServiceApp } from '@nextshop/platform/service';
 import { createInternalClient } from '@nextshop/platform/internal';
 import { httpAddressBook, type AddressBook } from './addresses.ts';
 import type { Config } from './config.ts';
@@ -24,11 +23,7 @@ export type AppDeps = {
  * Người dùng đến từ token nội bộ do gateway gắn (xem packages/platform/src/auth.ts).
  */
 export async function buildApp({ config, db, keySet, addresses, gate = null }: AppDeps) {
-  const app = Fastify({
-    logger: config.env === 'test' ? false : { level: config.logLevel },
-    bodyLimit: 256 * 1024,
-  });
-  app.setErrorHandler(errorHandler);
+  const app = createServiceApp({ name: 'ordering', env: config.env, logLevel: config.logLevel, bodyLimit: 256 * 1024 });
   registerJwtAuthentication(app, keySet ?? remoteKeySet(`${config.identityUrl}/.well-known/jwks.json`));
 
   app.get('/health', async (_request, reply) => {

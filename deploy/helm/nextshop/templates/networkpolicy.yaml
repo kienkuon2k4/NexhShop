@@ -1,0 +1,33 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $part := dict "app.kubernetes.io/part-of" "nextshop" }}
+---
+# Mặc định: pod NextShop chỉ nhận kết nối từ pod NextShop khác (cổng HTTP và metrics); Prometheus cần thêm luật riêng.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: nextshop-internal
+spec:
+  podSelector:
+    matchLabels: {{- toYaml $part | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{- toYaml $part | nindent 14 }}
+---
+# Web nhận kết nối từ ingress controller (mọi namespace).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-from-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: web
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - { port: {{ .Values.web.port }} }
+{{- end }}

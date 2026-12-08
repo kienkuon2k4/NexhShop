@@ -40,7 +40,8 @@ interface ChatContextType {
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
 
-const POLL_MS = 3000;
+/** Hỏi lại định kỳ chỉ khi luồng thời gian thực không kết nối được. */
+const FALLBACK_POLL_MS = 10_000;
 
 const timeOf = (iso: string) =>
   new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
@@ -115,8 +116,8 @@ function playNotificationChime() {
 const countMessages = (list: ChatConversation[]) => list.reduce((sum, c) => sum + c.messages.length, 0);
 
 /**
- * Hội thoại hỗ trợ lưu trên core: người dùng chỉ đọc/ghi hội thoại của mình (theo phiên đăng nhập),
- * quản trị viên đọc và trả lời mọi hội thoại. Cập nhật bằng cách hỏi lại định kỳ.
+ * Hội thoại hỗ trợ lưu ở service chat: người dùng chỉ đọc/ghi hội thoại của mình (theo phiên đăng nhập),
+ * quản trị viên đọc và trả lời mọi hội thoại (service chat). Tin mới đến thời gian thực qua SSE.
  */
 export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
@@ -153,15 +154,44 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     apply(userId, conversation ? toUiConversation(conversation) : null, admin?.conversations.map(toUiConversation));
   }, [userId, isAdmin, apply]);
 
+  // Tin mới đến qua Server-Sent Events: service chat báo "hội thoại X vừa đổi" thì tải lại. Mỗi lần (nối lại) kết nối
+  // cũng tải lại để bù những gì lỡ. Luồng bị từ chối (401, 503) thì thử lại sau, trong lúc đó hỏi lại định kỳ.
   useEffect(() => {
     if (!userId) return;
     let active = true;
+    let source: EventSource | null = null;
+    let debounce: ReturnType<typeof setTimeout> | null = null;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    let fallback: ReturnType<typeof setInterval> | null = null;
     const tick = () => load().catch(error => { if (active) console.warn('Không tải được hội thoại hỗ trợ:', error); });
+    const schedule = () => {
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(tick, 150);
+    };
+    const connect = () => {
+      if (!active) return;
+      source = new EventSource('/api/v1/support/stream');
+      source.onopen = () => {
+        if (fallback) clearInterval(fallback);
+        fallback = null;
+        tick();
+      };
+      source.addEventListener('changed', schedule);
+      source.onerror = () => {
+        if (source?.readyState !== EventSource.CLOSED) return;
+        source.close();
+        fallback ??= setInterval(tick, FALLBACK_POLL_MS);
+        retry = setTimeout(connect, 15_000);
+      };
+    };
     tick();
-    const timer = setInterval(tick, POLL_MS);
+    connect();
     return () => {
       active = false;
-      clearInterval(timer);
+      source?.close();
+      if (debounce) clearTimeout(debounce);
+      if (retry) clearTimeout(retry);
+      if (fallback) clearInterval(fallback);
     };
   }, [userId, load]);
 

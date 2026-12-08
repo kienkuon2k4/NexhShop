@@ -1,9 +1,8 @@
-import Fastify from 'fastify';
 import { registerJwtAuthentication, remoteKeySet, type KeySet } from '@nextshop/platform/auth';
 import { createInternalClient } from '@nextshop/platform/internal';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
-import { errorHandler } from './http/errors.ts';
+import { createServiceApp } from '@nextshop/platform/service';
 import { internalRoutes } from './internal.ts';
 import { catalogRoutes } from './modules/catalog/routes.ts';
 import { financeRoutes } from './modules/finance/routes.ts';
@@ -12,7 +11,6 @@ import { createContentChecker, type ContentChecker } from './modules/moderation/
 import { moderationRoutes } from './modules/moderation/routes.ts';
 import * as reviews from './modules/reviews/repository.ts';
 import { reviewRoutes } from './modules/reviews/routes.ts';
-import { supportRoutes } from './modules/support/routes.ts';
 import { promotionRoutes } from './modules/promotions/routes.ts';
 import { shopRoutes } from './modules/shops/routes.ts';
 import type { RedisClient } from './redis.ts';
@@ -39,11 +37,7 @@ export type AppDeps = {
 export async function buildApp({
   config, db, redis, check: checkOverride, aiReview = !!config.openaiApiKey, keySet, users: usersOverride,
 }: AppDeps) {
-  const app = Fastify({
-    logger: config.env === 'test' ? false : { level: config.logLevel },
-    bodyLimit: 1024 * 1024,
-  });
-  app.setErrorHandler(errorHandler);
+  const app = createServiceApp({ name: 'core', env: config.env, logLevel: config.logLevel, bodyLimit: 1024 * 1024 });
   registerJwtAuthentication(app, keySet ?? remoteKeySet(`${config.identityUrl}/.well-known/jwks.json`));
 
   const users = usersOverride ?? httpUserDirectory(createInternalClient({
@@ -67,7 +61,6 @@ export async function buildApp({
   await app.register(async scope => promotionRoutes(scope, { db }));
   await app.register(async scope => financeRoutes(scope, { db }));
   await app.register(async scope => reviewRoutes(scope, { db, check }));
-  await app.register(async scope => supportRoutes(scope, { db, users }));
   // Nội dung được duyệt do module sở hữu đăng lên.
   await app.register(async scope => moderationRoutes(scope, {
     db,

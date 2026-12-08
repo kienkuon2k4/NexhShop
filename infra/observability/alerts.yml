@@ -1,0 +1,42 @@
+# Cảnh báo cơ bản (xem trong Prometheus → Alerts; nối Alertmanager khi chạy thật).
+groups:
+  - name: nextshop
+    rules:
+      - alert: ServiceDown
+        expr: up{job="nextshop"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Service {{ $labels.instance }} không trả lời /metrics hơn 1 phút"
+      - alert: HighErrorRate
+        expr: |
+          sum by (service) (rate(http_server_duration_seconds_count{status=~"5.."}[5m]))
+            / sum by (service) (rate(http_server_duration_seconds_count[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }}: hơn 5% request lỗi 5xx trong 5 phút"
+      - alert: SlowRequests
+        expr: |
+          histogram_quantile(0.95, sum by (service, le) (rate(http_server_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }}: p95 thời gian xử lý trên 1 giây"
+      - alert: EventsToDlq
+        expr: sum by (queue) (increase(events_handled_total{outcome="dlq"}[15m])) > 0
+        labels: { severity: warning }
+        annotations:
+          summary: "Hàng đợi {{ $labels.queue }} có sự kiện vào DLQ (npm run dlq -- {{ $labels.queue }})"
+      - alert: DlqNotEmpty
+        expr: rabbitmq_detailed_queue_messages{queue=~".*\\.dlq"} > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.queue }} còn {{ $value }} tin chờ xử lý"
+      - alert: InfrastructureOutage
+        expr: sum by (queue) (rate(events_handled_total{outcome="outage"}[5m])) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.queue }}: sự kiện liên tục gặp lỗi hạ tầng (Postgres/Redis tắt?)"

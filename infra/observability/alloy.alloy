@@ -1,0 +1,51 @@
+// Grafana Alloy: đọc log stdout của các container trong project compose, đẩy vào Loki.
+// Log của service là JSON (pino): tách service, level, correlationId để lọc trong Grafana.
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "compose" {
+  targets = discovery.docker.containers.targets
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    regex         = sys.env("COMPOSE_PROJECT")
+    action        = "keep"
+  }
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "container"
+  }
+}
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.compose.output
+  relabel_rules = discovery.relabel.compose.rules
+  forward_to    = [loki.process.json.receiver]
+}
+
+loki.process "json" {
+  stage.json {
+    expressions = { level = "level", correlation_id = "correlationId", service = "service" }
+  }
+  // pino ghi level dạng số: 30 info, 40 warn, 50 error.
+  stage.template {
+    source   = "level"
+    // Dòng không phải JSON (Postgres, RabbitMQ...): không có level, để trống thì nhãn bị bỏ.
+    template = "{{ if .Value }}{{ if eq .Value \"20\" }}debug{{ else if eq .Value \"30\" }}info{{ else if eq .Value \"40\" }}warn{{ else if eq .Value \"50\" }}error{{ else if eq .Value \"60\" }}fatal{{ else }}{{ .Value }}{{ end }}{{ end }}"
+  }
+  stage.labels {
+    values = { level = "", service = "" }
+  }
+  // correlationId nhiều giá trị: để ở structured metadata, không làm nhãn.
+  stage.structured_metadata {
+    values = { correlation_id = "" }
+  }
+  forward_to = [loki.write.default.receiver]
+}
+
+loki.write "default" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

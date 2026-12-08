@@ -29,6 +29,8 @@ export async function orderingRoutes(app: FastifyInstance, { db, addresses, gate
     const address = await addresses.findAddress(buyer.id, input.addressId);
     if (!address) throw new AppError(400, 'ADDRESS_NOT_FOUND', 'Không tìm thấy địa chỉ nhận hàng. Vui lòng chọn lại.');
     const checkout = await repo.requestCheckout(db, buyer, address, input, gate);
+    // Nối mã request với saga: các sự kiện của lần đặt hàng mang correlationId = checkoutId.
+    request.log.info({ checkoutId: checkout.id, status: checkout.status }, 'Nhận đặt hàng');
     return reply.status(checkout.status === 'PROCESSING' ? 202 : 200).send({ checkout });
   });
 

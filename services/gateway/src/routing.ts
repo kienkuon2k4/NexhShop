@@ -1,5 +1,5 @@
 /** Service phía sau gateway. Thêm service mới: thêm tên ở đây, địa chỉ trong config và luật trong ROUTES. */
-export type ServiceName = 'identity' | 'ordering' | 'search' | 'media' | 'payment' | 'notification' | 'core';
+export type ServiceName = 'identity' | 'ordering' | 'search' | 'media' | 'payment' | 'notification' | 'chat' | 'core';
 
 /** Tên hiển thị trong thông báo lỗi khi service không trả lời. */
 export const SERVICE_LABELS: Record<ServiceName, string> = {
@@ -9,6 +9,7 @@ export const SERVICE_LABELS: Record<ServiceName, string> = {
   media: 'ảnh',
   payment: 'thanh toán',
   notification: 'thông báo',
+  chat: 'chat hỗ trợ',
   core: 'cửa hàng',
 };
 
@@ -36,6 +37,8 @@ const ROUTES: Rule[] = [
   { service: 'payment', prefix: '/seller/payouts' },
   { service: 'payment', prefix: '/admin/payouts' },
   { service: 'notification', prefix: '/notifications' },
+  { service: 'chat', prefix: '/support' },
+  { service: 'chat', prefix: '/admin/support' },
 ];
 
 const matches = (path: string, rule: Rule) =>

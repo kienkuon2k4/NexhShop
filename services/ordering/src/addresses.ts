@@ -1,6 +1,6 @@
-import type { AddressDto } from '@nextshop/contracts';
+import { internalApi, type AddressDto } from '@nextshop/contracts';
 import { AppError } from '@nextshop/platform/http';
-import type { InternalClient } from '@nextshop/platform/internal';
+import { callInternal, type InternalClient } from '@nextshop/platform/internal';
 
 /** Sổ địa chỉ thuộc service identity; ordering chụp địa chỉ vào đơn lúc đặt hàng. */
 export interface AddressBook {
@@ -12,8 +12,7 @@ export function httpAddressBook(call: InternalClient): AddressBook {
   return {
     async findAddress(userId, addressId) {
       try {
-        const { address } = await call<{ address: AddressDto }>('GET',
-          `/internal/users/${encodeURIComponent(userId)}/addresses/${encodeURIComponent(addressId)}`);
+        const { address } = await callInternal(call, internalApi.userAddress, { params: { userId, addressId } });
         return address;
       } catch (error) {
         if (error instanceof AppError && error.status === 404) return null;

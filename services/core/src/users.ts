@@ -1,6 +1,6 @@
-import type { AddressDto, UserDto } from '@nextshop/contracts';
+import { internalApi, type AddressDto, type UserDto } from '@nextshop/contracts';
 import { AppError } from './http/errors.ts';
-import type { InternalClient } from '@nextshop/platform/internal';
+import { callInternal, type InternalClient } from '@nextshop/platform/internal';
 
 /**
  * Thông tin người dùng do service identity sở hữu. Core không đọc database của identity mà hỏi qua API nội bộ.
@@ -18,13 +18,12 @@ export function httpUserDirectory(call: InternalClient): UserDirectory {
     async findUsers(ids) {
       const unique = [...new Set(ids)];
       if (!unique.length) return new Map();
-      const { users } = await call<{ users: UserDto[] }>('POST', '/internal/users/lookup', { ids: unique });
+      const { users } = await callInternal(call, internalApi.usersLookup, { body: { ids: unique } });
       return new Map(users.map(user => [user.id, user]));
     },
     async findAddress(userId, addressId) {
       try {
-        const { address } = await call<{ address: AddressDto }>('GET',
-          `/internal/users/${encodeURIComponent(userId)}/addresses/${encodeURIComponent(addressId)}`);
+        const { address } = await callInternal(call, internalApi.userAddress, { params: { userId, addressId } });
         return address;
       } catch (error) {
         if (error instanceof AppError && error.status === 404) return null;

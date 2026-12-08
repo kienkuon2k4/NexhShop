@@ -9,9 +9,9 @@ COPY services/gateway/package.json services/gateway/
 COPY services/ordering/package.json services/ordering/
 COPY services/payment/package.json services/payment/
 COPY services/notification/package.json services/notification/
+COPY services/chat/package.json services/chat/
 COPY services/search/package.json services/search/
 COPY services/media/package.json services/media/
-COPY services/order-worker/package.json services/order-worker/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/platform/package.json packages/platform/
 RUN npm ci --workspace @nextshop/web
@@ -29,13 +29,11 @@ FROM node:22-alpine AS runner
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000 \
-    HOSTNAME=0.0.0.0 \
-    NEXTSHOP_DATA_DIR=/app/apps/web/data
+    HOSTNAME=0.0.0.0
 WORKDIR /app
 COPY --from=build --chown=node:node /app/apps/web/.next/standalone ./
 COPY --from=build --chown=node:node /app/apps/web/.next/static ./apps/web/.next/static
 COPY --from=build --chown=node:node /app/apps/web/public ./apps/web/public
-RUN mkdir -p "$NEXTSHOP_DATA_DIR" && chown node:node "$NEXTSHOP_DATA_DIR"
 USER node
 EXPOSE 3000
 CMD ["node", "apps/web/server.js"]

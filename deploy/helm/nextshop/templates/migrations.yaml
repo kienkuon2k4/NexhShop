@@ -1,0 +1,40 @@
+{{- if .Values.migrations.enabled }}
+{{- range $name, $svc := .Values.services }}
+{{- if $svc.migrate }}
+---
+# Migration của {{ $name }}: chạy trước khi cài/nâng cấp; lỗi thì Helm dừng, bản đang chạy giữ nguyên.
+# Khóa advisory trong migrate() chặn chạy chồng; file đã áp bị sửa thì Job lỗi (kiểm checksum).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-{{ $name }}
+  labels: {{- include "nextshop.labels" (list $ (printf "migrate-%s" $name)) | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: {{ $.Values.migrations.backoffLimit }}
+  activeDeadlineSeconds: {{ $.Values.migrations.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels: {{- include "nextshop.labels" (list $ (printf "migrate-%s" $name)) | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml $.Values.common.podSecurityContext | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "nextshop.image" (list $ $name) }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: ["node", "src/scripts/migrate.ts"]
+          securityContext: {{- toYaml $.Values.common.securityContext | nindent 12 }}
+          env: {{- include "nextshop.env" (list $ $svc) | nindent 12 }}
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+{{- end }}
+{{- end }}
+{{- end }}

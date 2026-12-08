@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import amqp, { type ChannelModel, type ConfirmChannel, type ConsumeMessage } from 'amqplib';
 import type { EventEnvelope } from '@nextshop/contracts';
+import { correlationId as currentCorrelationId, runWithContext } from './context.ts';
 import { withTransaction, type Db, type Queryable, type TxClient } from './db.ts';
+import { eventDuration, eventsHandled, eventsPublished } from './metrics.ts';
 import { isTransientError } from './transient.ts';
 
 /**
@@ -19,16 +21,19 @@ import { isTransientError } from './transient.ts';
  */
 export const EVENTS_EXCHANGE = 'nextshop.events';
 
-type Log = { info: (msg: string) => void; warn: (obj: object, msg: string) => void; error: (obj: object, msg: string) => void };
+type Log = { info(objOrMsg: object | string, msg?: string): void; warn(obj: object, msg: string): void; error(obj: object, msg: string): void };
 const consoleLog: Log = {
-  info: msg => console.log(msg),
+  info: (objOrMsg, msg) => (typeof objOrMsg === 'string' ? console.log(objOrMsg) : console.log(msg, objOrMsg)),
   warn: (obj, msg) => console.warn(msg, obj),
   error: (obj, msg) => console.error(msg, obj),
 };
 
 export type AnyEvent = EventEnvelope<string, unknown>;
 
-/** Ghi sự kiện vào outbox; gọi trong transaction của thay đổi nghiệp vụ. */
+/**
+ * Ghi sự kiện vào outbox; gọi trong transaction của thay đổi nghiệp vụ.
+ * correlationId mặc định lấy từ ngữ cảnh hiện tại (request HTTP hoặc sự kiện đang xử lý).
+ */
 export async function enqueueEvent<TType extends string, TPayload>(
   client: Queryable,
   event: { producer: string; type: TType; payload: TPayload; version?: number; correlationId?: string },
@@ -39,7 +44,7 @@ export async function enqueueEvent<TType extends string, TPayload>(
     version: event.version ?? 1,
     occurredAt: new Date().toISOString(),
     producer: event.producer,
-    ...(event.correlationId ? { correlationId: event.correlationId } : {}),
+    ...((event.correlationId ?? currentCorrelationId()) ? { correlationId: event.correlationId ?? currentCorrelationId() } : {}),
     payload: event.payload,
   };
   await client.query(`INSERT INTO messaging.outbox (id, type, envelope) VALUES ($1, $2, $3)`,
@@ -207,6 +212,7 @@ export class OutboxRelay {
         channel.off('return', onReturn);
       }
       const delivered = rows.filter(row => !returned.has(row.id)).map(row => row.id);
+      for (const row of rows) eventsPublished.inc({ type: row.type, outcome: returned.has(row.id) ? 'returned' : 'published' });
       await client.query(`UPDATE messaging.outbox SET published_at = now() WHERE id = ANY($1)`, [delivered]);
       if (returned.size) {
         await client.query(`UPDATE messaging.outbox SET attempts = attempts + 1, last_error = $2 WHERE id = ANY($1)`,
@@ -308,22 +314,38 @@ export class EventConsumer {
       return;
     }
     const handler = this.handlers[event.type];
+    const labels = { queue: this.queue, type: event.type };
     if (!handler) {
+      eventsHandled.inc({ ...labels, outcome: 'ignored' });
       channel.ack(message);
       return;
     }
+    // Xử lý trong ngữ cảnh của luồng nghiệp vụ gốc: log và sự kiện phát ra tiếp mang cùng correlationId.
+    await runWithContext({ correlationId: event.correlationId ?? event.id }, () => this.process(channel, message, event, handler, attempt, labels));
+  }
+
+  private async process(channel: ConfirmChannel, message: ConsumeMessage, event: AnyEvent, handler: EventHandler, attempt: number,
+    labels: { queue: string; type: string }) {
+    const stop = eventDuration.startTimer(labels);
     try {
+      let fresh = true;
       if (this.db) {
         await withTransaction(this.db, async client => {
-          const fresh = await client.query(`
+          const inserted = await client.query(`
             INSERT INTO messaging.inbox (consumer, message_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, [this.queue, event.id]);
-          if (fresh.rowCount) await handler(event, client);
+          fresh = !!inserted.rowCount;
+          if (fresh) await handler(event, client);
         });
       } else {
         await handler(event, undefined as unknown as TxClient);
       }
+      const seconds = stop();
+      eventsHandled.inc({ ...labels, outcome: fresh ? 'ok' : 'duplicate' });
+      this.log.info({ eventId: event.id, type: event.type, queue: this.queue, duplicate: !fresh, ms: Math.round(seconds * 1000) },
+        'Đã xử lý sự kiện');
       channel.ack(message);
     } catch (error) {
+      stop();
       if (isTransientError(error) && this.retryDelaysMs.length) {
         const outages = Number(message.properties.headers?.[OUTAGE_HEADER] ?? 0) + 1;
         if (outages === 1 || outages % 10 === 0) {
@@ -331,12 +353,14 @@ export class EventConsumer {
             'Hạ tầng tạm gián đoạn khi xử lý sự kiện, sẽ thử lại');
         }
         // Độ trễ tăng dần nhưng không dùng mức dài nhất, để hạ tầng lên lại là xử lý tiếp sớm.
+        eventsHandled.inc({ ...labels, outcome: 'outage' });
         const queue = this.retryQueue(Math.min(outages, Math.max(1, this.retryDelaysMs.length - 1)));
         await this.forward(channel, message, queue, attempt, error as Error, { [OUTAGE_HEADER]: outages });
         return;
       }
       const next = attempt + 1;
       const target = next <= this.retryDelaysMs.length ? this.retryQueue(next) : this.dlq;
+      eventsHandled.inc({ ...labels, outcome: target === this.dlq ? 'dlq' : 'retry' });
       this.log.warn({ err: error, eventId: event.id, type: event.type, attempt: next },
         target === this.dlq ? 'Xử lý sự kiện thất bại, chuyển vào DLQ' : 'Xử lý sự kiện thất bại, sẽ thử lại');
       await this.forward(channel, message, target, next, error as Error);

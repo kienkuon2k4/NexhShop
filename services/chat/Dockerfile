@@ -1,7 +1,7 @@
-# Build từ thư mục gốc repo: docker build -f services/order-worker/Dockerfile .
+# Build từ thư mục gốc repo: docker build -f services/chat/Dockerfile .
+# Không có bước build: Node chạy thẳng TypeScript bằng type stripping.
 FROM node:22-alpine
-ENV NODE_ENV=production \
-    NEXTSHOP_DB_PATH=/data/nextshop.sqlite
+ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/
@@ -11,15 +11,16 @@ COPY services/gateway/package.json services/gateway/
 COPY services/ordering/package.json services/ordering/
 COPY services/payment/package.json services/payment/
 COPY services/notification/package.json services/notification/
+COPY services/chat/package.json services/chat/
 COPY services/search/package.json services/search/
 COPY services/media/package.json services/media/
-COPY services/order-worker/package.json services/order-worker/
 COPY packages/contracts/package.json packages/contracts/
 COPY packages/platform/package.json packages/platform/
-RUN npm ci --omit=dev --workspace @nextshop/order-worker
+RUN npm ci --omit=dev --workspace @nextshop/chat
 COPY packages/contracts packages/contracts
-COPY services/order-worker services/order-worker
-RUN mkdir -p /data && chown node:node /data
+COPY packages/platform packages/platform
+COPY services/chat services/chat
 USER node
-WORKDIR /app/services/order-worker
-CMD ["node", "src/order-worker.mjs"]
+WORKDIR /app/services/chat
+EXPOSE 4700
+CMD ["node", "src/server.ts"]

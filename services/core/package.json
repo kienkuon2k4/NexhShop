@@ -8,6 +8,7 @@
     "start": "node src/server.ts",
     "migrate": "node --env-file-if-exists=../../.env src/scripts/migrate.ts",
     "seed:demo": "node --env-file-if-exists=../../.env src/scripts/seed-demo.ts",
+    "drop-legacy": "node --env-file-if-exists=../../.env src/scripts/drop-legacy.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --env-file-if-exists=../../.env --test --test-concurrency=1 test/*.test.ts"
   },

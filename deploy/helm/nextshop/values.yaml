@@ -1,0 +1,169 @@
+# Giá trị mặc định cho chart NextShop. Giá trị env được render qua `tpl` (dùng được {{ .Values... }}).
+# Hạ tầng (Postgres, Redis, RabbitMQ, Meilisearch, kho S3) dùng dịch vụ có sẵn
+# (managed hoặc chart riêng); chart này chỉ triển khai các service của NextShop.
+# Tên Service trong Kubernetes giữ nguyên tên service (identity, core, gateway...) để địa chỉ nội bộ giống
+# docker-compose (web được build với API_GATEWAY_URL=http://gateway:8080): mỗi namespace một bản cài.
+
+image:
+  # Image: <registry>/<prefix><service>:<tag>, ví dụ ghcr.io/acme/nextshop-core:1.2.3
+  registry: ghcr.io/example
+  prefix: nextshop-
+  tag: latest
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Secret chứa thông tin nhạy cảm (chart không tạo; tạo bằng kubectl, External Secrets, Sealed Secrets...).
+# Các khóa dùng: xem secretEnv của từng service bên dưới và README (mục Kubernetes).
+secretName: nextshop-secrets
+
+common:
+  env:
+    NODE_ENV: production
+    LOG_LEVEL: info
+    METRICS_PORT: "9464"
+    # Migration chạy bằng Job (hook pre-install/pre-upgrade), không chạy lúc pod khởi động.
+    MIGRATE_ON_START: "false"
+    IDENTITY_URL: http://identity:4100
+    CORE_URL: http://core:4000
+  # Khóa dùng chung lấy từ Secret.
+  secretEnv: [INTERNAL_API_KEY]
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities: { drop: [ALL] }
+  # Cho load balancer kịp bỏ pod khỏi danh sách trước khi tiến trình nhận SIGTERM.
+  preStopSleepSeconds: 5
+  terminationGracePeriodSeconds: 30
+
+services:
+  identity:
+    port: 4100
+    replicas: 2
+    env:
+      COOKIE_SECURE: "true"
+      IDENTITY_TRUST_PROXY: "2"
+      GOOGLE_AUTH_ORIGIN: "https://{{ .Values.ingress.host }}"
+    secretEnv: [IDENTITY_DATABASE_URL, REDIS_URL, RABBITMQ_URL, JWT_PRIVATE_KEY]
+    optionalSecretEnv: [GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, RESEND_API_KEY, OTP_FROM_EMAIL]
+    migrate: true
+  core:
+    port: 4000
+    replicas: 2
+    env:
+      MEDIA_URL: http://media:4400
+    secretEnv: [DATABASE_URL, REDIS_URL, RABBITMQ_URL]
+    optionalSecretEnv: [OPENAI_API_KEY]
+    migrate: true
+  ordering:
+    port: 4200
+    replicas: 2
+    env:
+      PAYMENT_TIMEOUT_MINUTES: "15"
+    secretEnv: [ORDERING_DATABASE_URL, REDIS_URL, RABBITMQ_URL]
+    migrate: true
+  search:
+    port: 4300
+    replicas: 2
+    env:
+      MEILI_INDEX: products
+    secretEnv: [MEILI_URL, MEILI_MASTER_KEY, RABBITMQ_URL]
+  media:
+    port: 4400
+    replicas: 2
+    env:
+      MEDIA_PUBLIC_URL: /api/v1/media/files
+      S3_REGION: us-east-1
+      S3_BUCKET: nextshop-media
+    secretEnv: [S3_ENDPOINT, S3_ACCESS_KEY, S3_SECRET_KEY]
+    optionalSecretEnv: [S3_PUBLIC_ENDPOINT]
+  payment:
+    port: 4500
+    replicas: 2
+    env:
+      PAYMENT_PROVIDER: payos
+      PAYMENT_ALLOW_SANDBOX: "false"
+      PAYMENT_SETTLEMENT_HOLD_DAYS: "7"
+      PAYMENT_RETURN_URL: "https://{{ .Values.ingress.host }}/tai-khoan"
+    secretEnv: [PAYMENT_DATABASE_URL, RABBITMQ_URL]
+    optionalSecretEnv: [PAYOS_CLIENT_ID, PAYOS_API_KEY, PAYOS_CHECKSUM_KEY]
+    migrate: true
+  notification:
+    port: 4600
+    replicas: 2
+    env:
+      WEB_URL: "https://{{ .Values.ingress.host }}"
+    secretEnv: [NOTIFICATION_DATABASE_URL, RABBITMQ_URL]
+    optionalSecretEnv: [RESEND_API_KEY, EMAIL_FROM]
+    migrate: true
+  chat:
+    port: 4700
+    replicas: 2
+    env: {}
+    secretEnv: [CHAT_DATABASE_URL]
+    migrate: true
+  gateway:
+    port: 8080
+    replicas: 2
+    env:
+      ORDERING_URL: http://ordering:4200
+      SEARCH_URL: http://search:4300
+      MEDIA_URL: http://media:4400
+      PAYMENT_URL: http://payment:4500
+      NOTIFICATION_URL: http://notification:4600
+      CHAT_URL: http://chat:4700
+      # Trước gateway: ingress controller → web (Next.js) → gateway.
+      GATEWAY_TRUST_PROXY: "2"
+      RATE_LIMIT_PER_MINUTE: "600"
+      AUTH_RATE_LIMIT_PER_MINUTE: "20"
+    secretEnv: [REDIS_URL]
+    # Luồng SSE (thông báo, chat) giữ kết nối lâu: nhịp 10 giây giữ nó sống qua timeout đọc 15 giây.
+    hpa: { minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 70 }
+
+# Mặc định cho mọi service (ghi đè trong từng service).
+defaults:
+  resources:
+    requests: { cpu: 100m, memory: 160Mi }
+    limits: { memory: 512Mi }
+  hpa: null
+  pdb: { minAvailable: 1 }
+
+web:
+  enabled: true
+  port: 3000
+  replicas: 2
+  resources:
+    requests: { cpu: 200m, memory: 256Mi }
+    limits: { memory: 768Mi }
+
+ingress:
+  enabled: true
+  className: nginx
+  host: shop.example.com
+  tls:
+    enabled: true
+    secretName: nextshop-tls
+  annotations:
+    # SSE (/api/v1/notifications/stream, /api/v1/support/stream): không gom response, không cắt kết nối sớm.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-body-size: 2m
+
+migrations:
+  # Job chạy `node src/scripts/migrate.ts` cho các service có migrate: true, trước khi cài/nâng cấp.
+  enabled: true
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+
+# Prometheus Operator: tạo PodMonitor thu /metrics (cổng 9464) của mọi service.
+podMonitor:
+  enabled: false
+  interval: 15s
+
+networkPolicy:
+  # Pod NextShop chỉ nhận kết nối từ pod NextShop khác; riêng web nhận từ ingress controller.
+  # Prometheus ở namespace khác cần thêm NetworkPolicy cho cổng metrics (9464).
+  enabled: true

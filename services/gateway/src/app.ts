@@ -1,18 +1,16 @@
-import { randomUUID } from 'node:crypto';
 import replyFrom from '@fastify/reply-from';
-import Fastify, { type FastifyRequest } from 'fastify';
+import type { FastifyRequest } from 'fastify';
 import { SESSION_COOKIE } from '@nextshop/platform/auth';
-import { AppError, errorHandler, notFound, serviceUnavailable } from '@nextshop/platform/http';
+import { AppError, notFound, serviceUnavailable } from '@nextshop/platform/http';
 import { INTERNAL_KEY_HEADER, createInternalClient } from '@nextshop/platform/internal';
 import type { RedisClient } from '@nextshop/platform/redis';
+import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
 import { RateLimiter } from './rate-limit.ts';
 import { SERVICE_LABELS, isCredentialRequest, isInternalPath, serviceFor, type ServiceName } from './routing.ts';
 import { SessionTokenExchanger, type Exchange } from './session-tokens.ts';
 
 export type AppDeps = { config: Config; redis: RedisClient };
-
-const REQUEST_ID = /^[\w.-]{1,64}$/;
 
 // Header do client gửi mà service phía sau tin tưởng: chỉ gateway được đặt.
 const STRIPPED_HEADERS = [
@@ -57,16 +55,10 @@ function pathOf(request: FastifyRequest): string {
  * - Giới hạn tần suất theo IP, gắn x-request-id, báo 503 khi service phía sau không trả lời.
  */
 export async function buildApp({ config, redis }: AppDeps) {
-  const app = Fastify({
-    logger: config.env === 'test' ? false : { level: config.logLevel },
-    trustProxy: config.trustProxy === false ? false : (_address: string, hop: number) => hop < (config.trustProxy as number),
-    requestIdHeader: false,
-    genReqId: request => {
-      const given = request.headers['x-request-id'];
-      return typeof given === 'string' && REQUEST_ID.test(given) ? given : randomUUID();
-    },
+  const app = createServiceApp({
+    name: 'gateway', env: config.env, logLevel: config.logLevel,
+    fastify: { trustProxy: config.trustProxy === false ? false : (_address: string, hop: number) => hop < (config.trustProxy as number) },
   });
-  app.setErrorHandler(errorHandler);
 
   // Không đọc body: chuyển nguyên luồng byte cho service (service tự kiểm tra kích thước và nội dung).
   app.removeAllContentTypeParsers();
@@ -75,17 +67,13 @@ export async function buildApp({ config, redis }: AppDeps) {
 
   const upstreams: Record<ServiceName, string> = {
     identity: config.identityUrl, ordering: config.orderingUrl, search: config.searchUrl, media: config.mediaUrl, payment: config.paymentUrl,
-    notification: config.notificationUrl, core: config.coreUrl,
+    notification: config.notificationUrl, chat: config.chatUrl, core: config.coreUrl,
   };
   const exchanger = new SessionTokenExchanger({
     call: createInternalClient({ name: SERVICE_LABELS.identity, baseUrl: config.identityUrl, key: config.internalApiKey }),
     log: app.log,
   });
   const limiter = new RateLimiter(redis, error => app.log.warn({ err: error }, 'Redis lỗi, tạm bỏ qua giới hạn tần suất'));
-
-  app.addHook('onSend', async (request, reply) => {
-    reply.header('x-request-id', request.id);
-  });
 
   app.get('/health', async (_request, reply) => {
     const check = async (url: string) => {

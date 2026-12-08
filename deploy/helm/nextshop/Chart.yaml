@@ -1,0 +1,6 @@
+apiVersion: v2
+name: nextshop
+description: NextShop - các service (identity, core, ordering, search, media, payment, notification, chat, gateway) và web
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

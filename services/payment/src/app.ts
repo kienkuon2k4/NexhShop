@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import Fastify from 'fastify';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { createPayoutSchema, markPayoutPaidSchema } from '@nextshop/contracts';
 import { registerJwtAuthentication, remoteKeySet, requireRole, requireUser, type KeySet } from '@nextshop/platform/auth';
 import type { Db } from '@nextshop/platform/db';
-import { AppError, errorHandler } from '@nextshop/platform/http';
+import { AppError } from '@nextshop/platform/http';
+import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
 import type { Provider } from './provider.ts';
 import * as repo from './repository.ts';
@@ -28,8 +28,7 @@ const sandboxPaySchema = z.object({ amount: z.number().int().positive().optional
  * Người dùng đến từ token nội bộ do gateway gắn; webhook là đường dẫn công khai, xác thực bằng chữ ký.
  */
 export async function buildApp({ config, db, provider, keySet }: AppDeps) {
-  const app = Fastify({ logger: config.env === 'test' ? false : { level: config.logLevel }, bodyLimit: 64 * 1024 });
-  app.setErrorHandler(errorHandler);
+  const app = createServiceApp({ name: 'payment', env: config.env, logLevel: config.logLevel, bodyLimit: 64 * 1024 });
   registerJwtAuthentication(app, keySet ?? remoteKeySet(`${config.identityUrl}/.well-known/jwks.json`));
 
   app.get('/health', async (_request, reply) => {

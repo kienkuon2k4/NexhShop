@@ -1,10 +1,14 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { createInternalClient } from '@nextshop/platform/internal';
 import { Broker, EventConsumer } from '@nextshop/platform/messaging';
+import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { httpCatalogSource, indexerHandlers, reindexAll } from './indexer.ts';
 import { Meili } from './meili.ts';
+
+// Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
+startMetricsServer(metricsPortFromEnv());
 
 const config = loadConfig();
 const meili = new Meili({ url: config.meiliUrl, key: config.meiliKey, index: config.index });

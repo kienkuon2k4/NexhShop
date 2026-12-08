@@ -1,5 +1,6 @@
 import type { Db } from '@nextshop/platform/db';
-import type { InternalClient } from '@nextshop/platform/internal';
+import { internalApi } from '@nextshop/contracts';
+import { callInternal, type InternalClient } from '@nextshop/platform/internal';
 
 type Log = { info: (obj: object, message: string) => void; warn: (obj: object, message: string) => void };
 
@@ -69,8 +70,8 @@ export async function sendDueEmails(deps: {
 
   let emails: Map<string, string>;
   try {
-    const { users } = await identity<{ users: { id: string; email: string | null }[] }>('POST', '/internal/users/lookup', {
-      ids: [...new Set(rows.map(row => row.user_id))],
+    const { users } = await callInternal(identity, internalApi.usersLookup, {
+      body: { ids: [...new Set(rows.map(row => row.user_id))] },
     });
     emails = new Map(users.filter(user => user.email).map(user => [user.id, user.email!]));
   } catch (error) {

@@ -4,14 +4,19 @@ import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { migrate } from './db.ts';
 import { FlashGate } from './flash-gate.ts';
+import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { createRedis } from '@nextshop/platform/redis';
 import { sagaHandlers, startPaymentExpiry } from './saga.ts';
+
+// Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
+startMetricsServer(metricsPortFromEnv());
 
 const config = loadConfig();
 // Tạo database riêng của ordering nếu chưa có (cần quyền CREATEDB; không có quyền thì database phải được tạo sẵn).
 await ensureDatabase(config.databaseUrl).catch(error => console.warn('Không tự tạo được database ordering:', error.message));
 const db = createDb(config.databaseUrl);
-await migrate(db, message => console.log(message));
+// Triển khai thật (Kubernetes) chạy migration bằng Job riêng trước khi rollout: đặt MIGRATE_ON_START=false.
+if (process.env.MIGRATE_ON_START !== 'false') await migrate(db, message => console.log(message));
 // Redis chỉ dùng cho cổng suất flash sale: chưa lên thì cổng mở, kho vẫn kiểm suất.
 const redis = await createRedis(config.redisUrl);
 const gate = new FlashGate(redis, { warn: (obj, msg) => console.warn(msg, obj) });

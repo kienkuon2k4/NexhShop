@@ -1,6 +1,5 @@
-import Fastify from 'fastify';
 import { searchQuerySchema, type SearchResultDto } from '@nextshop/contracts';
-import { errorHandler } from '@nextshop/platform/http';
+import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
 import { normalizeVietnamese } from './documents.ts';
 import type { Meili } from './meili.ts';
@@ -22,8 +21,7 @@ const CATEGORY = /^[a-z0-9_-]+$/;
  * Tìm kiếm công khai, không cần đăng nhập.
  */
 export async function buildApp({ config, meili }: AppDeps) {
-  const app = Fastify({ logger: config.env === 'test' ? false : { level: config.logLevel }, bodyLimit: 16 * 1024 });
-  app.setErrorHandler(errorHandler);
+  const app = createServiceApp({ name: 'search', env: config.env, logLevel: config.logLevel, bodyLimit: 16 * 1024 });
 
   app.get('/health', async (_request, reply) => {
     const up = await meili.healthy();

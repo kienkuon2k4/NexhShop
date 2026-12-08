@@ -1,7 +1,11 @@
+import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { setTimeout as delay } from 'node:timers/promises';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { Storage } from './storage.ts';
+
+// Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
+startMetricsServer(metricsPortFromEnv());
 
 const config = loadConfig();
 const storage = new Storage(config.s3);

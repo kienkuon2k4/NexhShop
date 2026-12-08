@@ -1,32 +1,35 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { orderStatusChangedEventSchema, placeOrderCommandSchema } from './index.ts';
+import {
+  ORDER_STATUS_CHANGED, checkoutRequestedPayloadSchema, eventEnvelopeSchema, orderStatusChangedPayloadSchema,
+} from './index.ts';
 
-test('lệnh đặt hàng hợp lệ được chấp nhận', () => {
-  const command = { id: 'req-1', buyerId: 'u1', shopId: 's1', items: [{ sku: 'SKU-1', quantity: 2 }] };
-  assert.deepEqual(placeOrderCommandSchema.parse(command), command);
+const statusChanged = eventEnvelopeSchema(ORDER_STATUS_CHANGED, orderStatusChangedPayloadSchema);
+const event = {
+  id: crypto.randomUUID(),
+  type: ORDER_STATUS_CHANGED,
+  version: 1,
+  occurredAt: '2026-12-05T10:00:00+07:00',
+  producer: 'ordering',
+  payload: {
+    orderId: 'o1', orderNumber: 'NX-2026-000001', buyerId: 'u1', sellerId: 's1', shopName: 'Shop A',
+    type: 'STATUS_CHANGED', label: 'Đang giao', status: 'SHIPPED', actor: 'SELLER', total: 250_000, note: null,
+  },
+};
+
+test('envelope sự kiện kiểm tra id, loại, thời điểm và payload', () => {
+  assert.equal(statusChanged.safeParse(event).success, true);
+  assert.equal(statusChanged.safeParse({ ...event, type: 'order.created' }).success, false);
+  assert.equal(statusChanged.safeParse({ ...event, id: 'khong-phai-uuid' }).success, false);
+  assert.equal(statusChanged.safeParse({ ...event, occurredAt: 'hôm qua' }).success, false);
+  assert.equal(statusChanged.safeParse({ ...event, payload: { ...event.payload, total: -1 } }).success, false);
 });
 
 test('lệnh đặt hàng bị từ chối khi rỗng hoặc số lượng không hợp lệ', () => {
-  const base = { id: 'req-1', buyerId: 'u1', shopId: 's1' };
-  assert.equal(placeOrderCommandSchema.safeParse({ ...base, items: [] }).success, false);
-  assert.equal(placeOrderCommandSchema.safeParse({ ...base, items: [{ sku: 'A', quantity: 0 }] }).success, false);
-  assert.equal(placeOrderCommandSchema.safeParse({ ...base, items: [{ sku: 'A', quantity: 1.5 }] }).success, false);
-  assert.equal(placeOrderCommandSchema.safeParse({ ...base, items: [{ sku: '', quantity: 1 }] }).success, false);
-});
-
-test('event đổi trạng thái đơn kiểm tra envelope và payload', () => {
-  const event = {
-    id: crypto.randomUUID(),
-    type: 'order.status-changed',
-    version: 1,
-    occurredAt: '2026-12-05T10:00:00+07:00',
-    producer: 'order-service',
-    payload: { orderId: 'o1', shopId: 's1', status: 'SHIPPED', actorId: 'seller-1' },
-  };
-  assert.equal(orderStatusChangedEventSchema.safeParse(event).success, true);
-  assert.equal(orderStatusChangedEventSchema.safeParse({ ...event, type: 'order.created' }).success, false);
-  assert.equal(orderStatusChangedEventSchema.safeParse({
-    ...event, payload: { ...event.payload, status: 'LOST' },
-  }).success, false);
+  const base = { checkoutId: crypto.randomUUID(), buyerId: 'u1', requestedAt: '2026-12-05T10:00:00+07:00' };
+  assert.equal(checkoutRequestedPayloadSchema.safeParse({ ...base, items: [{ productId: 'p1', quantity: 2 }] }).success, true);
+  assert.equal(checkoutRequestedPayloadSchema.safeParse({ ...base, items: [] }).success, false);
+  assert.equal(checkoutRequestedPayloadSchema.safeParse({ ...base, items: [{ productId: 'p1', quantity: 0 }] }).success, false);
+  assert.equal(checkoutRequestedPayloadSchema.safeParse({ ...base, items: [{ productId: 'p1', quantity: 1.5 }] }).success, false);
+  assert.equal(checkoutRequestedPayloadSchema.safeParse({ ...base, items: [{ productId: '', quantity: 1 }] }).success, false);
 });

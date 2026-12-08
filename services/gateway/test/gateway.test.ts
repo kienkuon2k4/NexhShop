@@ -42,6 +42,7 @@ describe('gateway', () => {
   let media: Awaited<ReturnType<typeof fakeService>>;
   let payment: Awaited<ReturnType<typeof fakeService>>;
   let notification: Awaited<ReturnType<typeof fakeService>>;
+  let chat: Awaited<ReturnType<typeof fakeService>>;
   let redis: RedisClient;
   let exchanges: string[];
   const gateways: FastifyInstance[] = [];
@@ -56,6 +57,7 @@ describe('gateway', () => {
       mediaUrl: media.url,
       paymentUrl: payment.url,
       notificationUrl: notification.url,
+      chatUrl: chat.url,
       redisUrl: TEST_REDIS_URL,
       internalApiKey: INTERNAL_KEY,
       trustProxy: false,
@@ -110,6 +112,7 @@ describe('gateway', () => {
         }, 150);
       });
     });
+    chat = await fakeService('chat');
     redis = await createRedis(TEST_REDIS_URL, { wait: true });
   });
 
@@ -121,6 +124,7 @@ describe('gateway', () => {
     media.seen.length = 0;
     payment.seen.length = 0;
     notification.seen.length = 0;
+    chat.seen.length = 0;
     exchanges = [];
     await redis.flushDb();
   });
@@ -134,6 +138,7 @@ describe('gateway', () => {
     await media.app.close();
     await payment.app.close();
     await notification.app.close();
+    await chat.app.close();
     redis.destroy();
   });
 
@@ -177,6 +182,9 @@ describe('gateway', () => {
       ['/seller/payouts', 'payment'],
       ['/admin/payouts/x/paid', 'payment'],
       ['/notifications/stream', 'notification'],
+      ['/support/stream', 'chat'],
+      ['/admin/support/conversations/u1/read', 'chat'],
+      ['/supportx', 'core'],
       ['/seller/vouchers', 'core'],
       ['/admin/shops', 'core'],
       ['/me/shop', 'core'],
@@ -286,7 +294,7 @@ describe('gateway', () => {
 
     const health = await app.inject({ method: 'GET', url: '/health' });
     assert.equal(health.statusCode, 503);
-    assert.deepEqual(health.json(), { status: 'degraded', services: { identity: 'up', ordering: 'up', search: 'up', media: 'up', payment: 'up', notification: 'up', core: 'down' } });
+    assert.deepEqual(health.json(), { status: 'degraded', services: { identity: 'up', ordering: 'up', search: 'up', media: 'up', payment: 'up', notification: 'up', chat: 'up', core: 'down' } });
   });
 
   test('identity tắt: request tới core vẫn đi tiếp như khách; route cần đăng nhập báo 503 thay vì 401', async () => {

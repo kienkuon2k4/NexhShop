@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import pg from 'pg';
 
@@ -84,6 +85,8 @@ export async function ensureDatabase(url: string) {
  * Áp các file NNNN_*.sql chưa chạy trong `dir`, theo thứ tự tên file.
  * Mỗi file chạy trong một transaction riêng. Không sửa file đã áp; muốn đổi thì thêm file mới.
  * Khóa advisory để nhiều instance khởi động cùng lúc không chạy migration chồng nhau.
+ * Lưu checksum (sha256) của file đã áp: file đã áp bị sửa thì báo lỗi, không chạy tiếp (database và mã nguồn
+ * không còn khớp nhau). Bản ghi cũ chưa có checksum được điền ở lần chạy đầu.
  */
 export async function migrate(db: Db, options: { dir: URL; lockId: number; log?: (message: string) => void }): Promise<string[]> {
   const { dir, lockId, log = () => {} } = options;
@@ -97,15 +100,25 @@ export async function migrate(db: Db, options: { dir: URL; lockId: number; log?:
         name TEXT PRIMARY KEY,
         applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
       )`);
-    const { rows } = await client.query<{ name: string }>('SELECT name FROM public.schema_migrations');
-    const done = new Set(rows.map(row => row.name));
+    await client.query('ALTER TABLE public.schema_migrations ADD COLUMN IF NOT EXISTS checksum TEXT');
+    const { rows } = await client.query<{ name: string; checksum: string | null }>('SELECT name, checksum FROM public.schema_migrations');
+    const done = new Map(rows.map(row => [row.name, row.checksum]));
     for (const name of files) {
-      if (done.has(name)) continue;
       const sql = await readFile(new URL(name, dir), 'utf8');
+      const checksum = createHash('sha256').update(sql).digest('hex');
+      if (done.has(name)) {
+        const recorded = done.get(name);
+        if (recorded === null) {
+          await client.query('UPDATE public.schema_migrations SET checksum = $2 WHERE name = $1', [name, checksum]);
+        } else if (recorded !== checksum) {
+          throw new Error(`Migration ${name} đã áp nhưng file đã bị sửa (checksum khác). Không sửa file đã áp: hoàn lại file và thêm migration mới.`);
+        }
+        continue;
+      }
       await client.query('BEGIN');
       try {
         await client.query(sql);
-        await client.query('INSERT INTO public.schema_migrations (name) VALUES ($1)', [name]);
+        await client.query('INSERT INTO public.schema_migrations (name, checksum) VALUES ($1, $2)', [name, checksum]);
         await client.query('COMMIT');
       } catch (error) {
         await client.query('ROLLBACK');
