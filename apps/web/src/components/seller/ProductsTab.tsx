@@ -14,6 +14,7 @@ import type { Product } from '@/types';
 import { CATEGORY_LABELS } from '@/utils/catalog-filter';
 import { formatVND, shorten } from '@/utils/format';
 import { formatEventTime } from '@/utils/order-ops';
+import { withLiveStock } from '@/utils/product-form';
 import { LowStockPanel } from './LowStockPanel';
 import { ProductForm } from './ProductForm';
 
@@ -41,7 +42,7 @@ export function ProductsTab({ catalog, shopName, onAdd }: { catalog: SellerCatal
   // Sửa lại bản bị từ chối: nội dung là bản đã gửi, tồn kho là số hiện tại (nếu sản phẩm đang bán).
   const editEntry = ({ product }: ProductEntry) => {
     const live = products.find(item => item.id === product.id);
-    setEditing(live ? { ...product, stockQuantity: live.stockQuantity } : product);
+    setEditing(live ? withLiveStock(product, live) : product);
   };
 
   return (

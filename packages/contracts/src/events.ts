@@ -193,7 +193,8 @@ export const orderDeliveredPayloadSchema = z.object({
 });
 export type OrderDeliveredPayload = z.infer<typeof orderDeliveredPayloadSchema>;
 
-const restockLine = quantityLine.extend({ title: z.string() });
+/** `variant`: phân loại được nhập lại kho (không có: sản phẩm không có phân loại, hoặc sự kiện cũ). */
+const restockLine = quantityLine.extend({ title: z.string(), variant: z.string().optional() });
 
 /** Shop chấp nhận trả hàng: kho nhập lại hàng trả. */
 export const ORDER_RETURN_APPROVED = 'order.return_approved';

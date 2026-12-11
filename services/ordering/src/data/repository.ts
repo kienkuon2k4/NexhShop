@@ -669,10 +669,10 @@ export async function resolveReturn(db: Db, actor: UserDto, returnId: string, ap
     });
 
     if (approve) {
-      // Kho nhập lại theo sản phẩm (tồn kho chung cho mọi phân loại); tiền hoàn tính theo giá từng phân loại.
-      const { rows: items } = await client.query<{ product_id: string; title: string; quantity: number; amount: string }>(`
-        SELECT product_id, min(title) AS title, sum(quantity)::int AS quantity, sum(unit_price * quantity) AS amount
-        FROM ordering.return_items WHERE return_id = $1 GROUP BY product_id ORDER BY product_id`, [returnId]);
+      // Kho nhập lại theo từng phân loại.
+      const { rows: items } = await client.query<{ product_id: string; variant: string | null; title: string; quantity: number; amount: string }>(`
+        SELECT product_id, variant, min(title) AS title, sum(quantity)::int AS quantity, sum(unit_price * quantity) AS amount
+        FROM ordering.return_items WHERE return_id = $1 GROUP BY product_id, variant ORDER BY product_id, variant`, [returnId]);
       const goodsAmount = items.reduce((sum, item) => sum + Number(item.amount), 0);
       const refundAmount = returnRefund({ subtotal: Number(found.subtotal), discount: Number(found.discount) }, goodsAmount);
       // Yêu cầu gửi từ trước khi tiền hoàn trừ mã giảm giá còn lưu giá gốc: chốt lại đúng số sẽ hoàn.
@@ -681,7 +681,9 @@ export async function resolveReturn(db: Db, actor: UserDto, returnId: string, ap
         producer: PRODUCER, type: ORDER_RETURN_APPROVED, correlationId: found.order_id,
         payload: {
           orderId: found.order_id, returnId,
-          items: items.map(item => ({ productId: item.product_id, title: item.title, quantity: item.quantity })),
+          items: items.map(item => ({
+            productId: item.product_id, title: item.title, quantity: item.quantity, ...(item.variant ? { variant: item.variant } : {}),
+          })),
           refund: {
             sellerId: found.seller_id, commissionRate: Number(found.commission_rate),
             amount: refundAmount, goodsAmount,
@@ -700,7 +702,7 @@ export async function resolveReturn(db: Db, actor: UserDto, returnId: string, ap
 }
 
 /** Kho đã nhập lại hàng trả: ghi vào nhật ký đơn. */
-export async function recordRestock(client: Queryable, orderId: string, items: Array<{ title: string; quantity: number }>) {
+export async function recordRestock(client: Queryable, orderId: string, items: Array<{ title: string; variant?: string; quantity: number }>) {
   if (!items.length) return;
   const { rowCount } = await client.query(`SELECT 1 FROM ordering.orders WHERE id = $1`, [orderId]);
   if (!rowCount) return;
@@ -709,6 +711,6 @@ export async function recordRestock(client: Queryable, orderId: string, items: A
     label: 'Hàng trả được nhập lại kho',
     actor: 'SYSTEM',
     actorId: null,
-    note: items.map(item => `${item.title} +${item.quantity}`).join(', '),
+    note: items.map(item => `${item.title}${item.variant ? ` (${item.variant})` : ''} +${item.quantity}`).join(', '),
   });
 }

@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, MapPin, ShieldCheck, ShoppingCart, Truck, XCircle, Zap } from 'lucide-react';
-import { SHIPPING_FEE_PER_SHOP } from '@nextshop/contracts';
+import { SHIPPING_FEE_PER_SHOP, variantStock } from '@nextshop/contracts';
 import { WishlistButton } from '@/components/catalog/WishlistButton';
 import { useMarketplace } from '@/components/marketplace/MarketplaceContext';
 import { routes } from '@/components/marketplace/routes';
@@ -28,9 +28,10 @@ export function BuyBox({ product, variant, price, fromPrice, onMissingVariant }:
   const { addToCart, buyNow, openBuyer } = useMarketplace();
   const { currentUser, addresses } = useAuth();
   const [quantity, setQuantity] = useState(1);
-  const available = isAvailable(product);
+  const stock = isAvailable(product) ? variantStock(product, variant) : 0;
+  const available = stock !== 0;
   const address = addresses.find(item => item.isDefault) ?? addresses[0];
-  const max = Math.min(product.stockQuantity ?? MAX_LINE_QUANTITY, MAX_LINE_QUANTITY);
+  const max = Math.min(stock ?? MAX_LINE_QUANTITY, MAX_LINE_QUANTITY);
 
   const buy = (action: (product: Product, quantity: number, variant?: string) => void) => () => {
     if (product.variants && !variant && !defaultVariant(product)) return onMissingVariant();
@@ -61,7 +62,7 @@ export function BuyBox({ product, variant, price, fromPrice, onMissingVariant }:
 
       <div className={`text-sm font-bold flex items-center gap-1.5 ${available ? 'text-emerald-700' : 'text-rose-700'}`}>
         {available ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
-        <span>{!available ? 'Tạm hết hàng' : product.stockQuantity === undefined ? 'Còn hàng' : `Còn ${product.stockQuantity} sản phẩm`}</span>
+        <span>{!available ? (variant && isAvailable(product) ? 'Phân loại này tạm hết hàng' : 'Tạm hết hàng') : stock === undefined ? 'Còn hàng' : `Còn ${stock} sản phẩm`}</span>
       </div>
 
       <div className="flex items-center gap-2 pt-1">

@@ -123,19 +123,21 @@ export function ProductDetailView({ product: initial, companions, shopProductCou
               <div className="flex flex-wrap gap-2 clear-both">
                 {product.variants.options.map(option => {
                   const optionPrice = effectiveUnitPrice(product, option.label);
+                  const soldOut = !isAvailable(product) || option.stockQuantity === 0;
                   return (
                     <button
                       key={option.label}
                       type="button"
+                      disabled={soldOut && variant !== option.label}
                       aria-pressed={variant === option.label}
                       onClick={() => setChosen(option.label)}
-                      className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition border-2 ${
+                      className={`px-3 py-1.5 rounded-xl font-bold cursor-pointer transition border-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-slate-200 ${
                         variant === option.label
                           ? 'border-amber-500 bg-amber-50/60 text-slate-950 shadow-xs'
                           : 'border-slate-200 hover:border-slate-400 bg-white text-slate-700'
                       }`}
                     >
-                      {option.label}{hasPriceRange(product) && ` - ${formatVND(optionPrice)}`}
+                      {option.label}{hasPriceRange(product) && ` - ${formatVND(optionPrice)}`}{soldOut && ' (hết hàng)'}
                     </button>
                   );
                 })}

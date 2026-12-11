@@ -35,6 +35,9 @@ test('cảnh báo tồn kho thấp theo ngưỡng của từng sản phẩm', ()
   ];
   const low = ops.lowStockItems(list);
   assert.deepEqual(low.map(i => [i.product.id, i.level, i.suggestedQuantity]), [['a', 'OUT', 15], ['b', 'LOW', 11], ['c', 'LOW', 24]]);
+  // Một phân loại hết hàng vẫn được báo dù cả sản phẩm còn nhiều.
+  const variants = { name: 'Size', options: [{ label: 'M', price: 1, stockQuantity: 0 }, { label: 'L', price: 1, stockQuantity: 40 }] };
+  assert.deepEqual(ops.lowStockItems([product('e', { stockQuantity: 40, variants })]).map(i => [i.variant, i.level]), [['M', 'OUT']]);
 });
 
 test('dòng thời gian gồm mốc trạng thái và sự kiện đổi trả', () => {

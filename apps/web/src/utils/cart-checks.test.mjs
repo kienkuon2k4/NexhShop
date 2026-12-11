@@ -25,11 +25,15 @@ test('báo hết hàng, thiếu phân loại và phân loại đã ngừng bán'
   assert.match(removed, /thêm lại/);
 });
 
-test('tồn kho tính chung cho mọi phân loại của một sản phẩm', () => {
-  const items = [line({ variants: SIZES }, 3, 'M'), line({ variants: SIZES }, 3, 'L')];
-  assert.deepEqual(cartProblems(items).map(problem => /Chỉ còn 5/.test(problem)), [true, true]);
-  assert.deepEqual(lineLimits(items, 999), [2, 2]);
-  assert.deepEqual(cartProblems([line({ variants: SIZES }, 3, 'M'), line({ variants: SIZES }, 2, 'L')]), [null, null]);
+test('tồn kho tính riêng từng phân loại', () => {
+  const variants = { name: 'Size', options: SIZES.options.map((option, index) => ({ ...option, stockQuantity: [3, 2][index] })) };
+  assert.deepEqual(cartProblems([line({ variants }, 3, 'M'), line({ variants }, 2, 'L')]), [null, null]);
+  const items = [line({ variants }, 4, 'M'), line({ variants }, 2, 'L')];
+  assert.match(cartProblems(items)[0], /Chỉ còn 3/);
+  assert.equal(cartProblems(items)[1], null);
+  assert.deepEqual(lineLimits(items, 999), [3, 2]);
+  const soldOut = { name: 'Size', options: [{ ...SIZES.options[0], stockQuantity: 0 }, { ...SIZES.options[1], stockQuantity: 5 }] };
+  assert.match(cartProblems([line({ variants: soldOut }, 1, 'M')])[0], /"M" đã hết hàng/);
 });
 
 test('giới hạn số lượng không bao giờ dưới 1, không vượt mức tối đa mỗi dòng', () => {

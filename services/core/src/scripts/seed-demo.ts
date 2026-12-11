@@ -4,10 +4,10 @@
 // Tài khoản và sổ địa chỉ thuộc service identity: chạy `npm run seed:demo -w @nextshop/identity` (hoặc `npm run db:seed`).
 // Chạy lại nhiều lần không tạo bản trùng và không ghi đè dữ liệu đã sửa.
 // Id tài khoản demo (usr-seller-01...) cố định, khớp với seed của identity.
-import { FLASH_SALE_SLOTS, type UserDto, type VoucherDto } from '@nextshop/contracts';
+import { FLASH_SALE_SLOTS, readVariants, type UserDto, type VoucherDto } from '@nextshop/contracts';
 import { loadConfig } from '../config.ts';
 import { createDb, migrate, type Db } from '../data/db.ts';
-import { displayData, productsChanged, setSponsored } from '../modules/catalog/repository.ts';
+import { displayData, productsChanged, setSponsored, syncVariantStock } from '../modules/catalog/repository.ts';
 import { requestFlashSale, upsertVoucher } from '../modules/promotions/repository.ts';
 import { createShop } from '../modules/shops/repository.ts';
 import { recordPurchases } from '../modules/reviews/repository.ts';
@@ -63,7 +63,9 @@ async function seedCatalog(db: Db) {
       ON CONFLICT (id) DO NOTHING`,
     [product.id, product.sellerId, product.shopName, product.title, product.price, flash, flash ? FLASH_SALE_SLOTS[0] : null,
       displayData(product), onHand, index]);
-    if (rowCount) added.push(product.id);
+    if (!rowCount) continue;
+    await syncVariantStock(db, product.id, readVariants(product.variants));
+    added.push(product.id);
   }
   // Service search cập nhật index cho sản phẩm vừa thêm (qua outbox, relay của core gửi đi khi chạy).
   if (added.length) await productsChanged(db, added);

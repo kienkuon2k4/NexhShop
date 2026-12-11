@@ -87,7 +87,7 @@ export function ProductForm({ product, shopName, save, onSaved, onCancel }: {
           onChange={event => setForm(current => ({
             ...current,
             hasVariants: event.target.checked,
-            variants: current.variants.length ? current.variants : [{ label: '', price: current.price }],
+            variants: current.variants.length ? current.variants : [{ label: '', price: current.price, stock: current.stock }],
           }))}
           className="w-4 h-4 accent-amber-500"
         />
@@ -106,9 +106,11 @@ export function ProductForm({ product, shopName, save, onSaved, onCancel }: {
         <Field label="Giá gốc (₫)" hint="Hiện gạch ngang. Để trống nếu không giảm giá.">
           <input type="number" inputMode="numeric" min={1000} step={1000} {...text('originalPrice')} />
         </Field>
-        <Field label="Tồn kho" required hint={product ? 'Số còn bán được (đã trừ hàng giữ cho đơn chưa giao).' : undefined}>
-          <input type="number" inputMode="numeric" min={0} {...text('stock')} placeholder="100" />
-        </Field>
+        {!form.hasVariants && (
+          <Field label="Tồn kho" required hint={product ? 'Số còn bán được (đã trừ hàng giữ cho đơn chưa giao).' : undefined}>
+            <input type="number" inputMode="numeric" min={0} {...text('stock')} placeholder="100" />
+          </Field>
+        )}
       </div>
 
       <Field label="Đặc điểm nổi bật" hint="Mỗi dòng là một ý.">

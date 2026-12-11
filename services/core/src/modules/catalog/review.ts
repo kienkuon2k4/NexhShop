@@ -7,7 +7,7 @@ import type { Queryable } from '../../data/db.ts';
 import { AppError } from '../../http/errors.ts';
 import { ModerationUnavailableError, type ContentChecker } from '../moderation/checker.ts';
 import * as moderation from '../moderation/repository.ts';
-import { displayData, lockProduct, productsChanged } from './repository.ts';
+import { displayData, lockProduct, productsChanged, syncVariantStock } from './repository.ts';
 
 type Log = { warn: (obj: object, msg: string) => void; info: (obj: object, msg: string) => void };
 
@@ -41,10 +41,15 @@ async function takeDown(client: Queryable, row: VersionRow, result: ContentCheck
     WHERE product_id = $1 AND version < $2 AND review IN ${GOOD} ORDER BY version DESC LIMIT 1`,
   [row.product_id, row.version]);
   if (previous) {
-    const price = listedPrice({ price: Number(previous.payload.price), variants: readVariants(previous.payload.variants) });
+    const variants = readVariants(previous.payload.variants);
+    const price = listedPrice({ price: Number(previous.payload.price), variants });
     await client.query(`
       UPDATE catalog.products SET title = $2, price = $3, data = $4, version = $5, updated_at = now() WHERE id = $1`,
     [row.product_id, previous.payload.title, price, displayData(previous.payload), previous.version]);
+    // Số tồn trong nội dung cũ là số lúc gửi: bỏ đi, phân loại bán lại lấy số đang ghi trong kho.
+    await syncVariantStock(client, row.product_id, variants && {
+      ...variants, options: variants.options.map(({ label, price: optionPrice }) => ({ label, price: optionPrice })),
+    });
   } else {
     await client.query(`UPDATE catalog.products SET hidden_at = now(), updated_at = now() WHERE id = $1`, [row.product_id]);
   }

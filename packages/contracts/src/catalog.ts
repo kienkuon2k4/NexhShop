@@ -8,13 +8,18 @@ const stock = z.number().int().min(0, 'Tồn kho không được âm.').max(1_00
 const imageUrl = z.string().trim().max(2000)
   .refine(url => /^(https?:\/\/|\/)/i.test(url), 'Ảnh phải là đường dẫn (tải ảnh lên bằng nút "Tải ảnh từ máy tính").');
 
-/** Phân loại của sản phẩm (size, màu, phiên bản...). Mỗi phân loại một giá; tồn kho tính chung cho cả sản phẩm. */
+/** Phân loại của sản phẩm (size, màu, phiên bản...). Mỗi phân loại một giá và một tồn kho riêng. */
 export const productVariantsSchema = z.object({
   /** Tên nhóm phân loại: "Size", "Màu sắc"... */
   name: z.string().trim().min(1, 'Hãy đặt tên nhóm phân loại (vd. Size, Màu sắc).').max(50),
   options: z.array(z.object({
     label: z.string().trim().min(1, 'Tên phân loại không được để trống.').max(100),
     price: money,
+    /**
+     * Gửi lên: tồn kho ban đầu của phân loại mới (phân loại đang bán thì đổi qua /catalog/products/:id/stock).
+     * API trả về: số còn bán được của phân loại.
+     */
+    stockQuantity: stock.optional(),
   })).min(1, 'Cần ít nhất một phân loại.').max(50, 'Tối đa 50 phân loại cho một sản phẩm.')
     .refine(options => new Set(options.map(option => option.label.toLowerCase())).size === options.length,
       'Tên các phân loại không được trùng nhau.'),
@@ -25,6 +30,11 @@ export type ProductVariants = z.infer<typeof productVariantsSchema>;
 export function readVariants(value: unknown): ProductVariants | null {
   const parsed = productVariantsSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+
+/** Số còn bán được của phân loại đã chọn (chưa chọn: của cả sản phẩm); undefined nếu không biết. */
+export function variantStock(product: { stockQuantity?: number; variants?: ProductVariants | null }, variant?: string | null) {
+  return product.variants?.options.find(option => option.label === variant)?.stockQuantity ?? product.stockQuantity;
 }
 
 /** Giá niêm yết của sản phẩm: có phân loại thì là giá thấp nhất ("từ ..."). */
@@ -117,6 +127,8 @@ export type CatalogHomeDto = {
 };
 
 export const adjustStockRequestSchema = z.object({
+  /** Bắt buộc với sản phẩm có phân loại. */
+  variant: z.string().trim().min(1).max(100).optional(),
   delta: z.number().int().min(-1_000_000).max(1_000_000).refine(value => value !== 0, 'Số lượng điều chỉnh phải khác 0.'),
 });
 

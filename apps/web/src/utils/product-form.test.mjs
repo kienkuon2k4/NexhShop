@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { EMPTY_PRODUCT_FORM, productFormOf, readProductForm, slugOf } from './product-form.ts';
+import { EMPTY_PRODUCT_FORM, productFormOf, readProductForm, slugOf, stockChanges, withLiveStock } from './product-form.ts';
 
 const FORM = { ...EMPTY_PRODUCT_FORM, title: '  Áo polo nam  ', category: 'thoitrang', price: '299000', stock: '10' };
 const read = overrides => readProductForm({ ...FORM, ...overrides }, 'Shop Áo');
@@ -33,12 +33,17 @@ test('báo lỗi các ô sai', () => {
   assert.match(error({ images: Array(13).fill('/a.webp') }), /Tối đa 12 ảnh/);
 });
 
-const VARIANTS = { hasVariants: true, variantName: 'Size', variants: [{ label: 'L', price: '350000' }, { label: ' M ', price: '299000' }] };
+const VARIANTS = { hasVariants: true, variantName: 'Size', variants: [
+  { label: 'L', price: '350000', stock: '4' }, { label: ' M ', price: '299000', stock: '6' },
+] };
 
-test('nhiều phân loại: giá bán là giá thấp nhất, bỏ qua ô giá chung', () => {
-  const { draft } = read({ ...VARIANTS, price: '' });
+test('nhiều phân loại: giá bán là giá thấp nhất, tồn kho là tổng, bỏ qua ô giá và tồn kho chung', () => {
+  const { draft } = read({ ...VARIANTS, price: '', stock: '' });
+  assert.equal(draft.stock, 10);
   assert.equal(draft.price, 299_000);
-  assert.deepEqual(draft.variants, { name: 'Size', options: [{ label: 'L', price: 350_000 }, { label: 'M', price: 299_000 }] });
+  assert.deepEqual(draft.variants, { name: 'Size', options: [
+    { label: 'L', price: 350_000, stockQuantity: 4 }, { label: 'M', price: 299_000, stockQuantity: 6 },
+  ] });
 });
 
 test('tắt phân loại thì không gửi phân loại', () => {
@@ -49,20 +54,32 @@ test('báo lỗi phân loại', () => {
   assert.match(error({ ...VARIANTS, variantName: ' ' }), /tên nhóm phân loại/);
   assert.match(error({ ...VARIANTS, variants: [] }), /ít nhất một phân loại/);
   assert.match(error({ ...VARIANTS, variants: [{ label: '', price: '1000' }] }), /thứ 1 chưa có tên/);
-  assert.match(error({ ...VARIANTS, variants: [{ label: 'M', price: '1000' }, { label: 'm', price: '2000' }] }), /"m" bị trùng/);
+  assert.match(error({ ...VARIANTS, variants: [{ label: 'M', price: '1000', stock: '1' }, { label: 'm', price: '2000', stock: '1' }] }), /"m" bị trùng/);
   assert.match(error({ ...VARIANTS, variants: [{ label: 'M', price: '' }] }), /"M": Giá bán phải là/);
+  assert.match(error({ ...VARIANTS, variants: [{ label: 'M', price: '1000', stock: '' }] }), /"M": Hãy nhập số lượng/);
 });
 
 test('mở sản phẩm ra sửa rồi lưu lại thì giữ nguyên nội dung', () => {
   const product = {
     id: 'ao', title: 'Áo polo nam', brand: 'Coolmate', category: 'thoitrang', categoryName: 'Thời Trang & Sneaker', price: 299_000,
     originalPrice: 450_000, image: '/a.webp', gallery: ['/a.webp', '/b.webp'], bulletPoints: ['Mềm', 'Mát'], fullDescription: 'Mô tả',
-    variants: { name: 'Size', options: [{ label: 'M', price: 299_000 }, { label: 'L', price: 350_000 }] }, stockQuantity: 7,
+    variants: { name: 'Size', options: [
+      { label: 'M', price: 299_000, stockQuantity: 5 }, { label: 'L', price: 350_000, stockQuantity: 2 },
+    ] }, stockQuantity: 7,
   };
   const { draft } = readProductForm(productFormOf(product), 'Shop Áo');
   const { id, stockQuantity, ...content } = product;
   assert.deepEqual(draft, { ...content, stock: stockQuantity });
   assert.equal(id, 'ao');
+});
+
+test('sửa tồn kho: chỉ gửi phần chênh lệch của phân loại đang bán', () => {
+  const of = (...stocks) => ({ name: 'Size', options: stocks.map(([label, stockQuantity]) => ({ label, price: 1_000, stockQuantity })) });
+  const base = { stockQuantity: 7, variants: of(['M', 5], ['L', 2]) };
+  assert.deepEqual(stockChanges(base, { stock: 16, variants: of(['M', 5], ['L', 1], ['XL', 10]) }), [{ variant: 'L', delta: -1 }]);
+  assert.deepEqual(stockChanges(base, { stock: 9 }), [{ delta: 2 }]);
+  assert.deepEqual(stockChanges({ stockQuantity: 7 }, { stock: 3, variants: of(['M', 3]) }), []);
+  assert.deepEqual(withLiveStock({ variants: of(['M', 9], ['XL', 4]) }, base), { stockQuantity: 7, variants: of(['M', 5], ['XL', 4]) });
 });
 
 test('đường dẫn không dấu, kèm hậu tố chống trùng', () => {

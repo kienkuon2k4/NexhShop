@@ -40,21 +40,29 @@ export function refundOf(order: Pick<BuyerOrder, 'refund' | 'returns'>): { amoun
 
 export interface LowStockItem {
   product: Product;
+  /** Phân loại sắp hết (không có: sản phẩm không có phân loại). */
+  variant?: string;
   stock: number;
   threshold: number;
   suggestedQuantity: number;
   level: 'OUT' | 'LOW';
 }
 
-/** Sản phẩm có tồn kho ≤ ngưỡng; gợi ý nhập đủ lên gấp 3 lần ngưỡng (tối thiểu 10). */
+/** Sản phẩm (hoặc từng phân loại) có tồn kho ≤ ngưỡng; gợi ý nhập đủ lên gấp 3 lần ngưỡng (tối thiểu 10). */
 export function lowStockItems(products: Product[]): LowStockItem[] {
   return products
-    .map(product => {
-      const stock = product.stockQuantity ?? (product.inStock ? Number.POSITIVE_INFINITY : 0);
+    .flatMap((product): Pick<LowStockItem, 'product' | 'variant' | 'stock'>[] => {
+      const whole = product.stockQuantity ?? (product.inStock ? Number.POSITIVE_INFINITY : 0);
+      return product.variants
+        ? product.variants.options.map(option => ({ product, variant: option.label, stock: option.stockQuantity ?? whole }))
+        : [{ product, stock: whole }];
+    })
+    .map(({ product, variant, stock }) => {
       const threshold = product.lowStockThreshold ?? DEFAULT_LOW_STOCK_THRESHOLD;
       const target = Math.max(threshold * 3, 10);
       return {
         product,
+        ...(variant ? { variant } : {}),
         stock,
         threshold,
         suggestedQuantity: Number.isFinite(stock) ? Math.max(target - stock, 1) : 0,

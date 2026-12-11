@@ -70,8 +70,8 @@ export async function catalogRoutes(app: FastifyInstance, { db, aiReview }: { db
 
   app.post('/catalog/products/:id/stock', manage, async request => {
     const { id } = params.parse(request.params);
-    const { delta } = adjustStockRequestSchema.parse(request.body);
-    return { product: await repo.adjustStock(db, requireUser(request), id, delta) };
+    const { delta, variant } = adjustStockRequestSchema.parse(request.body);
+    return { product: await repo.adjustStock(db, requireUser(request), id, delta, variant) };
   });
 
   app.put('/catalog/products/:id/low-stock-threshold', manage, async request => {

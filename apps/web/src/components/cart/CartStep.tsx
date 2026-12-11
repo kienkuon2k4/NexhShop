@@ -131,7 +131,11 @@ function CartLine({ item, problem, limit }: { item: CartItem; problem: string | 
               className="px-2 py-1.5 border border-slate-300 rounded-lg bg-white font-bold text-slate-900 max-w-[220px]"
             >
               {!knownVariant && <option value="" disabled>Chọn phân loại</option>}
-              {options.map(option => <option key={option.label} value={option.label}>{option.label}</option>)}
+              {options.map(option => (
+                <option key={option.label} value={option.label} disabled={option.stockQuantity === 0 && option.label !== selectedVariant}>
+                  {option.label}{option.stockQuantity === 0 && ' (hết hàng)'}
+                </option>
+              ))}
             </select>
           </label>
         )}

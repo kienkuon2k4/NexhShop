@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useMemo, useState, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
-import { effectiveUnitPrice } from '@nextshop/contracts';
+import { effectiveUnitPrice, variantStock } from '@nextshop/contracts';
 import { BecomeSellerModal } from '@/components/auth/BecomeSellerModal';
 import { LoginModal } from '@/components/auth/LoginModal';
 import { useAuth } from '@/context/AuthContext';
@@ -67,10 +67,15 @@ function useMarketplaceState() {
       return false;
     }
     const before = getCartSnapshot();
-    const inCart = before.reduce((sum, line) => sum + (line.productId === product.id ? line.quantity : 0), 0);
-    const left = (product.stockQuantity ?? Infinity) - inCart;
+    const stock = variantStock(product, variant);
+    if (stock === 0) {
+      notify.error(`${name} (${variant}) đã hết hàng.`);
+      return false;
+    }
+    const inCart = before.reduce((sum, line) => sum + (line.productId === product.id && line.variant === variant ? line.quantity : 0), 0);
+    const left = (stock ?? Infinity) - inCart;
     if (left < 1) {
-      notify.error(`Giỏ hàng đã có toàn bộ ${product.stockQuantity} sản phẩm còn lại của ${name}.`, undefined, { link: CART_LINK });
+      notify.error(`Giỏ hàng đã có toàn bộ ${stock} sản phẩm còn lại của ${name}${variant ? ` (${variant})` : ''}.`, undefined, { link: CART_LINK });
       return false;
     }
     const added = Math.min(quantity, left);

@@ -3,7 +3,7 @@
 import type { CatalogPageDto, ModerationEntryDto, ProductDto } from '@nextshop/contracts';
 import type { Product } from '@/types';
 import { toModerationEntry, type ModerationEntry } from '@/utils/moderation';
-import { slugOf, type ProductDraft } from '@/utils/product-form';
+import { slugOf, stockChanges, type ProductDraft } from '@/utils/product-form';
 import { coreApi } from './core-api';
 import { toUiProduct } from './product';
 import { useCoreResource } from './use-core-resource';
@@ -41,8 +41,8 @@ export function useSellerCatalog(sellerId: string) {
   // Tải lại lỗi thì lần làm mới định kỳ sau sẽ bù, không phải lỗi của thao tác vừa làm.
   const refresh = () => Promise.allSettled([catalog.refresh(), moderation.refresh()]);
 
-  const adjustStock = async (id: string, delta: number) => {
-    await coreApi(`${pathOf(id)}/stock`, { method: 'POST', body: { delta } });
+  const adjustStock = async (id: string, delta: number, variant?: string) => {
+    await coreApi(`${pathOf(id)}/stock`, { method: 'POST', body: { delta, variant } });
     await refresh();
   };
 
@@ -65,12 +65,12 @@ export function useSellerCatalog(sellerId: string) {
         method: 'PUT',
         body: { ...(base ?? { slug: slugOf(content.title, newId.slice(-6)) }), ...content, stockQuantity: stock },
       });
-      // Server chỉ nhận `stockQuantity` khi tạo mới. Sản phẩm đang bán thì gửi phần chênh lệch, để không ghi đè số hàng
-      // vừa được giữ cho đơn mới.
-      const delta = base && isLive(id) ? stock - (base.stockQuantity ?? 0) : 0;
+      // Server chỉ nhận tồn kho kèm nội dung khi sản phẩm (hoặc phân loại) là mới; còn lại gửi phần chênh lệch. Bản sửa
+      // bỏ phân loại mà còn chờ duyệt thì chưa đổi được tồn kho chung.
+      const live = base && isLive(id) && !(pending && base.variants && !draft.variants);
       let stockError: string | undefined;
-      if (delta) {
-        await coreApi(`${pathOf(id)}/stock`, { method: 'POST', body: { delta } })
+      for (const change of live ? stockChanges(base, draft) : []) {
+        await coreApi(`${pathOf(id)}/stock`, { method: 'POST', body: change })
           .catch(error => { stockError = error instanceof Error ? error.message : 'Vui lòng thử lại.'; });
       }
       await refresh();

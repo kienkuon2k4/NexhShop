@@ -365,7 +365,7 @@ describe('xử lý đơn và đổi trả', () => {
     }
   });
 
-  test('trả hàng theo phân loại: hoàn đúng giá phân loại đã mua, kho nhập lại theo sản phẩm', async () => {
+  test('trả hàng theo phân loại: hoàn đúng giá phân loại đã mua, kho nhập lại đúng phân loại', async () => {
     const [order] = (await placeOrder([
       { productId: 'p-a', quantity: 2, variant: 'Nhỏ' }, { productId: 'p-a', quantity: 1, variant: 'Lớn' },
     ])).orders;
@@ -394,9 +394,15 @@ describe('xử lý đơn và đổi trả', () => {
     assert.equal((await call(shopA, 'POST', `/seller/returns/${ret.id}/resolve`, { approve: true })).statusCode, 200);
     const [event] = await ctx.takeEvents();
     assert.deepEqual(event.payload, {
-      orderId: order.id, returnId: ret.id, items: [{ productId: 'p-a', title: 'Nồi chiên', quantity: 2 }],
+      orderId: order.id, returnId: ret.id, items: [
+        { productId: 'p-a', title: 'Nồi chiên', quantity: 1, variant: 'Lớn' },
+        { productId: 'p-a', title: 'Nồi chiên', quantity: 1, variant: 'Nhỏ' },
+      ],
       refund: { sellerId: 'shop-a', amount: 250_000, goodsAmount: 250_000, commissionRate: 8 },
     });
+    await ctx.restocked(order.id, ret.id, event.payload.items as object[]);
+    const [restocked] = (await call(buyer, 'GET', '/me/orders')).json().orders as OrderDto[];
+    assert.equal(restocked.events.at(-1)!.note, 'Nồi chiên (Lớn) +1, Nồi chiên (Nhỏ) +1');
   });
 
   test('mỗi người chỉ thấy đơn của mình; danh sách toàn sàn chỉ dành cho quản trị', async () => {

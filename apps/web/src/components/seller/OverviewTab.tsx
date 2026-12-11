@@ -32,7 +32,7 @@ export function OverviewTab({ orders, ready, loadedAt, catalog, onOpenTab }: {
     { tab: 'orders', count: stats.toConfirm, text: 'đơn chờ xác nhận' },
     { tab: 'orders', count: stats.packing, text: 'đơn đang đóng hàng, chờ bàn giao vận chuyển' },
     { tab: 'orders', count: waitingReturns, text: 'yêu cầu trả hàng chờ xử lý' },
-    { tab: 'products', count: lowStockItems(products).length, text: 'sản phẩm sắp hết hàng' },
+    { tab: 'products', count: lowStockItems(products).length, text: 'mặt hàng sắp hết hàng' },
     { tab: 'products', count: rejected.length, text: 'sản phẩm bị từ chối duyệt' },
     { tab: 'products', count: pending.length, text: 'sản phẩm đang chờ quản trị viên duyệt' },
   ];

@@ -11,10 +11,10 @@ export type ProductFormValues = {
   brand: string;
   category: Product['category'];
   images: string[];
-  /** Nhiều phân loại thì giá nhập theo từng phân loại, không dùng `price`. */
+  /** Nhiều phân loại thì giá và tồn kho nhập theo từng phân loại, không dùng `price` và `stock`. */
   hasVariants: boolean;
   variantName: string;
-  variants: { label: string; price: string }[];
+  variants: { label: string; price: string; stock: string }[];
   price: string;
   originalPrice: string;
   stock: string;
@@ -40,7 +40,9 @@ export const productFormOf = (product: Product): ProductFormValues => ({
   images: [...new Set(product.gallery?.length ? product.gallery : product.image ? [product.image] : [])],
   hasVariants: !!product.variants,
   variantName: product.variants?.name ?? '',
-  variants: product.variants?.options.map(option => ({ label: option.label, price: String(option.price) })) ?? [],
+  variants: product.variants?.options.map(option => ({
+    label: option.label, price: String(option.price), stock: String(option.stockQuantity ?? ''),
+  })) ?? [],
   price: String(product.price),
   originalPrice: product.originalPrice ? String(product.originalPrice) : '',
   stock: String(product.stockQuantity ?? 0),
@@ -55,8 +57,15 @@ function priceProblem(text: string): string | null {
   return Number.isInteger(Number(text)) ? null : 'Giá phải là số nguyên (đồng).';
 }
 
+/** Lý do tồn kho không hợp lệ, hoặc null. */
+function stockProblem(text: string): string | null {
+  if (!text.trim()) return 'Hãy nhập số lượng tồn kho.';
+  const check = validateStock(text);
+  return check.isValid ? null : check.message!;
+}
+
 /** Phân loại hợp lệ, hoặc chuỗi báo lỗi đầu tiên. */
-function readVariants(form: ProductFormValues): Product['variants'] | string {
+function readVariants(form: ProductFormValues) {
   const name = form.variantName.trim();
   if (!name) return 'Hãy đặt tên nhóm phân loại (vd. Size, Màu sắc).';
   if (!form.variants.length) return 'Hãy thêm ít nhất một phân loại, hoặc tắt "Có nhiều phân loại".';
@@ -70,7 +79,9 @@ function readVariants(form: ProductFormValues): Product['variants'] | string {
     seen.add(label.toLowerCase());
     const problem = priceProblem(variant.price);
     if (problem) return `Phân loại "${label}": ${problem}`;
-    options.push({ label, price: Number(variant.price) });
+    const invalidStock = stockProblem(variant.stock);
+    if (invalidStock) return `Phân loại "${label}": ${invalidStock}`;
+    options.push({ label, price: Number(variant.price), stockQuantity: Number(variant.stock) });
   }
   return { name, options };
 }
@@ -94,8 +105,8 @@ export function readProductForm(form: ProductFormValues, shopName: string): { dr
     if (originalPrice <= price) return { error: 'Giá gốc phải cao hơn giá bán. Hãy để trống nếu không giảm giá.' };
   }
 
-  const stock = form.stock.trim() ? validateStock(form.stock) : { isValid: false, message: 'Hãy nhập số lượng tồn kho.' };
-  if (!stock.isValid) return { error: stock.message! };
+  const invalidStock = variants ? null : stockProblem(form.stock);
+  if (invalidStock) return { error: invalidStock };
 
   return {
     draft: {
@@ -110,8 +121,36 @@ export function readProductForm(form: ProductFormValues, shopName: string): { dr
       gallery: form.images,
       bulletPoints: form.bulletPoints.split('\n').map(line => line.trim()).filter(Boolean),
       fullDescription: form.description.trim() || undefined,
-      stock: Number(form.stock),
+      stock: variants ? variants.options.reduce((sum, option) => sum + option.stockQuantity, 0) : Number(form.stock),
     },
+  };
+}
+
+/**
+ * Các thay đổi tồn kho cần gửi khi sửa sản phẩm đang bán: phần chênh lệch so với số lúc mở form, để không ghi đè hàng
+ * vừa được giữ cho đơn mới. Phân loại mới không có ở đây (server lấy số ban đầu khi lưu nội dung).
+ */
+export function stockChanges(base: Product, draft: ProductDraft): { variant?: string; delta: number }[] {
+  if (!draft.variants) return [{ delta: draft.stock - (base.stockQuantity ?? 0) }].filter(change => change.delta !== 0);
+  return draft.variants.options.flatMap(option => {
+    const before = base.variants?.options.find(item => item.label === option.label)?.stockQuantity;
+    const delta = before === undefined ? 0 : (option.stockQuantity ?? 0) - before;
+    return delta ? [{ variant: option.label, delta }] : [];
+  });
+}
+
+/** Bản gửi duyệt của sản phẩm đang bán, với tồn kho hiện tại của sản phẩm. */
+export function withLiveStock(entry: Product, live: Product): Product {
+  const stockOf = (label: string) => live.variants?.options.find(option => option.label === label)?.stockQuantity;
+  return {
+    ...entry,
+    stockQuantity: live.stockQuantity,
+    ...(entry.variants ? {
+      variants: {
+        ...entry.variants,
+        options: entry.variants.options.map(option => ({ ...option, stockQuantity: stockOf(option.label) ?? option.stockQuantity })),
+      },
+    } : {}),
   };
 }
 

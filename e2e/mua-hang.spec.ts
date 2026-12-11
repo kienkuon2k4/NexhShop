@@ -15,6 +15,8 @@ async function refundAsAdmin(browser: Browser, orderNumber: string) {
   await adminContext.close();
 }
 
+const FRYER_TITLE = 'Nồi Chiên Không Dầu Điện Tử Philips';
+
 test('khách: tìm hàng → chọn phân loại → giỏ → đăng nhập → đặt COD → hủy đơn', async ({ page }) => {
   await page.goto('/');
   const search = page.getByRole('textbox', { name: 'Tìm kiếm sản phẩm' });
@@ -132,4 +134,36 @@ test('người bán giao hàng, người mua trả hàng, quản trị viên ho�
   await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Chờ hoàn');
   await refundAsAdmin(browser, orderNumber);
   await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Đã hoàn');
+});
+
+test('người bán đặt tồn kho từng phân loại: phân loại hết hàng thì không chọn mua được', async ({ page, browser }) => {
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const seller = await context.newPage();
+  await signIn(seller, 'seller');
+  /** Đổi tồn kho phân loại đầu tiên của nồi chiên, trả về số cũ. */
+  const setStock = async (value: string) => {
+    await seller.goto('/kenh-nguoi-ban?tab=products');
+    await seller.getByRole('row').filter({ hasText: FRYER_TITLE }).getByRole('button', { name: 'Sửa', exact: true }).click();
+    const form = seller.getByRole('dialog');
+    const input = form.getByLabel('Tồn kho phân loại 1');
+    const before = await input.inputValue();
+    await input.fill(value);
+    await form.getByRole('button', { name: 'Lưu thay đổi' }).click();
+    await expect(form).toBeHidden();
+    return before;
+  };
+
+  const before = await setStock('0');
+  try {
+    await expect(seller.getByTestId('low-stock-panel')).toContainText('Bản Tiêu Chuẩn 6.5L');
+    await page.goto(FRYER.path);
+    await expect(page.getByRole('button', { name: /Bản Tiêu Chuẩn 6\.5L.*hết hàng/ })).toBeDisabled();
+    await page.getByRole('button', { name: FRYER.variant }).click();
+    await expect(page.getByRole('button', { name: 'Thêm vào giỏ hàng' })).toBeEnabled();
+  } finally {
+    await setStock(before);
+    await context.close();
+  }
+  await page.reload();
+  await expect(page.getByRole('button', { name: /Bản Tiêu Chuẩn 6\.5L/ })).toBeEnabled();
 });

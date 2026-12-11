@@ -119,6 +119,9 @@ core     ── stock.reserved, stock.rejected, stock.restocked ─────�
 core     ── product.changed ───────────────────────────────────────▶ search
 ```
 
+- **Tồn kho theo phân loại** (bảng `catalog.variant_stock` của core): sản phẩm có size, màu... thì giữ hàng, hủy, xuất kho
+  và nhập lại hàng trả đều tính theo phân loại; tồn kho của sản phẩm là tổng các phân loại đang bán. Phân loại bị bỏ vẫn
+  giữ dòng kho cho đơn chưa giao. Suất flash sale vẫn tính chung cho cả sản phẩm.
 - **Gateway** là cửa vào duy nhất. Request tới core: gateway đổi cookie phiên lấy token nội bộ ngắn hạn
   (`POST /internal/session-token` của identity, nhớ tạm 15 giây), gắn `Authorization: Bearer` và bỏ cookie.
   Request tới identity giữ nguyên cookie. Header `Authorization`, `x-internal-key`, `X-Forwarded-*` do client gửi

@@ -31,12 +31,22 @@ import { recordPurchases } from '../reviews/repository.ts';
 
 const PRODUCER = 'core';
 
-type Line = { productId: string; quantity: number };
+type Line = catalog.StockLine;
+
+/** Gộp các dòng cùng sản phẩm và phân loại, theo thứ tự cố định. */
+function mergeLines(lines: Line[]): Line[] {
+  const merged = new Map<string, Line>();
+  for (const { productId, variant, quantity } of lines) {
+    const key = catalog.stockKey(productId, variant ?? '');
+    merged.set(key, { productId, ...(variant ? { variant } : {}), quantity: (merged.get(key)?.quantity ?? 0) + quantity });
+  }
+  return [...merged].sort(([a], [b]) => a.localeCompare(b)).map(([, line]) => line);
+}
 
 /**
  * Kiểm tra và giữ hàng cho một lần đặt hàng, trong transaction của nơi gọi: giá lấy từ danh mục (theo phân loại đã
- * chọn, giá flash sale nếu đang chạy), trừ voucher và suất flash sale, giữ hàng theo từng shop. Tồn kho và suất flash
- * sale tính chung cho mọi phân loại của sản phẩm. Lỗi nghiệp vụ (hết hàng, giá đổi, voucher...) ném AppError; nơi gọi
+ * chọn, giá flash sale nếu đang chạy), trừ voucher và suất flash sale, giữ hàng theo từng shop. Tồn kho tính riêng từng
+ * phân loại, suất flash sale tính chung cho sản phẩm. Lỗi nghiệp vụ (hết hàng, giá đổi, voucher...) ném AppError; nơi gọi
  * hoàn tác phần đã làm.
  */
 export async function reserveForCheckout(client: Queryable, request: CheckoutRequestedPayload)
@@ -62,14 +72,20 @@ export async function reserveForCheckout(client: Queryable, request: CheckoutReq
     }
     demand.set(item.productId, (demand.get(item.productId) ?? 0) + item.quantity);
   }
+  const variantStock = await catalog.lockVariantStock(client, [...demand.keys()]);
+  for (const { productId, variant, quantity } of mergeLines(request.items)) {
+    const product = products.get(productId)!;
+    const stock = variant ? variantStock.get(catalog.stockKey(productId, variant)) : product;
+    const available = Math.max(stock ? stock.on_hand - stock.reserved : 0, 0);
+    if (available < quantity) {
+      const name = variant ? `"${product.title}" (${variant})` : `"${product.title}"`;
+      throw new AppError(409, 'OUT_OF_STOCK',
+        available === 0 ? `${name} đã hết hàng.` : `${name} chỉ còn ${available} sản phẩm.`,
+        { productId, variant: variant ?? null, available });
+    }
+  }
   for (const [productId, quantity] of demand) {
     const product = products.get(productId)!;
-    const available = product.on_hand - product.reserved;
-    if (available < quantity) {
-      throw new AppError(409, 'OUT_OF_STOCK',
-        available <= 0 ? `"${product.title}" đã hết hàng.` : `"${product.title}" chỉ còn ${available} sản phẩm.`,
-        { productId, available: Math.max(available, 0) });
-    }
     if (product.flash_sale_price !== null && product.flash_sale_quota !== null && quantity > product.flash_sale_quota) {
       throw new AppError(409, 'FLASH_SALE_LIMIT',
         `"${product.title}" chỉ còn ${product.flash_sale_quota} suất giá flash sale. Vui lòng giảm số lượng.`,
@@ -106,8 +122,8 @@ export async function reserveForCheckout(client: Queryable, request: CheckoutReq
       'Giá hoặc khuyến mãi vừa thay đổi. Vui lòng kiểm tra lại giỏ hàng trước khi đặt.', { total: pricing.total });
   }
 
+  for (const line of mergeLines(request.items)) await catalog.reserveStock(client, line);
   for (const [productId, quantity] of demand) {
-    await catalog.reserveStock(client, productId, quantity);
     if (products.get(productId)!.flash_sale_price !== null) {
       const ended = await catalog.consumeFlashSaleQuota(client, productId, quantity);
       await recordFlashSaleSold(client, productId, quantity, ended);
@@ -116,11 +132,9 @@ export async function reserveForCheckout(client: Queryable, request: CheckoutReq
 
   const shops = pricing.shops.map(shop => {
     const shopLines = lines.filter(line => line.sellerId === shop.sellerId);
-    const reserved = new Map<string, number>();
-    for (const line of shopLines) reserved.set(line.product.id, (reserved.get(line.product.id) ?? 0) + line.quantity);
     return {
       shop,
-      reserved: [...reserved].sort(([a], [b]) => a.localeCompare(b)).map(([productId, quantity]) => ({ productId, quantity })),
+      reserved: mergeLines(shopLines.map(line => line.item)),
       payload: {
         ...shop,
         shopName: shopLines[0].product.shop_name,
@@ -165,8 +179,8 @@ async function settleReservation(client: Queryable, ref: { checkoutId: string; s
   if (!reservation || reservation.status !== 'RESERVED') return;
   await catalog.lockProducts(client, reservation.items.map(line => line.productId));
   for (const line of reservation.items) {
-    if (to === 'RELEASED') await catalog.releaseStock(client, line.productId, line.quantity);
-    else await catalog.shipStock(client, line.productId, line.quantity);
+    if (to === 'RELEASED') await catalog.releaseStock(client, line);
+    else await catalog.shipStock(client, line);
   }
   await client.query(`UPDATE catalog.reservations SET status = $3, updated_at = now() WHERE checkout_id = $1 AND seller_id = $2`,
     [ref.checkoutId, ref.sellerId, to]);
@@ -203,13 +217,13 @@ export const inventoryEventHandlers: Record<string, EventHandler> = {
     await settleReservation(client, orderShippedPayloadSchema.parse(event.payload), 'SHIPPED');
   },
 
-  // Hàng trả được nhập lại kho đúng một lần (inbox chặn sự kiện trùng); sản phẩm đã xóa khỏi danh mục thì bỏ qua.
+  // Hàng trả được nhập lại kho đúng một lần (inbox chặn sự kiện trùng); sản phẩm hoặc phân loại đã bỏ khỏi danh mục thì bỏ qua.
   [ORDER_RETURN_APPROVED]: async (event, client) => {
     const { orderId, returnId, items } = orderReturnApprovedPayloadSchema.parse(event.payload);
     await catalog.lockProducts(client, items.map(item => item.productId));
     const restocked = [];
     for (const item of items) {
-      if (await catalog.restockReturned(client, item.productId, item.quantity)) restocked.push(item);
+      if (await catalog.restockReturned(client, item)) restocked.push(item);
     }
     await enqueueEvent(client, {
       producer: PRODUCER, type: STOCK_RESTOCKED, payload: { orderId, returnId, items: restocked }, correlationId: orderId,

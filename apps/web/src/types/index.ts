@@ -117,7 +117,7 @@ export interface Product {
   fullDescription?: string;
   sellerId?: string;
   shopName?: string;
-  /** Phân loại (size, màu...); mỗi phân loại một giá, tồn kho tính chung. */
+  /** Phân loại (size, màu...); mỗi phân loại một giá và một tồn kho. */
   variants?: ProductVariants;
   isSponsored?: boolean;
   isFlashSale?: boolean;
