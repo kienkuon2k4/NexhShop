@@ -6,7 +6,7 @@ import { Modal } from '@/components/ui/Modal';
 import type { BuyerOrder } from '@/types';
 import { formatVND } from '@/utils/format';
 import { ADDRESS_LABEL, ORDER_STATUS, PAYMENT_LABEL, formatAddress } from '@/utils/order-labels';
-import { formatEventTime } from '@/utils/order-ops';
+import { formatEventTime, refundOf } from '@/utils/order-ops';
 import { OrderItem } from './OrderItem';
 import { OrderTimeline } from './OrderTimeline';
 
@@ -18,6 +18,7 @@ export function OrderDetailModal({ order, forSeller = false, footer, onClose }: 
   onClose: () => void;
 }) {
   const { shippingAddress: address, items } = order;
+  const refund = refundOf(order);
   return (
     <Modal title={`Đơn hàng ${order.orderNumber}`} icon={<Package className="w-4 h-4 text-amber-400" />} onClose={onClose} footer={footer} className="max-w-xl" closeOnOutsideClick>
       <div className="space-y-4">
@@ -52,11 +53,11 @@ export function OrderDetailModal({ order, forSeller = false, footer, onClose }: 
           {!!order.voucherDiscount && <Row label={`Mã ${order.voucherCode ?? 'giảm giá'}`} value={`-${formatVND(order.voucherDiscount)}`} className="text-emerald-700" />}
           <Row label="Cách thanh toán" value={PAYMENT_LABEL[order.paymentMethod]} />
           {order.paidAt && <Row label="Đã thanh toán" value={formatEventTime(order.paidAt)} className="text-emerald-700" />}
-          {order.refund && (
+          {refund && (
             <Row
-              label={order.refund.refundedAt ? `Đã hoàn tiền ${formatEventTime(order.refund.refundedAt)}` : 'Chờ hoàn tiền'}
-              value={formatVND(order.refund.amount)}
-              className={order.refund.refundedAt ? 'text-emerald-700' : 'text-amber-800'}
+              label={refund.refundedAt ? `Đã hoàn tiền ${formatEventTime(refund.refundedAt)}` : 'Chờ hoàn tiền'}
+              value={formatVND(refund.amount)}
+              className={refund.refundedAt ? 'text-emerald-700' : 'text-amber-800'}
             />
           )}
           <Row label={forSeller ? 'Người mua trả' : 'Tổng thanh toán'} value={formatVND(order.finalPrice)} className="text-sm font-black text-rose-700 border-t border-slate-200 pt-2" />

@@ -108,6 +108,8 @@ export type ReturnDto = {
   reason: string;
   note: string | null;
   refundAmount: number;
+  /** Sàn đã hoàn tiền xong; null: chưa (hoặc yêu cầu chưa được duyệt). */
+  refundedAt: string | null;
   status: ReturnStatus;
   requestedAt: string;
   resolvedAt: string | null;

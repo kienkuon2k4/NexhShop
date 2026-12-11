@@ -312,8 +312,13 @@ describe('xử lý đơn và đổi trả', () => {
     const approved = await resolve(shopA);
     assert.equal(approved.json().order.returns[0].status, 'APPROVED');
     assert.equal((await resolve(shopA)).statusCode, 409);
-    const [event] = await ctx.takeEvents();
-    assert.deepEqual(event, {
+    const events = await ctx.takeEvents();
+    assert.deepEqual(events.map(item => item.type).sort(), [ORDER_REFUND_REQUIRED, ORDER_RETURN_APPROVED].sort());
+    assert.deepEqual({ ...events.find(item => item.type === ORDER_REFUND_REQUIRED)!.payload, reason: undefined }, {
+      orderId: id, returnId: ret.id, checkoutId: approved.json().order.checkoutId, orderNumber: approved.json().order.orderNumber,
+      buyerId: 'buyer', paymentMethod: 'COD', amount: 100_000, reason: undefined,
+    });
+    assert.deepEqual(events.find(item => item.type === ORDER_RETURN_APPROVED), {
       type: ORDER_RETURN_APPROVED,
       payload: {
         orderId: id, returnId: ret.id, items: [{ productId: 'p-a', title: 'Nồi chiên', quantity: 1 }],
@@ -325,6 +330,16 @@ describe('xử lý đơn và đổi trả', () => {
     const [order] = (await call(buyer, 'GET', '/me/orders')).json().orders as OrderDto[];
     assert.deepEqual(order.events.slice(-2).map(e => e.type), ['RETURN_APPROVED', 'RESTOCKED']);
     assert.equal(order.events.at(-1)!.note, 'Nồi chiên +1');
+    assert.equal(order.returns[0].refundedAt, null);
+
+    // Quản trị viên hoàn tiền xong: ghi vào đúng yêu cầu trả hàng, một lần.
+    const refundedAt = new Date().toISOString();
+    await ctx.deliver(ORDER_REFUNDED, { orderId: id, returnId: ret.id, refundedAt });
+    await ctx.deliver(ORDER_REFUNDED, { orderId: id, returnId: ret.id, refundedAt });
+    const [refunded] = (await call(buyer, 'GET', '/me/orders')).json().orders as OrderDto[];
+    assert.equal(refunded.returns[0].refundedAt, refundedAt);
+    assert.equal(refunded.refund, null);
+    assert.deepEqual(refunded.events.slice(-2).map(e => e.type), ['RESTOCKED', 'REFUNDED']);
   });
 
   test('trả hàng theo phân loại: hoàn đúng giá phân loại đã mua, kho nhập lại theo sản phẩm', async () => {

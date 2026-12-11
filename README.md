@@ -171,7 +171,7 @@ core     ── product.changed ────────────────
   30 giây: hỏi lại payOS các yêu cầu còn chờ (lỡ webhook vẫn ghi nhận, webhook đến sau không bị tính hai lần), cho
   hết hạn yêu cầu quá hạn (thêm 2 phút chờ ngân hàng báo chậm) và hủy link. Tiền về không khớp, thiếu, thừa, sau hạn,
   hoặc khi đơn đã hủy (ordering phát `payment.refund_required`) hiện ở **Quản trị → Đối soát thanh toán**.
-  Đơn đã thanh toán (VietQR, thẻ) bị hủy, hoặc đơn bị hủy trước khi mã QR của cả lần đặt hàng được trả: ordering phát
+  Yêu cầu trả hàng được duyệt (mọi cách thanh toán), đơn đã thanh toán (VietQR, thẻ) bị hủy, hoặc đơn bị hủy trước khi mã QR của cả lần đặt hàng được trả: ordering phát
   `order.refund_required` → payment ghi khoản cần hoàn; quản trị viên hoàn tiền ngoài hệ thống rồi bấm "Đã xử lý" →
   `payment.order_refunded` → ordering ghi vào đơn, người mua nhận thông báo.
   Sandbox (mặc định khi dev và trong stack Docker demo; production bị chặn trừ khi `PAYMENT_ALLOW_SANDBOX=true`) có nút "Giả lập chuyển khoản" đi đúng đường webhook có chữ ký.

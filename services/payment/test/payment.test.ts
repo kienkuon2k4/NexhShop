@@ -123,6 +123,24 @@ describe('hoàn tiền đơn bị hủy', () => {
   });
 });
 
+test('hoàn tiền trả hàng: khoản riêng theo yêu cầu trả hàng, báo ordering kèm mã yêu cầu', async () => {
+  const refund = {
+    orderId: `ord-${randomUUID()}`, checkoutId: randomUUID(), orderNumber: 'NX-2026-000010', buyerId: 'buyer', paymentMethod: 'COD',
+    amount: 100_000, reason: 'Trả hàng đã được duyệt.',
+  };
+  const returnId = `rt-${randomUUID()}`;
+  await deliver(sandbox, ORDER_REFUND_REQUIRED, refund);
+  await deliver(sandbox, ORDER_REFUND_REQUIRED, { ...refund, returnId });
+  await deliver(sandbox, ORDER_REFUND_REQUIRED, { ...refund, returnId });
+  assert.deepEqual((await issues()).map((issue: { id: string }) => issue.id).sort(), [`refund:${refund.orderId}`, `refund:${returnId}`].sort());
+  const resolved = await app.inject({
+    method: 'POST', url: `/admin/payments/issues/${encodeURIComponent(`refund:${returnId}`)}/resolve`, headers: await as('admin', 'ADMIN'),
+  });
+  assert.deepEqual(resolved.json().issues.map((issue: { id: string }) => issue.id), [`refund:${refund.orderId}`]);
+  const [event] = await takeEvents();
+  assert.deepEqual([event.type, event.payload.orderId, event.payload.returnId], [ORDER_REFUNDED, refund.orderId, returnId]);
+});
+
 describe('thu tiền chuyển khoản', () => {
   test('tạo thông tin chuyển khoản, chỉ người mua xem được; ngân hàng báo có thì báo ordering đúng một lần', async () => {
     const { checkoutId, orderCode, description } = await request();

@@ -70,3 +70,11 @@ test('giữ nguyên ngày dd/mm của dữ liệu cũ, chỉ định dạng lạ
   assert.equal(ops.formatEventTime('Vừa xong'), 'Vừa xong');
   assert.match(ops.formatEventTime('2026-11-29T14:11:00.000Z'), /29\/11\/2026/);
 });
+
+test('tiền hoàn của đơn: đơn hủy đã thanh toán, hoặc trả hàng đã duyệt; yêu cầu chưa duyệt thì chưa có', () => {
+  const item = (status, refundedAt = null) => ({ status, refundAmount: 50_000, refundedAt });
+  assert.equal(ops.refundOf({}), undefined);
+  assert.equal(ops.refundOf({ returns: [item('REQUESTED'), item('REJECTED')] }), undefined);
+  assert.deepEqual(ops.refundOf({ returns: [item('REJECTED'), item('APPROVED', '2026-12-11')] }), { amount: 50_000, refundedAt: '2026-12-11' });
+  assert.deepEqual(ops.refundOf({ refund: { amount: 9, refundedAt: null } }), { amount: 9, refundedAt: null });
+});

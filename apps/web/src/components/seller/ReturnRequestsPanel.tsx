@@ -73,7 +73,7 @@ function ReturnCard({ request, onResolve }: { request: ReturnRequest; onResolve:
       <p className="text-slate-600">
         Lý do: <strong className="text-slate-900">{request.reason}</strong>{request.note && ` — ${request.note}`}
       </p>
-      <p className="font-bold text-slate-900">Hoàn tiền: <span className="text-rose-700">{formatVND(request.refundAmount)}</span></p>
+      <p className="font-bold text-slate-900">Hoàn tiền: <span className="text-rose-700">{formatVND(request.refundAmount)}</span>{request.status === 'APPROVED' && (request.refundedAt ? ' (sàn đã hoàn cho người mua)' : ' (chờ sàn hoàn cho người mua)')}</p>
       {request.status === 'REQUESTED' && (
         <div className="flex flex-col sm:flex-row gap-2 pt-1">
           <input

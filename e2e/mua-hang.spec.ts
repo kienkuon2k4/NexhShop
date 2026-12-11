@@ -1,4 +1,19 @@
+import type { Browser } from '@playwright/test';
 import { ACCOUNTS, FRYER, addFryer, checkout, expect, fillLogin, signIn, test } from './helpers';
+
+/** Quản trị viên đánh dấu đã hoàn tiền cho đơn. */
+async function refundAsAdmin(browser: Browser, orderNumber: string) {
+  const adminContext = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const admin = await adminContext.newPage();
+  await signIn(admin, 'admin');
+  // Khoản hoàn tiền sang service payment qua hàng đợi sự kiện, chậm hơn một chút.
+  await expect.poll(async () => (await admin.request.get('/api/v1/admin/payments/issues')).text()).toContain(orderNumber);
+  await admin.goto('/quan-tri?tab=payments');
+  await admin.getByRole('listitem').filter({ hasText: orderNumber }).getByRole('button', { name: 'Đã xử lý' }).click();
+  await admin.getByRole('dialog').getByRole('button', { name: 'Đã xử lý' }).click();
+  await expect(admin.getByRole('listitem').filter({ hasText: orderNumber })).toHaveCount(0);
+  await adminContext.close();
+}
 
 test('khách: tìm hàng → chọn phân loại → giỏ → đăng nhập → đặt COD → hủy đơn', async ({ page }) => {
   await page.goto('/');
@@ -67,14 +82,7 @@ test('thẻ giả lập: thanh toán, hủy đơn, quản trị viên hoàn ti�
   await page.getByRole('dialog').getByRole('button', { name: 'Hủy đơn' }).click();
   await expect(card).toContainText('Chờ hoàn');
 
-  const adminContext = await browser.newContext({ baseURL: test.info().project.use.baseURL });
-  const admin = await adminContext.newPage();
-  await signIn(admin, 'admin');
-  await admin.goto('/quan-tri?tab=payments');
-  await admin.getByRole('listitem').filter({ hasText: orderNumber }).getByRole('button', { name: 'Đã xử lý' }).click();
-  await admin.getByRole('dialog').getByRole('button', { name: 'Đã xử lý' }).click();
-  await expect(admin.getByRole('listitem').filter({ hasText: orderNumber })).toHaveCount(0);
-  await adminContext.close();
+  await refundAsAdmin(browser, orderNumber);
   await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Đã hoàn');
 });
 
@@ -97,7 +105,7 @@ test('giỏ hàng và yêu thích theo tài khoản sang trình duyệt khác', 
   await other.close();
 });
 
-test('người bán xử lý đơn đến khi giao xong, người mua trả hàng', async ({ page, browser }) => {
+test('người bán giao hàng, người mua trả hàng, quản trị viên hoàn tiền', async ({ page, browser }) => {
   await signIn(page, 'customer');
   await addFryer(page);
   const orderNumber = await checkout(page, 'COD');
@@ -117,5 +125,11 @@ test('người bán xử lý đơn đến khi giao xong, người mua trả hàn
   await dialog.locator('textarea').fill('Sản phẩm không đúng mô tả.');
   await dialog.getByRole('button', { name: /Gửi yêu cầu/ }).click();
   await expect(card).toContainText('Chờ shop duyệt trả hàng');
+
+  await seller.reload();
+  await seller.getByRole('article').filter({ hasText: orderNumber }).getByRole('button', { name: 'Duyệt trả hàng' }).click();
   await sellerContext.close();
+  await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Chờ hoàn');
+  await refundAsAdmin(browser, orderNumber);
+  await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Đã hoàn');
 });

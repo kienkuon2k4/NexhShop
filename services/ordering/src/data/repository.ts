@@ -125,7 +125,7 @@ async function loadOrders(q: Queryable, where: string, params: unknown[], limit 
   }>(`SELECT * FROM ordering.order_events WHERE order_id = ANY($1) ORDER BY id`, [ids]);
   const returns = await q.query<{
     id: string; order_id: string; status: ReturnDto['status']; reason: string; note: string | null;
-    refund_amount: number; seller_note: string | null; requested_at: Date; resolved_at: Date | null;
+    refund_amount: number; refunded_at: Date | null; seller_note: string | null; requested_at: Date; resolved_at: Date | null;
   }>(`SELECT * FROM ordering.returns WHERE order_id = ANY($1) ORDER BY requested_at`, [ids]);
   const returnItems = await q.query<{
     return_id: string; product_id: string; title: string; image: string | null; variant: string | null;
@@ -205,6 +205,7 @@ async function loadOrders(q: Queryable, where: string, params: unknown[], limit 
       reason: ret.reason,
       note: ret.note,
       refundAmount: Number(ret.refund_amount),
+      refundedAt: ret.refunded_at?.toISOString() ?? null,
       status: ret.status,
       requestedAt: ret.requested_at.toISOString(),
       resolvedAt: ret.resolved_at?.toISOString() ?? null,
@@ -454,21 +455,31 @@ async function requireRefund(client: Queryable, order: OrderRow, reason: string)
   await addEvent(client, order.id, {
     type: 'REFUND_REQUIRED', label: 'Chờ hoàn tiền cho người mua', actor: 'SYSTEM', actorId: null, note: `${amount.toLocaleString('vi-VN')}₫`,
   });
+  await emitRefund(client, order, { amount, reason });
+}
+
+/** Giao service payment việc hoàn tiền cho người mua. */
+async function emitRefund(client: Queryable, order: OrderRow, refund: { amount: number; reason: string; returnId?: string }) {
   const payload: OrderRefundRequiredPayload = {
     orderId: order.id, checkoutId: order.checkout_id, orderNumber: order.order_number, buyerId: order.buyer_id,
-    paymentMethod: order.payment_method, amount, reason,
+    paymentMethod: order.payment_method, ...refund,
   };
   await enqueueEvent(client, { producer: PRODUCER, type: ORDER_REFUND_REQUIRED, correlationId: order.checkout_id, payload });
 }
 
-/** Service payment báo quản trị viên đã hoàn tiền cho đơn bị hủy. */
-export async function recordRefund(client: Queryable, { orderId, refundedAt }: OrderRefundedPayload) {
-  const order = await lockOrder(client, orderId);
-  if (!order?.refund_amount || order.refunded_at) return;
-  await client.query(`UPDATE ordering.orders SET refunded_at = $2, updated_at = now() WHERE id = $1`, [orderId, refundedAt]);
+/** Service payment báo quản trị viên đã hoàn tiền cho đơn bị hủy hoặc yêu cầu trả hàng. */
+export async function recordRefund(client: Queryable, { orderId, returnId, refundedAt }: OrderRefundedPayload) {
+  const { rows: [done] } = returnId
+    ? await client.query<{ refund_amount: string }>(`
+      UPDATE ordering.returns SET refunded_at = $3 WHERE id = $2 AND order_id = $1 AND status = 'APPROVED' AND refunded_at IS NULL
+      RETURNING refund_amount`, [orderId, returnId, refundedAt])
+    : await client.query<{ refund_amount: string }>(`
+      UPDATE ordering.orders SET refunded_at = $2, updated_at = now()
+      WHERE id = $1 AND refund_amount IS NOT NULL AND refunded_at IS NULL RETURNING refund_amount`, [orderId, refundedAt]);
+  if (!done) return;
   await addEvent(client, orderId, {
     type: 'REFUNDED', label: 'Đã hoàn tiền cho người mua', actor: 'SYSTEM', actorId: null,
-    note: `${Number(order.refund_amount).toLocaleString('vi-VN')}₫`,
+    note: `${Number(done.refund_amount).toLocaleString('vi-VN')}₫`,
   });
 }
 
@@ -659,6 +670,7 @@ export async function resolveReturn(db: Db, actor: UserDto, returnId: string, ap
       const { rows: items } = await client.query<{ product_id: string; title: string; quantity: number; amount: string }>(`
         SELECT product_id, min(title) AS title, sum(quantity)::int AS quantity, sum(unit_price * quantity) AS amount
         FROM ordering.return_items WHERE return_id = $1 GROUP BY product_id ORDER BY product_id`, [returnId]);
+      const refundAmount = items.reduce((sum, item) => sum + Number(item.amount), 0);
       await enqueueEvent(client, {
         producer: PRODUCER, type: ORDER_RETURN_APPROVED, correlationId: found.order_id,
         payload: {
@@ -666,10 +678,15 @@ export async function resolveReturn(db: Db, actor: UserDto, returnId: string, ap
           items: items.map(item => ({ productId: item.product_id, title: item.title, quantity: item.quantity })),
           refund: {
             sellerId: found.seller_id, commissionRate: Number(found.commission_rate),
-            amount: items.reduce((sum, item) => sum + Number(item.amount), 0),
+            amount: refundAmount,
           },
         },
       });
+      // Payment trừ tiền của shop theo sự kiện trên; sự kiện này là phần phải trả lại cho người mua.
+      const order = await lockOrder(client, found.order_id);
+      if (order && refundAmount > 0) {
+        await emitRefund(client, order, { amount: refundAmount, reason: 'Trả hàng đã được duyệt.', returnId });
+      }
     }
     return found.order_id;
   });

@@ -158,12 +158,13 @@ export async function markRefundRequired(client: Queryable, checkoutId: string, 
     WHERE checkout_id = $1 AND status <> 'REFUND_REQUIRED'`, [checkoutId, reason]);
 }
 
-/** Ordering báo đơn đã thanh toán bị hủy: thêm khoản cần hoàn (một lần cho mỗi đơn). */
+/** Ordering báo đơn đã thanh toán bị hủy, hoặc trả hàng được duyệt: thêm khoản cần hoàn (nhận lặp thì bỏ qua). */
 export async function addRefund(client: Queryable, refund: OrderRefundRequiredPayload) {
   await client.query(`
-    INSERT INTO payment.refunds (order_id, checkout_id, order_number, buyer_id, payment_method, amount, reason)
-    VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (order_id) DO NOTHING`,
-  [refund.orderId, refund.checkoutId, refund.orderNumber, refund.buyerId, refund.paymentMethod, refund.amount, refund.reason]);
+    INSERT INTO payment.refunds (order_id, checkout_id, order_number, buyer_id, payment_method, amount, reason, return_id)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT ((coalesce(return_id, order_id))) DO NOTHING`,
+  [refund.orderId, refund.checkoutId, refund.orderNumber, refund.buyerId, refund.paymentMethod, refund.amount, refund.reason,
+    refund.returnId ?? null]);
 }
 
 /** Đối soát: cổng báo đã nhận `reported` cho yêu cầu (lỡ webhook). Đủ tiền thì PAID như khi nhận webhook. */
@@ -201,6 +202,8 @@ export async function expireDue(db: Queryable, now = new Date(), graceMs = 120_0
   return rows;
 }
 
+const PAYMENT_LABELS: Record<string, string> = { COD: 'COD', VIETQR: 'VietQR', CARD: 'thẻ' };
+
 /** Các khoản quản trị viên cần xử lý: chuyển không khớp, thiếu, thừa, muộn, cần hoàn tiền. */
 export async function listIssues(db: Queryable): Promise<PaymentIssueDto[]> {
   const { rows: transactions } = await db.query<{
@@ -213,13 +216,14 @@ export async function listIssues(db: Queryable): Promise<PaymentIssueDto[]> {
       OR (status = 'EXPIRED' AND amount_paid > 0) OR (status = 'PAID' AND amount_paid > amount))
     ORDER BY updated_at DESC LIMIT 200`);
   const { rows: refunds } = await db.query<{
-    order_id: string; checkout_id: string; order_number: string; payment_method: string; amount: string; reason: string; created_at: Date;
+    order_id: string; return_id: string | null; checkout_id: string; order_number: string; payment_method: string; amount: string;
+    reason: string; created_at: Date;
   }>(`SELECT * FROM payment.refunds WHERE resolved_at IS NULL ORDER BY created_at DESC LIMIT 200`);
   return [
     ...refunds.map(row => ({
-      id: `refund:${row.order_id}`, kind: 'REFUND_REQUIRED' as const, checkoutId: row.checkout_id, amount: Number(row.amount),
+      id: `refund:${row.return_id ?? row.order_id}`, kind: 'REFUND_REQUIRED' as const, checkoutId: row.checkout_id, amount: Number(row.amount),
       reference: null, occurredAt: row.created_at.toISOString(),
-      description: `Đơn ${row.order_number} (${row.payment_method === 'CARD' ? 'thẻ' : 'VietQR'}): ${row.reason}`,
+      description: `Đơn ${row.order_number} (${PAYMENT_LABELS[row.payment_method] ?? row.payment_method}): ${row.reason}`,
     })),
     ...transactions.map(row => ({
       id: `txn:${row.id}`, kind: row.outcome === 'EXTRA' ? 'OVERPAID' as const : 'UNMATCHED' as const,
@@ -254,14 +258,16 @@ export async function resolveIssue(db: Db, admin: UserDto, issueId: string) {
   if (!result?.rowCount) throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy khoản cần xử lý (hoặc đã xử lý).');
 }
 
-/** Đã hoàn tiền cho đơn bị hủy: báo ordering để người mua thấy trên đơn. */
-async function resolveRefund(db: Db, admin: UserDto, orderId: string) {
+/** Đã hoàn tiền cho đơn bị hủy hoặc yêu cầu trả hàng (`ref` là mã của nó): báo ordering để người mua thấy trên đơn. */
+async function resolveRefund(db: Db, admin: UserDto, ref: string) {
   await withTransaction(db, async client => {
-    const { rows: [refund] } = await client.query<{ checkout_id: string; resolved_at: Date }>(`
-      UPDATE payment.refunds SET resolved_at = now(), resolved_by = $2 WHERE order_id = $1 AND resolved_at IS NULL
-      RETURNING checkout_id, resolved_at`, [orderId, admin.id]);
+    const { rows: [refund] } = await client.query<{ order_id: string; return_id: string | null; checkout_id: string; resolved_at: Date }>(`
+      UPDATE payment.refunds SET resolved_at = now(), resolved_by = $2 WHERE coalesce(return_id, order_id) = $1 AND resolved_at IS NULL
+      RETURNING order_id, return_id, checkout_id, resolved_at`, [ref, admin.id]);
     if (!refund) throw new AppError(404, 'NOT_FOUND', 'Không tìm thấy khoản cần xử lý (hoặc đã xử lý).');
-    const payload: OrderRefundedPayload = { orderId, refundedAt: refund.resolved_at.toISOString() };
+    const payload: OrderRefundedPayload = {
+      orderId: refund.order_id, ...(refund.return_id ? { returnId: refund.return_id } : {}), refundedAt: refund.resolved_at.toISOString(),
+    };
     await enqueueEvent(client, { producer: PRODUCER, type: ORDER_REFUNDED, correlationId: refund.checkout_id, payload });
   });
 }

@@ -31,6 +31,13 @@ export function latestReturnFor(order: Pick<BuyerOrder, 'returns'>): ReturnReque
 
 // ---------- Tồn kho thấp ----------
 
+/** Tiền sàn phải hoàn cho người mua: đơn đã thanh toán bị hủy, hoặc trả hàng được duyệt. `refundedAt` null: đang chờ. */
+export function refundOf(order: Pick<BuyerOrder, 'refund' | 'returns'>): { amount: number; refundedAt: string | null } | undefined {
+  if (order.refund) return order.refund;
+  const approved = order.returns?.find(item => item.status === 'APPROVED' && item.refundAmount > 0);
+  return approved && { amount: approved.refundAmount, refundedAt: approved.refundedAt };
+}
+
 export interface LowStockItem {
   product: Product;
   stock: number;

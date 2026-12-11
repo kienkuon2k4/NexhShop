@@ -34,10 +34,14 @@ export const paymentRefundRequiredPayloadSchema = z.object({
 });
 export type PaymentRefundRequiredPayload = z.infer<typeof paymentRefundRequiredPayloadSchema>;
 
-/** Đơn đã thanh toán trước bị hủy: cần hoàn `amount` cho người mua (mỗi đơn một lần). */
+/**
+ * Cần hoàn `amount` cho người mua: đơn đã thanh toán trước bị hủy, hoặc yêu cầu trả hàng (`returnId`) được duyệt.
+ * Một lần cho mỗi đơn bị hủy hoặc mỗi yêu cầu trả hàng.
+ */
 export const ORDER_REFUND_REQUIRED = 'order.refund_required';
 export const orderRefundRequiredPayloadSchema = z.object({
   orderId: z.string().min(1).max(90),
+  returnId: z.string().min(1).max(90).optional(),
   checkoutId: z.uuid(),
   orderNumber: z.string().min(1),
   buyerId: z.string().min(1),
@@ -47,10 +51,11 @@ export const orderRefundRequiredPayloadSchema = z.object({
 });
 export type OrderRefundRequiredPayload = z.infer<typeof orderRefundRequiredPayloadSchema>;
 
-/** Quản trị viên đã hoàn tiền cho đơn bị hủy. */
+/** Quản trị viên đã hoàn tiền cho đơn bị hủy, hoặc cho yêu cầu trả hàng `returnId`. */
 export const ORDER_REFUNDED = 'payment.order_refunded';
 export const orderRefundedPayloadSchema = z.object({
   orderId: z.string().min(1),
+  returnId: z.string().min(1).optional(),
   refundedAt: z.iso.datetime({ offset: true }),
 });
 export type OrderRefundedPayload = z.infer<typeof orderRefundedPayloadSchema>;

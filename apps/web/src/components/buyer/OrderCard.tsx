@@ -5,7 +5,7 @@ import { Clock, Eye, MapPin, RotateCcw, Store, Truck, X } from 'lucide-react';
 import { OrderItem } from '@/components/orders/OrderItem';
 import type { BuyerOrder, Product } from '@/types';
 import { formatVND } from '@/utils/format';
-import { canRequestReturn, latestReturnFor, type ReturnStatus } from '@/utils/order-ops';
+import { canRequestReturn, latestReturnFor, refundOf, type ReturnStatus } from '@/utils/order-ops';
 import { ORDER_STATUS, PAYMENT_LABEL, formatAddress, formatClock } from '@/utils/order-labels';
 
 const RETURN_STATUS: Record<ReturnStatus, { label: string; className: string }> = {
@@ -31,6 +31,7 @@ export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview,
 }) {
   const status = ORDER_STATUS[order.status];
   const latestReturn = latestReturnFor(order);
+  const refund = refundOf(order);
   const awaitingPayment = order.status === 'AWAITING_PAYMENT' && !!order.checkoutId;
 
   return (
@@ -43,9 +44,9 @@ export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview,
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${status.className}`}>{status.label}</span>
-          {order.refund && (
-            <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${order.refund.refundedAt ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
-              {order.refund.refundedAt ? 'Đã hoàn' : 'Chờ hoàn'} {formatVND(order.refund.amount)}
+          {refund && (
+            <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${refund.refundedAt ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+              {refund.refundedAt ? 'Đã hoàn' : 'Chờ hoàn'} {formatVND(refund.amount)}
             </span>
           )}
           {latestReturn && (
