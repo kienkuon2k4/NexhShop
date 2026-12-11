@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  allocate, effectiveUnitPrice, listedPrice, priceCheckout, productInputSchema, readVariants, variantProblem,
+  allocate, effectiveUnitPrice, listedPrice, priceCheckout, productInputSchema, readVariants, returnRefund,
+  variantProblem,
   voucherIneligibility, type VoucherDto,
 } from './index.ts';
 
@@ -99,4 +100,13 @@ test('từ chối voucher hết hạn, hết lượt hoặc chưa đủ giá tr�
   assert.match(voucherIneligibility(voucher({ endsAt: '2026-06-01T00:00:00Z' }), lines, NOW)!, /hết hạn/);
   assert.match(voucherIneligibility(voucher({ usedCount: 10 }), lines, NOW)!, /hết lượt/);
   assert.match(voucherIneligibility(voucher({ minOrderValue: 500_000 }), lines, NOW)!, /tối thiểu/);
+});
+
+test('tiền hoàn trả hàng: mã giảm chia theo tỉ lệ tiền từng món, trả hết thì đúng tiền đã trả', () => {
+  assert.equal(returnRefund({ subtotal: 300_000, discount: 0 }, 100_000), 100_000);
+  assert.equal(returnRefund({ subtotal: 300_000, discount: 30_000 }, 100_000), 90_000);
+  assert.equal(returnRefund({ subtotal: 1_890_000, discount: 75_965 }, 1_890_000), 1_814_035);
+  assert.equal(returnRefund({ subtotal: 300_000, discount: 10_000 }, 100_000), 96_667);
+  assert.equal(returnRefund({ subtotal: 100_000, discount: 100_000 }, 100_000), 0);
+  assert.equal(returnRefund({ subtotal: 0, discount: 0 }, 0), 0);
 });

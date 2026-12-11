@@ -338,3 +338,12 @@ export function priceCheckout(lines: PricingLine[], voucher?: VoucherRule | null
     total: sum('total'),
   };
 }
+
+/**
+ * Tiền hoàn khi trả `goods` đồng tiền hàng (đơn giá × số lượng) của một đơn: mã giảm tiền hàng chia theo tỉ lệ tiền
+ * từng món, nên trả hết thì hoàn đúng tiền hàng đã trả. Phí giao hàng không hoàn.
+ */
+export function returnRefund(order: { subtotal: number; discount: number }, goods: number): number {
+  if (order.subtotal <= 0) return 0;
+  return Math.max(0, goods - Math.round((order.discount * goods) / order.subtotal));
+}

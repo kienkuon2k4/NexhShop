@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { RotateCcw } from 'lucide-react';
+import { returnRefund } from '@nextshop/contracts';
 import { Modal } from '@/components/ui/Modal';
 import { QuantityStepper } from '@/components/ui/QuantityStepper';
 import { useAuth } from '@/context/AuthContext';
@@ -22,7 +23,8 @@ export function ReturnRequestModal({ order, onClose }: { order: BuyerOrder; onCl
 
   const setQuantity = (index: number, value: number) => setQuantities(current => current.map((old, i) => (i === index ? value : old)));
   const chosen = order.items.map((item, index) => ({ item, quantity: quantities[index] })).filter(line => line.quantity > 0);
-  const refund = chosen.reduce((sum, { item, quantity }) => sum + item.product.price * quantity, 0);
+  const goods = chosen.reduce((sum, { item, quantity }) => sum + item.product.price * quantity, 0);
+  const refund = returnRefund({ subtotal: order.totalPrice, discount: order.goodsDiscount ?? 0 }, goods);
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -91,7 +93,7 @@ export function ReturnRequestModal({ order, onClose }: { order: BuyerOrder; onCl
         </label>
 
         <p className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex justify-between font-bold">
-          <span className="text-slate-700">Số tiền dự kiến hoàn</span>
+          <span className="text-slate-700">Số tiền dự kiến hoàn{refund < goods && ' (đã trừ phần mã giảm giá)'}</span>
           <span className="text-rose-700 text-sm">{formatVND(refund)}</span>
         </p>
         {error && <p className="text-rose-700 font-semibold" role="alert">{error}</p>}

@@ -13,6 +13,7 @@ import {
   PAYMENT_REFUND_REQUIRED,
   PAYMENT_REQUESTED,
   commissionFee,
+  returnRefund,
   type AddressDto,
   type CheckoutDto,
   type CheckoutStatus,
@@ -620,11 +621,13 @@ export async function requestReturn(db: Db, buyer: UserDto, orderId: string, inp
     }
     if (!chosen.length) throw new AppError(400, 'RETURN_INVALID', 'Hãy chọn ít nhất một sản phẩm cần trả.');
 
+    const goods = chosen.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0);
+    const refundAmount = returnRefund({ subtotal: Number(order.subtotal), discount: Number(order.discount) }, goods);
     const id = `rt-${randomUUID()}`;
     await client.query(`
       INSERT INTO ordering.returns (id, order_id, status, reason, note, refund_amount)
       VALUES ($1, $2, 'REQUESTED', $3, $4, $5)`,
-    [id, orderId, input.reason, input.note || null, chosen.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0)]);
+    [id, orderId, input.reason, input.note || null, refundAmount]);
     for (const line of chosen) {
       await client.query(`
         INSERT INTO ordering.return_items (return_id, product_id, title, image, variant, quantity, unit_price)
@@ -646,9 +649,9 @@ export async function requestReturn(db: Db, buyer: UserDto, orderId: string, inp
 export async function resolveReturn(db: Db, actor: UserDto, returnId: string, approve: boolean, sellerNote?: string) {
   const orderId = await withTransaction(db, async client => {
     const { rows: [found] } = await client.query<{
-      status: string; order_id: string; seller_id: string; commission_rate: string;
+      status: string; order_id: string; seller_id: string; commission_rate: string; subtotal: string; discount: string;
     }>(`
-      SELECT r.status, r.order_id, o.seller_id, o.commission_rate
+      SELECT r.status, r.order_id, o.seller_id, o.commission_rate, o.subtotal, o.discount
       FROM ordering.returns r JOIN ordering.orders o ON o.id = r.order_id
       WHERE r.id = $1 FOR UPDATE OF r, o`, [returnId]);
     if (!found || (actor.role !== 'ADMIN' && found.seller_id !== actor.id)) throw notFound('yêu cầu trả hàng');
@@ -670,7 +673,10 @@ export async function resolveReturn(db: Db, actor: UserDto, returnId: string, ap
       const { rows: items } = await client.query<{ product_id: string; title: string; quantity: number; amount: string }>(`
         SELECT product_id, min(title) AS title, sum(quantity)::int AS quantity, sum(unit_price * quantity) AS amount
         FROM ordering.return_items WHERE return_id = $1 GROUP BY product_id ORDER BY product_id`, [returnId]);
-      const refundAmount = items.reduce((sum, item) => sum + Number(item.amount), 0);
+      const goodsAmount = items.reduce((sum, item) => sum + Number(item.amount), 0);
+      const refundAmount = returnRefund({ subtotal: Number(found.subtotal), discount: Number(found.discount) }, goodsAmount);
+      // Yêu cầu gửi từ trước khi tiền hoàn trừ mã giảm giá còn lưu giá gốc: chốt lại đúng số sẽ hoàn.
+      await client.query(`UPDATE ordering.returns SET refund_amount = $2 WHERE id = $1`, [returnId, refundAmount]);
       await enqueueEvent(client, {
         producer: PRODUCER, type: ORDER_RETURN_APPROVED, correlationId: found.order_id,
         payload: {
@@ -678,7 +684,7 @@ export async function resolveReturn(db: Db, actor: UserDto, returnId: string, ap
           items: items.map(item => ({ productId: item.product_id, title: item.title, quantity: item.quantity })),
           refund: {
             sellerId: found.seller_id, commissionRate: Number(found.commission_rate),
-            amount: refundAmount,
+            amount: refundAmount, goodsAmount,
           },
         },
       });

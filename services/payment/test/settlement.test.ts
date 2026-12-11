@@ -76,6 +76,14 @@ describe('quyết toán cho shop', () => {
     assert.equal(balance.available, 214_000 - 100_000 + 8_000);
   });
 
+  test('trả hàng ở đơn có mã giảm giá: trừ đúng tiền hoàn, trả phí sàn theo tiền hàng', async () => {
+    await delivered('o1', 10);
+    await deliver(ORDER_RETURN_APPROVED, { orderId: 'o1', returnId: 'rt-1', items: [{ productId: 'p-a', title: 'Nồi', quantity: 1 }],
+      refund: { sellerId: 'shop-a', amount: 85_000, goodsAmount: 100_000, commissionRate: 8 } });
+    const { balance } = (await app.inject({ method: 'GET', url: '/seller/payouts', headers: await as('shop-a', 'SELLER') })).json();
+    assert.equal(balance.available, 214_000 - 85_000 + 8_000);
+  });
+
   test('lập lệnh chi đúng số dư rút được, không lập trùng; chuyển khoản xong thì vào đã chi; hủy thì trả lại số dư', async () => {
     const admin = await as('admin', 'ADMIN');
     await delivered('o1', 10);

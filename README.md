@@ -177,7 +177,7 @@ core     ── product.changed ────────────────
   Sandbox (mặc định khi dev và trong stack Docker demo; production bị chặn trừ khi `PAYMENT_ALLOW_SANDBOX=true`) có nút "Giả lập chuyển khoản" đi đúng đường webhook có chữ ký.
 - **Quyết toán cho shop** (sổ cái trong service payment): `order.delivered` mang số tiền của đơn → ghi + tiền người
   mua trả cho đơn và − phí sàn (tỉ lệ chốt lúc đặt, tính trên tiền hàng); `order.return_approved` → − tiền hoàn và
-  + phí sàn của phần hoàn (ngay lập tức). Mỗi khoản ghi một lần theo (loại, mã đơn/mã trả hàng). Doanh thu rút được
+  + phí sàn của hàng trả (ngay lập tức). Mỗi khoản ghi một lần theo (loại, mã đơn/mã trả hàng). Doanh thu rút được
   sau `PAYMENT_SETTLEMENT_HOLD_DAYS` ngày (mặc định 7, thời hạn trả hàng). Quản trị viên lập lệnh chi toàn bộ số dư
   rút được của shop (các khoản gắn vào lệnh, mỗi shop một lệnh đang chờ), chuyển khoản ngoài hệ thống rồi ghi mã giao
   dịch, hoặc hủy lệnh để trả lại số dư. Trả hàng sau khi đã chi làm số dư âm, được bù vào doanh thu sau.

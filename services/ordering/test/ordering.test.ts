@@ -322,7 +322,7 @@ describe('xử lý đơn và đổi trả', () => {
       type: ORDER_RETURN_APPROVED,
       payload: {
         orderId: id, returnId: ret.id, items: [{ productId: 'p-a', title: 'Nồi chiên', quantity: 1 }],
-        refund: { sellerId: 'shop-a', amount: 100_000, commissionRate: 8 },
+        refund: { sellerId: 'shop-a', amount: 100_000, goodsAmount: 100_000, commissionRate: 8 },
       },
     });
 
@@ -340,6 +340,29 @@ describe('xử lý đơn và đổi trả', () => {
     assert.equal(refunded.returns[0].refundedAt, refundedAt);
     assert.equal(refunded.refund, null);
     assert.deepEqual(refunded.events.slice(-2).map(e => e.type), ['RESTOCKED', 'REFUNDED']);
+  });
+
+  test('trả hàng ở đơn có mã giảm giá: hoàn theo số thật trả, kể cả yêu cầu cũ lưu giá gốc', async () => {
+    for (const [quantity, amount] of [[1, 85_000], [2, 170_000]]) {
+      const id = await orderOf(2);
+      // Đơn 200.000 giảm 30.000 tiền hàng và 10.000 phí giao (phí giao không ảnh hưởng tiền hoàn).
+      await ctx.db.query(
+        `UPDATE ordering.orders SET discount = 30000, shipping_discount = 10000, total = total - 40000 WHERE id = $1`, [id]);
+      for (const status of ['PACKING', 'SHIPPED', 'DELIVERED']) await setStatus(shopA, id, status);
+      const created = await call(buyer, 'POST', `/me/orders/${id}/returns`,
+        { items: [{ productId: 'p-a', quantity }], reason: 'Sản phẩm lỗi' });
+      const ret = created.json().order.returns[0];
+      assert.equal(ret.refundAmount, amount);
+      await ctx.db.query(`UPDATE ordering.returns SET refund_amount = $2 WHERE id = $1`, [ret.id, 100_000 * quantity]);
+      await ctx.takeEvents();
+
+      const approved = await call(shopA, 'POST', `/seller/returns/${ret.id}/resolve`, { approve: true });
+      assert.equal(approved.json().order.returns[0].refundAmount, amount);
+      const events = await ctx.takeEvents();
+      assert.equal(events.find(item => item.type === ORDER_REFUND_REQUIRED)!.payload.amount, amount);
+      assert.deepEqual(events.find(item => item.type === ORDER_RETURN_APPROVED)!.payload.refund,
+        { sellerId: 'shop-a', amount, goodsAmount: 100_000 * quantity, commissionRate: 8 });
+    }
   });
 
   test('trả hàng theo phân loại: hoàn đúng giá phân loại đã mua, kho nhập lại theo sản phẩm', async () => {
@@ -372,7 +395,7 @@ describe('xử lý đơn và đổi trả', () => {
     const [event] = await ctx.takeEvents();
     assert.deepEqual(event.payload, {
       orderId: order.id, returnId: ret.id, items: [{ productId: 'p-a', title: 'Nồi chiên', quantity: 2 }],
-      refund: { sellerId: 'shop-a', amount: 250_000, commissionRate: 8 },
+      refund: { sellerId: 'shop-a', amount: 250_000, goodsAmount: 250_000, commissionRate: 8 },
     });
   });
 

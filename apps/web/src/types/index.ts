@@ -24,6 +24,8 @@ export interface BuyerOrder {
   totalPrice: number;
   shippingFee: number;
   voucherDiscount?: number;
+  /** Phần mã giảm vào tiền hàng (không gồm giảm phí giao): tính tiền hoàn khi trả hàng. */
+  goodsDiscount?: number;
   voucherCode?: string;
   /** Phí sàn (%) chốt lúc đặt và số tiền phí sàn của đơn. */
   commissionRate?: number;

@@ -40,7 +40,7 @@ export function settlementHandlers(holdDays: number): Record<string, EventHandle
     },
     [ORDER_RETURN_APPROVED]: async (event, client) => {
       const { orderId, returnId, refund } = orderReturnApprovedPayloadSchema.parse(event.payload);
-      if (!refund || refund.amount <= 0) return;
+      if (!refund) return;
       // Lấy thông tin đơn từ khoản doanh thu đã ghi (trả hàng chỉ có sau khi giao).
       const { rows: [sale] } = await client.query<{ shop_name: string; order_number: string; payment_method: string }>(
         `SELECT shop_name, order_number, payment_method FROM payment.ledger WHERE kind = 'SALE' AND ref = $1`, [orderId]);
@@ -48,8 +48,8 @@ export function settlementHandlers(holdDays: number): Record<string, EventHandle
         sellerId: refund.sellerId, shopName: sale?.shop_name ?? '', ref: returnId, orderId,
         orderNumber: sale?.order_number ?? orderId, paymentMethod: sale?.payment_method ?? '', availableAt: new Date(),
       };
-      await record(client, { ...base, kind: 'REFUND', amount: -refund.amount });
-      const fee = commissionFee(refund.amount, refund.commissionRate);
+      if (refund.amount > 0) await record(client, { ...base, kind: 'REFUND', amount: -refund.amount });
+      const fee = commissionFee(refund.goodsAmount ?? refund.amount, refund.commissionRate);
       if (fee > 0) await record(client, { ...base, kind: 'COMMISSION_REFUND', amount: fee });
     },
   };

@@ -201,10 +201,14 @@ export const orderReturnApprovedPayloadSchema = z.object({
   orderId: z.string().min(1),
   returnId: z.string().min(1),
   items: z.array(restockLine).min(1),
-  /** Tiền hoàn cho người mua: payment trừ vào doanh thu của shop (phí sàn phần đó được trả lại shop). */
+  /**
+   * `amount`: tiền hoàn cho người mua (đã trừ phần mã giảm giá), payment trừ vào doanh thu của shop. `goodsAmount`: tiền
+   * hàng trả trước giảm giá, để trả lại phí sàn (phí tính trên tiền hàng); sự kiện cũ không có thì dùng `amount`.
+   */
   refund: z.object({
     sellerId: z.string().min(1),
     amount: z.number().int().nonnegative(),
+    goodsAmount: z.number().int().nonnegative().optional(),
     commissionRate: z.number().nonnegative(),
   }).optional(),
 });

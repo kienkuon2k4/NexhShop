@@ -122,6 +122,7 @@ export function toUiOrder(order: OrderDto): BuyerOrder {
     voucherCode: order.voucherCode ?? undefined,
     commissionRate: order.commissionRate,
     commissionFee: order.commissionFee,
+    goodsDiscount: order.discount,
     voucherDiscount: order.discount + order.shippingDiscount || undefined,
     finalPrice: order.total,
     paymentMethod: order.paymentMethod,
