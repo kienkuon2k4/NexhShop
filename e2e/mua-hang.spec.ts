@@ -17,6 +17,19 @@ async function refundAsAdmin(browser: Browser, orderNumber: string) {
 
 const FRYER_TITLE = 'Nồi Chiên Không Dầu Điện Tử Philips';
 
+test('xóa hết sản phẩm trong giỏ: hiện giỏ trống, không xoay mãi', async ({ page }) => {
+  await addFryer(page);
+  await page.goto('/gio-hang');
+  await page.getByTestId('cart-line').getByRole('button', { name: 'Xóa' }).click();
+  await expect(page.getByRole('heading', { name: 'Giỏ hàng của bạn đang trống' })).toBeVisible();
+  await expect(page.getByText('Đang tải giỏ hàng')).toHaveCount(0);
+
+  // Thêm lại thì giỏ hoạt động bình thường.
+  await addFryer(page);
+  await page.goto('/gio-hang');
+  await expect(page.getByTestId('cart-line')).toHaveCount(1);
+});
+
 test('khách: tìm hàng → chọn phân loại → giỏ → đăng nhập → đặt COD → hủy đơn', async ({ page }) => {
   await page.goto('/');
   const search = page.getByRole('textbox', { name: 'Tìm kiếm sản phẩm' });

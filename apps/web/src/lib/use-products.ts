@@ -62,5 +62,6 @@ export function useProducts(ids: readonly string[], pollMs = 15_000) {
 
   const refresh = useCallback(() => setVersion(current => current + 1), []);
 
-  return { products: loaded.products, ready: loaded.key === key, failed, seed, refresh };
+  // Danh sách rỗng (vd. vừa xóa hết giỏ) thì không có gì để tải.
+  return { products: loaded.products, ready: !key || loaded.key === key, failed, seed, refresh };
 }
