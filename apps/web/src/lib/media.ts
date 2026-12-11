@@ -2,11 +2,11 @@ import { MEDIA_CONTENT_TYPES, MEDIA_MAX_BYTES, type MediaImageDto, type UploadTi
 import { CoreApiError, coreApi } from '@/lib/core-api';
 
 /**
- * Tải một ảnh sản phẩm lên service media:
+ * Tải một ảnh (sản phẩm, đánh giá) lên service media:
  * xin vé (presigned URL) → PUT file thẳng lên kho lưu trữ → báo hoàn tất để server kiểm tra ảnh và tạo thumbnail.
  * Trả về URL ảnh hiển thị (WebP ≤1200px) và thumbnail.
  */
-export async function uploadProductImage(file: File): Promise<MediaImageDto> {
+export async function uploadImage(file: File): Promise<MediaImageDto> {
   if (!(MEDIA_CONTENT_TYPES as readonly string[]).includes(file.type)) {
     throw new CoreApiError(400, 'UNSUPPORTED_TYPE', `"${file.name}": chỉ nhận ảnh JPEG, PNG hoặc WebP.`);
   }

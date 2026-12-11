@@ -3,7 +3,7 @@
 import React, { Activity, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ArrowLeft, LayoutDashboard, Megaphone, Package, PlusCircle, ShoppingBag, Store } from 'lucide-react';
+import { ArrowLeft, LayoutDashboard, Megaphone, Package, PlusCircle, ShoppingBag, Star, Store } from 'lucide-react';
 import { SELLER_TABS, pick, replaceQuery, routes, type SellerTab } from '@/components/marketplace/routes';
 import { useCoreOrders } from '@/lib/use-core-orders';
 import { useSellerCatalog } from '@/lib/use-seller-catalog';
@@ -14,6 +14,7 @@ import { OrdersTab } from './OrdersTab';
 import { OverviewTab } from './OverviewTab';
 import { ProductForm } from './ProductForm';
 import { ProductsTab } from './ProductsTab';
+import { ReviewsTab } from './ReviewsTab';
 import { ShopProfileTab } from './ShopProfileTab';
 
 const TABS: Record<SellerTab, { label: string; icon: typeof Package }> = {
@@ -21,6 +22,7 @@ const TABS: Record<SellerTab, { label: string; icon: typeof Package }> = {
   products: { label: 'Sản phẩm', icon: Package },
   add: { label: 'Đăng sản phẩm', icon: PlusCircle },
   orders: { label: 'Đơn hàng', icon: ShoppingBag },
+  reviews: { label: 'Đánh giá', icon: Star },
   marketing: { label: 'Khuyến mãi', icon: Megaphone },
   shop: { label: 'Gian hàng', icon: Store },
 };
@@ -98,6 +100,7 @@ export function SellerDashboard({ user }: { user: User }) {
             </div>
           </Activity>
           {tab === 'orders' && <OrdersTab orders={orders} ready={ready} replaceOrder={replaceOrder} />}
+          {tab === 'reviews' && <ReviewsTab shopName={shopName} />}
           {tab === 'marketing' && <MarketingTab catalog={catalog} />}
           {tab === 'shop' && <ShopProfileTab />}
         </main>

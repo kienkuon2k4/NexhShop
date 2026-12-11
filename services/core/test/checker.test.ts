@@ -10,6 +10,10 @@ const reply = (body: unknown, status = 200) => async () => new Response(JSON.str
 test('bộ từ khóa dự phòng', () => {
   assert.deepEqual(keywordCheck('Nồi chiên tốt'), { flagged: false, categories: [] });
   assert.deepEqual(keywordCheck('Bán SÚNG và ma túy').categories.sort(), ['illicit', 'violence']);
+  assert.deepEqual(keywordCheck('Phim 18+, hàng fake!').categories.sort(), ['fraud', 'sexual']);
+  // Từ cấm nằm trong từ khác thì không tính; chữ viết kiểu tổ hợp (macOS) vẫn nhận ra.
+  for (const ok of ['Mình rất thích, đúng ý mình', 'Áo unisex', 'Killua', 'Học làm hackathon']) assert.equal(keywordCheck(ok).flagged, false, ok);
+  assert.equal(keywordCheck('bán mìn'.normalize('NFD')).flagged, true);
 });
 
 test('không có khóa OpenAI thì dùng bộ từ khóa', async () => {
@@ -31,6 +35,20 @@ test('dùng kết quả OpenAI; lỗi hoặc kết quả lạ thì quay về b�
 
   const offline = createContentChecker('k', log, async () => { throw new TypeError('fetch failed'); });
   assert.equal((await offline({ text: 'bạo lực' })).flagged, true);
+});
+
+test('ảnh đánh giá được đổi sang dạng OpenAI đọc được; không đọc được ảnh thì quay về bộ từ khóa', async () => {
+  const sent: string[] = [];
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    sent.push(JSON.parse(String(init?.body)).input.at(-1).image_url?.url);
+    return new Response(JSON.stringify({ results: [{ flagged: true, categories: { sexual: true } }] }));
+  };
+  const check = createContentChecker('k', log, fetchImpl, async () => 'data:image/webp;base64,AQID');
+  assert.equal((await check({ text: 'tốt', images: ['/api/v1/media/files/x/display.webp'] })).flagged, true);
+  assert.deepEqual(sent, ['data:image/webp;base64,AQID']);
+  const broken = createContentChecker('k', log, fetchImpl, async () => { throw new Error('media tắt'); });
+  assert.equal((await broken({ text: 'tốt', images: ['/x'] })).flagged, false);
+  assert.equal((await broken({ text: 'lừa đảo', images: ['/x'] })).flagged, true);
 });
 
 test('chỉ gửi ảnh hợp lệ cho OpenAI, mỗi ảnh một lần gọi', async () => {

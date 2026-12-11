@@ -5,7 +5,7 @@ import { Star, Trash2, Upload } from 'lucide-react';
 import { MEDIA_CONTENT_TYPES } from '@nextshop/contracts';
 import { inputClass } from '@/components/ui/Field';
 import { ProductImage } from '@/components/ui/ProductImage';
-import { uploadProductImage } from '@/lib/media';
+import { uploadImage } from '@/lib/media';
 import { notify } from '@/lib/notify';
 import { MAX_IMAGES } from '@/utils/product-form';
 
@@ -26,7 +26,7 @@ export function ProductImagesField({ images, onChange, uploading, onUploading }:
     const accepted = files.slice(0, Math.max(0, room));
     onUploading(accepted.length);
     for (const file of accepted) {
-      uploadProductImage(file)
+      uploadImage(file)
         .then(image => onChange(current => [...current, image.url]))
         .catch(error => notify.error(error, 'Không tải được ảnh. Vui lòng thử lại.'))
         .finally(() => onUploading(-1));

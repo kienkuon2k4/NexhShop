@@ -55,6 +55,7 @@ services:
     replicas: 2
     env:
       MEDIA_URL: http://media:4400
+      MEDIA_PUBLIC_URL: /api/v1/media/files
     secretEnv: [DATABASE_URL, REDIS_URL, RABBITMQ_URL]
     optionalSecretEnv: [OPENAI_API_KEY]
     migrate: true

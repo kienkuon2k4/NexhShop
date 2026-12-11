@@ -157,7 +157,7 @@ core     ── product.changed ────────────────
   cao đứng trước. Index trống khi khởi động thì search tự nạp lại cả danh mục; dựng lại tay bằng
   `npm run search:reindex` (nạp vào index tạm rồi hoán đổi, tìm kiếm không gián đoạn). Search chỉ trả id; web lấy
   giá, tồn kho từ danh mục. Search tắt thì web tự xếp hạng trên danh mục đã tải.
-- **Ảnh sản phẩm** (service media): người bán chọn ảnh → `POST /media/uploads` nhận vé (presigned URL, hạn 10 phút,
+- **Ảnh sản phẩm và ảnh đánh giá** (service media): người bán (hoặc người mua viết đánh giá) chọn ảnh → `POST /media/uploads` nhận vé (presigned URL, hạn 10 phút,
   ký kèm kiểu và kích thước file) → trình duyệt PUT file thẳng lên kho S3, không đi qua server →
   `POST /media/uploads/:id/complete`: media đọc nội dung để chắc là ảnh JPEG/PNG/WebP thật (không tin content-type),
   chặn ảnh quá 40 triệu điểm ảnh, xoay theo EXIF rồi bỏ metadata (GPS...), tạo bản hiển thị ≤1200px và thumbnail
@@ -464,7 +464,8 @@ Service core:
 | `GET /admin/flash-sales`, `POST /admin/flash-sales/:id/approve`, `.../reject`, `.../end` | Duyệt, từ chối, dừng flash sale |
 | `GET /seller/boosts`, `PUT /seller/boosts/:productId`, `GET /admin/boosts` | Đẩy top (gắn nhãn tài trợ cho sản phẩm) |
 | `GET /finance/commission`, `PUT /admin/finance/commission` | Tỉ lệ phí sàn |
-| `GET /reviews/summary`, `GET/POST /catalog/products/:id/reviews` | Đánh giá (chỉ người đã nhận hàng, mỗi người một lần) |
+| `GET /reviews/summary`, `GET/POST /catalog/products/:id/reviews` | Đánh giá (chỉ người đã nhận hàng, mỗi người một lần; kèm tối đa 5 ảnh tải lên NextShop) |
+| `GET /seller/reviews`, `PUT/DELETE /seller/reviews/:id/reply` | Người bán xem và trả lời đánh giá sản phẩm của mình |
 | `GET /admin/moderation`, `POST /admin/moderation/:id/approve`, `.../reject`, `GET /seller/moderation` | Hàng đợi kiểm duyệt nội dung |
 | `GET /support/conversation`, `POST /support/messages` | Chat hỗ trợ của người dùng (chỉ hội thoại của mình) — service chat |
 | `GET /support/stream` | Tín hiệu thời gian thực (SSE) khi hội thoại đổi: của mình, hoặc mọi hội thoại với quản trị viên |
@@ -596,7 +597,8 @@ Compose truyền vào container core) để dùng `omni-moderation-latest` cho c
   được), nội dung bị gắn cờ vào hàng chờ. AI/media tạm lỗi thì consumer thử lại; AI từ chối kiểm (sai khóa) thì phiên
   bản ghi `ERROR` và giữ nguyên. Lịch sử: `GET /catalog/products/:id/versions`.
 - **Đánh giá**: kiểm ngay khi gửi (OpenAI nếu có khóa; không có khóa, khóa hết hạn hoặc OpenAI lỗi thì dùng bộ lọc
-  từ khóa), bị gắn cờ thì nhận HTTP 202.
+  từ khóa, khớp nguyên từ), gồm cả ảnh đính kèm khi có khóa; bị gắn cờ thì nhận HTTP 202. Câu trả lời của shop bị gắn cờ
+  thì từ chối luôn (422) để shop viết lại.
 
 Nội dung chờ duyệt nằm ở **Quản trị → Kiểm duyệt nội dung**; duyệt thì core đăng nội dung với quyền của người gửi
 (không qua AI lần nữa).

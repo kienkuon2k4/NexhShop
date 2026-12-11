@@ -8,6 +8,9 @@ import { notify, promptDialog } from '@/lib/notify';
 import type { ModerationEntry } from '@/utils/moderation';
 import { formatEventTime } from '@/utils/order-ops';
 
+const imagesOf = (entry: ModerationEntry) => [...new Set(entry.kind === 'product' ? [entry.product.image, ...(entry.product.gallery ?? [])] : entry.review.images)]
+  .filter((url): url is string => !!url);
+
 /** Nội dung (sản phẩm, đánh giá) bị bộ kiểm tra tự động gắn cờ, chờ quản trị viên quyết định. */
 export function ModerationPanel({ entries, ready, refresh }: { entries: ModerationEntry[]; ready: boolean; refresh: () => Promise<void> }) {
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -44,9 +47,9 @@ export function ModerationPanel({ entries, ready, refresh }: { entries: Moderati
               ? [entry.product.fullDescription, ...(entry.product.bulletPoints ?? [])].filter(Boolean).join('\n')
               : entry.review.comment}
           </p>
-          {entry.kind === 'product' && (
+          {imagesOf(entry).length > 0 && (
             <div className="flex flex-wrap gap-2">
-              {[...new Set([entry.product.image, ...(entry.product.gallery ?? [])])].filter(Boolean).map(url => (
+              {imagesOf(entry).map(url => (
                 <span key={url} className="relative h-20 w-20 rounded-lg overflow-hidden border border-slate-200"><ProductImage src={url} alt="Ảnh cần duyệt" sizes="80px" /></span>
               ))}
             </div>

@@ -1,4 +1,4 @@
-import type { ReviewDto } from '@nextshop/contracts';
+import type { CreateReviewRequest, ReviewDto } from '@nextshop/contracts';
 import { coreApi } from './core-api';
 
 /**
@@ -6,7 +6,7 @@ import { coreApi } from './core-api';
  * Ném CoreApiError (message hiển thị được) khi bị từ chối.
  */
 export async function submitReview(
-  productId: string, review: { rating: number; comment: string; reviewerName?: string },
+  productId: string, review: CreateReviewRequest,
 ): Promise<'published' | 'pending'> {
   const result = await coreApi<{ review: ReviewDto } | { pending: true }>(
     `/catalog/products/${encodeURIComponent(productId)}/reviews`, { method: 'POST', body: review });

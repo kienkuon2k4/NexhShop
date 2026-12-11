@@ -247,6 +247,46 @@ test('NextShip giả lập: hành trình tự chạy đến khi giao xong', asyn
   }
 });
 
+test('đánh giá kèm ảnh, shop trả lời, khách xem trên trang sản phẩm', async ({ page, browser }) => {
+  // Ảnh PNG 1x1.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const comment = 'Mình rất thích, nồi chiên giòn và dễ rửa.';
+  await signIn(page, 'customer');
+  // Mỗi người chỉ đánh giá một lần: chạy lại trên cùng dữ liệu thì dùng đánh giá đã có.
+  const { reviews } = await (await page.request.get('/api/v1/catalog/products/shopee-philips-hd9280/reviews')).json() as { reviews: { comment: string }[] };
+  if (!reviews.some(review => review.comment === comment)) {
+    await page.goto('/tai-khoan');
+    const card = page.getByTestId('order-card').filter({ hasText: '✓ Đã giao hàng' }).filter({ hasText: FRYER_TITLE }).first();
+    await card.getByRole('button', { name: 'Đánh giá' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('button', { name: '4 sao' }).click();
+    await dialog.getByLabel('Nội dung đánh giá').fill(comment);
+    await dialog.locator('input[type="file"]').setInputFiles({ name: 'anh.png', mimeType: 'image/png', buffer: png });
+    await expect(dialog.getByRole('img', { name: 'Ảnh đánh giá 1' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Gửi đánh giá' }).click();
+    await expect(page.getByText('Đã đăng đánh giá')).toBeVisible();
+  }
+
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const seller = await context.newPage();
+  await signIn(seller, 'seller');
+  await seller.goto('/kenh-nguoi-ban?tab=reviews');
+  const row = seller.getByTestId('seller-review').filter({ hasText: comment });
+  await row.getByRole('button', { name: /^(Trả lời|Sửa trả lời)$/ }).click();
+  const answer = `Cảm ơn bạn đã ủng hộ shop (${Date.now()}).`;
+  await row.getByRole('textbox').fill(answer);
+  await row.getByRole('button', { name: 'Đăng trả lời' }).click();
+  await expect(row.getByTestId('shop-reply')).toContainText(answer);
+  await context.close();
+
+  await page.goto(FRYER.path);
+  const review = page.getByRole('listitem').filter({ hasText: comment });
+  await expect(review.getByTestId('shop-reply')).toContainText(answer);
+  await page.getByRole('button', { name: /^Có ảnh \(/ }).click();
+  await review.getByRole('button', { name: /Xem ảnh 1/ }).click();
+  await expect(page.getByRole('dialog').getByRole('img', { name: /^Ảnh 1 của/ })).toBeVisible();
+});
+
 test('người bán đặt tồn kho từng phân loại: phân loại hết hàng thì không chọn mua được', async ({ page, browser }) => {
   const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
   const seller = await context.newPage();

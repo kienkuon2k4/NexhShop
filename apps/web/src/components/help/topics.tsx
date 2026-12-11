@@ -77,6 +77,7 @@ export const HELP_ARTICLES: Record<HelpTopic, HelpArticle> = {
         'Khi hàng đang trên đường, bấm “Cập nhật hành trình” để người mua theo dõi.',
         'Giao không thành công và hàng đã về, bấm “Hàng đã về shop”: hàng được cộng lại vào kho, đơn bị hủy.',
       ) },
+      { heading: 'Đánh giá', body: <p>Người mua đã nhận hàng có thể đánh giá kèm ảnh. Bạn trả lời ở mục “Đánh giá” trong {link(routes.seller(), 'kênh người bán')}; câu trả lời hiện công khai trên trang sản phẩm.</p> },
       { heading: 'Quảng bá', body: list(
         <><strong>Mã giảm giá:</strong> do gian hàng tự tạo và tự chịu phần giảm.</>,
         <><strong>Flash sale:</strong> đăng ký mức giảm 5-90% và số suất; chạy từ khi được duyệt đến khi hết suất hoặc bị dừng.</>,

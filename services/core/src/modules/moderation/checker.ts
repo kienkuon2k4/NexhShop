@@ -16,10 +16,14 @@ const PROHIBITED_KEYWORDS: Record<string, string[]> = {
   hate: ['chửi thề', 'xúc phạm', 'phân biệt chủng tộc', 'thù hằn'],
 };
 
+// Chỉ khớp nguyên từ: "mìn" không được khớp "mình", "sex" không được khớp "unisex".
+const PATTERNS = Object.entries(PROHIBITED_KEYWORDS).map(([category, keywords]) => [category, new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:${keywords.map(word => word.replace(/[+]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`, 'u')] as const);
+
 export function keywordCheck(text: string): ContentCheck {
-  const normalized = text.toLowerCase();
-  const categories = Object.entries(PROHIBITED_KEYWORDS)
-    .filter(([, keywords]) => keywords.some(keyword => normalized.includes(keyword)))
+  const normalized = text.normalize('NFC').toLowerCase();
+  const categories = PATTERNS
+    .filter(([, pattern]) => pattern.test(normalized))
     .map(([category]) => category);
   return { flagged: categories.length > 0, categories };
 }
@@ -96,16 +100,22 @@ export async function openAiModerate(apiKey: string, { text, images = [] }: Cont
   return { flagged: flagged || categories.size > 0, categories: [...categories] };
 }
 
+async function resolveImages(images: string[] = [], resolve: (url: string) => Promise<string | null>) {
+  const resolved = await Promise.all([...new Set(images)].slice(0, 8).map(resolve));
+  return resolved.filter((url): url is string => !!url);
+}
+
 /**
  * Kiểm duyệt đồng bộ (đánh giá): OpenAI nếu có khóa, lỗi gì cũng quay về bộ từ khóa — kiểm duyệt không bao giờ làm
  * hỏng việc đăng nội dung, và nội dung không bao giờ lọt qua mà không kiểm.
  */
-export function createContentChecker(apiKey: string | null, log: Log, fetchImpl: typeof fetch = fetch): ContentChecker {
+export function createContentChecker(apiKey: string | null, log: Log, fetchImpl: typeof fetch = fetch,
+  resolveImage: (url: string) => Promise<string | null> = async url => url): ContentChecker {
   return async content => {
     const fallback = keywordCheck(content.text);
     if (!apiKey) return fallback;
     try {
-      return await openAiModerate(apiKey, content, fetchImpl);
+      return await openAiModerate(apiKey, { text: content.text, images: await resolveImages(content.images, resolveImage) }, fetchImpl);
     } catch (error) {
       log.warn({ err: error instanceof Error ? error.message : error }, 'Không dùng được OpenAI moderation, dùng bộ từ khóa');
       return fallback;
@@ -143,7 +153,6 @@ export function createProductReviewer(apiKey: string | null, mediaUrl: string, f
   if (!apiKey) return null;
   const resolve = createImageResolver(mediaUrl, fetchImpl);
   return async ({ text, images = [] }) => {
-    const resolved = await Promise.all([...new Set(images)].slice(0, 8).map(resolve));
-    return openAiModerate(apiKey, { text, images: resolved.filter((url): url is string => !!url) }, fetchImpl);
+    return openAiModerate(apiKey, { text, images: await resolveImages(images, resolve) }, fetchImpl);
   };
 }

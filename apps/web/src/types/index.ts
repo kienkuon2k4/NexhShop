@@ -87,6 +87,10 @@ export interface ProductReview {
   userEmail?: string;
   rating: number;
   comment: string;
+  /** Ảnh người mua đính kèm. */
+  images?: string[];
+  /** Câu trả lời của shop. */
+  reply?: { content: string; at: string };
   createdAt: string;
   isVerifiedBuyer?: boolean;
 }

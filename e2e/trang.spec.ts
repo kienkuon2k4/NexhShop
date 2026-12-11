@@ -84,7 +84,7 @@ test('kênh người bán và cổng quản trị chặn người không có quy
 });
 
 for (const [account, base, tabs] of [
-  ['seller', '/kenh-nguoi-ban', ['overview', 'products', 'add', 'orders', 'marketing', 'shop']],
+  ['seller', '/kenh-nguoi-ban', ['overview', 'products', 'add', 'orders', 'reviews', 'marketing', 'shop']],
   ['admin', '/quan-tri', ['pending', 'active_shops', 'analytics', 'live_chat', 'moderation', 'flash_sales', 'payments']],
   ['customer', '/tai-khoan', ['orders', 'wishlist', 'addresses', 'profile']],
 ] as const) {

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import {
   MEDIA_MAX_BYTES, createUploadRequestSchema, type MediaImageDto, type UploadTicketDto,
 } from '@nextshop/contracts';
-import { registerJwtAuthentication, remoteKeySet, requireRole, requireUser, type KeySet } from '@nextshop/platform/auth';
+import { registerJwtAuthentication, remoteKeySet, requireUser, type KeySet } from '@nextshop/platform/auth';
 import { AppError, notFound } from '@nextshop/platform/http';
 import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
@@ -21,8 +21,8 @@ const incomingKey = (userId: string, id: string) => `incoming/${encodeURICompone
 const imageKey = (id: string, file: 'display.webp' | 'thumb.webp') => `images/${id}/${file}`;
 
 /**
- * Service media: tải ảnh sản phẩm lên kho S3 bằng presigned URL và tạo thumbnail.
- * 1. POST /media/uploads (người bán/quản trị viên): nhận vé PUT thẳng lên kho, hạn 10 phút.
+ * Service media: tải ảnh (sản phẩm, đánh giá) lên kho S3 bằng presigned URL và tạo thumbnail.
+ * 1. POST /media/uploads (người đã đăng nhập): nhận vé PUT thẳng lên kho, hạn 10 phút.
  * 2. Trình duyệt PUT file lên kho (không đi qua server).
  * 3. POST /media/uploads/:id/complete: kiểm tra file là ảnh thật, tạo bản hiển thị + thumbnail, trả URL.
  * Ảnh đã xử lý được phát lại ở GET /media/files/:id/(display|thumb).webp (công khai, cache lâu).
@@ -41,9 +41,7 @@ export async function buildApp({ config, storage, keySet }: AppDeps) {
     return reply.status(up ? 200 : 503).send({ status: up ? 'ok' : 'degraded', storage: up ? 'up' : 'down' });
   });
 
-  const uploader = { preHandler: requireRole('SELLER', 'ADMIN') };
-
-  app.post('/media/uploads', uploader, async (request, reply): Promise<UploadTicketDto> => {
+  app.post('/media/uploads', async (request, reply): Promise<UploadTicketDto> => {
     const user = requireUser(request);
     const { contentType, size } = createUploadRequestSchema.parse(request.body);
     const uploadId = randomUUID();
@@ -55,7 +53,7 @@ export async function buildApp({ config, storage, keySet }: AppDeps) {
     };
   });
 
-  app.post('/media/uploads/:id/complete', uploader, async (request): Promise<{ image: MediaImageDto }> => {
+  app.post('/media/uploads/:id/complete', async (request): Promise<{ image: MediaImageDto }> => {
     const user = requireUser(request);
     const { id } = uploadParams.parse(request.params);
     const source = incomingKey(user.id, id);

@@ -107,10 +107,10 @@ describe('media', () => {
     assert.deepEqual([(await complete()).json().image.width], [300]);
   });
 
-  test('chỉ người bán/quản trị viên được tải; chỉ người xin vé được hoàn tất', async () => {
+  test('phải đăng nhập mới được tải; chỉ người xin vé được hoàn tất', async () => {
     const payload = { contentType: 'image/png', size: 100 };
     assert.equal((await app.inject({ method: 'POST', url: '/media/uploads', payload })).statusCode, 401);
-    assert.equal((await app.inject({ method: 'POST', url: '/media/uploads', headers: buyer, payload })).statusCode, 403);
+    assert.equal((await app.inject({ method: 'POST', url: '/media/uploads', headers: buyer, payload })).statusCode, 201);
     const { uploadId } = await upload(seller, await png(50, 50));
     const stolen = await app.inject({ method: 'POST', url: `/media/uploads/${uploadId}/complete`, headers: other });
     assert.equal(stolen.statusCode, 404);

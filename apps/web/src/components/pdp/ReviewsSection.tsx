@@ -2,19 +2,28 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { BadgeCheck, MessageSquarePlus, ShieldAlert, Star } from 'lucide-react';
+import { BadgeCheck, MessageSquarePlus, ShieldAlert } from 'lucide-react';
 import type { ReviewDto } from '@nextshop/contracts';
 import { ReviewForm } from '@/components/reviews/ReviewForm';
+import { ReviewImages, ShopReply, Stars } from '@/components/reviews/ReviewParts';
 import { useAuth } from '@/context/AuthContext';
 import { useCoreResource } from '@/lib/use-core-resource';
 import type { Product, ProductReview } from '@/types';
 import { toUiReview } from '@/utils/moderation';
+import { filterReviews, type ReviewFilter } from '@/utils/reviews';
+
+const FILTERS: { id: ReviewFilter; label: string }[] = [
+  { id: 'all', label: 'Tất cả' },
+  ...(['5', '4', '3', '2', '1'] as const).map(id => ({ id, label: `${id} sao` })),
+  { id: 'images', label: 'Có ảnh' },
+];
 
 /** Đánh giá của người mua và form viết đánh giá (chỉ người đã nhận hàng). */
 export function ReviewsSection({ product }: { product: Product }) {
   const router = useRouter();
   const { currentUser, buyerOrders } = useAuth();
   const [writing, setWriting] = useState(false);
+  const [filter, setFilter] = useState<ReviewFilter>('all');
 
   const { data: reviews, refresh } = useCoreResource<ProductReview[]>(
     `/catalog/products/${encodeURIComponent(product.id)}/reviews`,
@@ -70,9 +79,22 @@ export function ReviewsSection({ product }: { product: Product }) {
         </div>
       </div>
 
+      {reviews.length > 0 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Lọc đánh giá">
+          {FILTERS.map(({ id, label }) => {
+            const count = filterReviews(reviews, id).length;
+            return (
+              <button key={id} type="button" aria-pressed={filter === id} disabled={count === 0 && filter !== id} onClick={() => setFilter(id)}
+                className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer disabled:opacity-40 disabled:cursor-default ${filter === id ? 'bg-amber-400 text-slate-950' : 'bg-slate-100 text-slate-600 enabled:hover:bg-slate-200'}`}>
+                {label} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
       {reviews.length > 0 ? (
         <ul className="space-y-3">
-          {reviews.map(review => (
+          {filterReviews(reviews, filter).map(review => (
             <li key={review.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -90,6 +112,8 @@ export function ReviewsSection({ product }: { product: Product }) {
               </div>
               <Stars rating={review.rating} className="w-3.5 h-3.5" />
               <p className="text-slate-700 whitespace-pre-line leading-relaxed break-words">{review.comment}</p>
+              <ReviewImages images={review.images} userName={review.userName} />
+              {review.reply && <ShopReply shopName={product.shopName || 'Shop'} content={review.reply.content} at={review.reply.at} />}
             </li>
           ))}
         </ul>
@@ -99,15 +123,5 @@ export function ReviewsSection({ product }: { product: Product }) {
         </p>
       )}
     </section>
-  );
-}
-
-function Stars({ rating, className }: { rating: number; className: string }) {
-  return (
-    <div role="img" aria-label={`${rating} trên 5 sao`} className="flex items-center">
-      {[1, 2, 3, 4, 5].map(star => (
-        <Star key={star} className={`${className} ${star <= rating ? 'fill-amber-400 text-amber-400' : 'text-slate-300'}`} />
-      ))}
-    </div>
   );
 }

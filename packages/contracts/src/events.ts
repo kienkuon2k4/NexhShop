@@ -39,6 +39,33 @@ export const shopApprovedPayloadSchema = z.object({
 });
 export type ShopApprovedPayload = z.infer<typeof shopApprovedPayloadSchema>;
 
+// ---------- Đánh giá → thông báo ----------
+
+const reviewRef = z.object({
+  reviewId: z.string().min(1),
+  productTitle: z.string(),
+  productSlug: z.string().nullable(),
+});
+
+/** Đánh giá vừa được đăng: báo cho shop. */
+export const REVIEW_CREATED = 'review.created';
+export const reviewCreatedPayloadSchema = reviewRef.extend({
+  sellerId: z.string().min(1),
+  userName: z.string(),
+  rating: z.number().int().min(1).max(5),
+  comment: z.string(),
+});
+export type ReviewCreatedPayload = z.infer<typeof reviewCreatedPayloadSchema>;
+
+/** Shop trả lời đánh giá lần đầu (sửa câu trả lời thì không phát lại): báo cho người viết đánh giá. */
+export const REVIEW_REPLIED = 'review.replied';
+export const reviewRepliedPayloadSchema = reviewRef.extend({
+  buyerId: z.string().min(1),
+  shopName: z.string(),
+  reply: z.string(),
+});
+export type ReviewRepliedPayload = z.infer<typeof reviewRepliedPayloadSchema>;
+
 // ---------- Danh mục → tìm kiếm ----------
 
 /**

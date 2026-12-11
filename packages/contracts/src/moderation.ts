@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { ReviewDto } from './reviews.ts';
+import type { ReviewContent } from './reviews.ts';
 
 export type ModerationKind = 'product' | 'review';
 export type ModerationStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -17,7 +17,7 @@ export type ModerationEntryDto = {
   submittedBy: string;
   submittedByName: string;
   /** Nội dung chờ duyệt: dữ liệu sản phẩm, hoặc đánh giá. */
-  payload: Record<string, unknown> | Omit<ReviewDto, 'id' | 'createdAt'>;
+  payload: Record<string, unknown> | ReviewContent;
   categories: string[];
   status: ModerationStatus;
   reason: string | null;

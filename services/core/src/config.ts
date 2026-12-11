@@ -11,6 +11,8 @@ const configSchema = z.object({
   IDENTITY_URL: z.url().default('http://localhost:4100'),
   // Service media (mạng nội bộ): đọc ảnh sản phẩm đã tải lên để kiểm duyệt AI.
   MEDIA_URL: z.url().default('http://localhost:4400'),
+  // Tiền tố URL ảnh công khai, phải giống của service media: ảnh đánh giá chỉ nhận ảnh từ đó.
+  MEDIA_PUBLIC_URL: z.string().default('/api/v1/media/files'),
   // Khóa cho API nội bộ (/internal/*) giữa các service. Bắt buộc ở production.
   INTERNAL_API_KEY: z.string().trim().optional(),
   // Kiểm duyệt nội dung bằng OpenAI; bỏ trống thì dùng bộ lọc từ khóa nội bộ.
@@ -27,6 +29,7 @@ export type Config = {
   rabbitmqUrl: string;
   identityUrl: string;
   mediaUrl: string;
+  mediaPublicUrl: string;
   internalApiKey: string;
   logLevel: string;
   openaiApiKey: string | null;
@@ -52,6 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     rabbitmqUrl: c.RABBITMQ_URL,
     identityUrl: c.IDENTITY_URL.replace(/\/+$/, ''),
     mediaUrl: c.MEDIA_URL.replace(/\/+$/, ''),
+    mediaPublicUrl: c.MEDIA_PUBLIC_URL.replace(/\/+$/, ''),
     internalApiKey: c.INTERNAL_API_KEY || DEV_INTERNAL_API_KEY,
     logLevel: c.LOG_LEVEL,
     openaiApiKey: c.OPENAI_API_KEY || null,

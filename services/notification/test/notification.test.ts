@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, beforeEach, describe, test } from 'node:test';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
-import { ORDER_STATUS_CHANGED, REFUND_ACCOUNT_NEEDED, type OrderStatusChangedPayload, type UserDto } from '@nextshop/contracts';
+import { ORDER_STATUS_CHANGED, REFUND_ACCOUNT_NEEDED, REVIEW_CREATED, REVIEW_REPLIED, type OrderStatusChangedPayload, type UserDto } from '@nextshop/contracts';
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } from '@nextshop/platform/auth';
 import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
 import { AppError } from '@nextshop/platform/http';
@@ -192,6 +192,24 @@ test('khoản hoàn cần tài khoản: nhắc người mua thêm, email mở đ
   assert.match(email.subject, /NX1001/);
   assert.match(email.html, /130\.000₫/);
   assert.match(email.html, /\/tai-khoan\?tab=profile/);
+});
+
+test('đánh giá mới báo shop, câu trả lời báo người mua; nội dung dài được cắt, không gửi email', async () => {
+  const send = (type: string, payload: object) => withTransaction(db, client => handlers[type]!({
+    id: randomUUID(), type, version: 1, occurredAt: new Date().toISOString(), producer: 'core', payload,
+  }, client));
+  const ref = { reviewId: 'r1', productTitle: 'Nồi chiên', productSlug: 'noi-chien' };
+  await send(REVIEW_CREATED, { ...ref, sellerId: 'shop', userName: 'An', rating: 2, comment: 'x'.repeat(500) });
+  await send(REVIEW_REPLIED, { ...ref, buyerId: 'buyer', shopName: 'Shop A', reply: 'Cảm ơn bạn' });
+  await send(REVIEW_REPLIED, { ...ref, productSlug: null, buyerId: 'buyer', shopName: 'Shop A', reply: 'Cảm ơn bạn' });
+  const { rows } = await db.query(`SELECT user_id, title, body, link FROM notification.notifications ORDER BY id`);
+  assert.deepEqual(rows.map(row => [row.user_id, row.title, row.link]), [
+    ['shop', 'Đánh giá 2 sao: Nồi chiên', '/kenh-nguoi-ban?tab=reviews'],
+    ['buyer', 'Shop A trả lời đánh giá của bạn', '/san-pham/noi-chien#danh-gia'],
+    ['buyer', 'Shop A trả lời đánh giá của bạn', '/tai-khoan?tab=orders'],
+  ]);
+  assert.ok(rows[0].body.length < 200);
+  assert.equal((await db.query('SELECT 1 FROM notification.emails')).rowCount, 0);
 });
 
 describe('luồng SSE', () => {

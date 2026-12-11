@@ -1,7 +1,7 @@
 import type { ListingState } from '@/utils/catalog-filter';
 
 export const BUYER_TABS = ['orders', 'wishlist', 'addresses', 'profile', 'settings'] as const;
-export const SELLER_TABS = ['overview', 'products', 'add', 'orders', 'marketing', 'shop'] as const;
+export const SELLER_TABS = ['overview', 'products', 'add', 'orders', 'reviews', 'marketing', 'shop'] as const;
 export const SELLER_SUBTABS = ['boost', 'flashsale', 'vouchers'] as const;
 export const ADMIN_TABS = ['pending', 'active_shops', 'analytics', 'live_chat', 'moderation', 'flash_sales', 'payments'] as const;
 

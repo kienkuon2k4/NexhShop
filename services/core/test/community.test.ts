@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { ORDER_DELIVERED, PRODUCT_CHANGED, type UserRole } from '@nextshop/contracts';
+import { ORDER_DELIVERED, PRODUCT_CHANGED, REVIEW_CREATED, REVIEW_REPLIED, type ReviewDto, type SellerReviewDto, type UserRole } from '@nextshop/contracts';
 import { createShop } from '../src/modules/shops/repository.ts';
 import { createTestContext, type Session, type TestContext } from './helpers.ts';
 
@@ -114,7 +114,13 @@ describe('đánh giá', () => {
     assert.equal(created.json().review.userName, 'Anh Mua');
     // Điểm đánh giá nằm trong index tìm kiếm: có đánh giá mới thì báo service search.
     const { rows } = await ctx.db.query<{ envelope: { type: string; payload: object } }>(`SELECT envelope FROM messaging.outbox`);
-    assert.deepEqual(rows.map(row => [row.envelope.type, row.envelope.payload]), [[PRODUCT_CHANGED, { productIds: ['p-ok'] }]]);
+    const emitted = new Map(rows.map(row => [row.envelope.type, row.envelope.payload]));
+    assert.equal(rows.length, 2);
+    assert.deepEqual(emitted.get(PRODUCT_CHANGED), { productIds: ['p-ok'] });
+    assert.deepEqual(emitted.get(REVIEW_CREATED), {
+      reviewId: created.json().review.id, productTitle: 'Nồi chiên không dầu', productSlug: 'noi-chien', sellerId: 'seller',
+      userName: 'Anh Mua', rating: 4, comment: review.comment,
+    });
     assert.equal((await call(buyer, 'POST', '/catalog/products/p-ok/reviews', review)).json().error.code, 'ALREADY_REVIEWED');
     assert.equal((await call(otherBuyer, 'POST', '/catalog/products/p-ok/reviews', review)).json().error.code, 'NOT_PURCHASED');
 
@@ -134,5 +140,52 @@ describe('đánh giá', () => {
     await call(admin, 'POST', `/admin/moderation/${flagged.json().entry.id}/approve`, {});
     const [review] = (await call(null, 'GET', '/catalog/products/p-ok/reviews')).json().reviews;
     assert.equal(review.comment, 'Shop lừa đảo, hàng nhái');
+  });
+
+  const image = (id = randomUUID(), file = 'display.webp') => `/api/v1/media/files/${id}/${file}`;
+
+  test('đánh giá kèm ảnh: chỉ nhận ảnh tải lên NextShop, tối đa 5; ảnh giữ nguyên qua hàng chờ duyệt', async () => {
+    await deliver('p-ok');
+    const send = (images: string[], comment = 'Hàng đẹp, đúng mô tả.') =>
+      call(buyer, 'POST', '/catalog/products/p-ok/reviews', { rating: 5, comment, images });
+    for (const bad of ['https://evil.test/a.jpg', image(undefined, 'thumb.webp'), '/api/v1/media/files/../../me', `x${image()}`, `${image()}?a`]) {
+      assert.equal((await send([bad])).statusCode, 400, bad);
+    }
+    assert.equal((await send(Array.from({ length: 6 }, () => image()))).statusCode, 400);
+    const [first, second] = [image(), image()];
+    const flagged = await send([first, second, first], 'Hàng nhái nhưng đẹp');
+    assert.equal(flagged.statusCode, 202);
+    await call(admin, 'POST', `/admin/moderation/${flagged.json().entry.id}/approve`, {});
+    const [published] = (await call(null, 'GET', '/catalog/products/p-ok/reviews')).json().reviews as ReviewDto[];
+    assert.deepEqual(published.images, [first, second]);
+    assert.equal(published.reply, null);
+  });
+
+  test('shop trả lời đánh giá: chỉ shop của sản phẩm; lần đầu báo người mua, sửa thì không; xóa được', async () => {
+    await deliver('p-ok');
+    const { review } = (await call(buyer, 'POST', '/catalog/products/p-ok/reviews', { rating: 2, comment: 'Giao hơi chậm.' })).json();
+    const url = `/seller/reviews/${review.id}/reply`;
+    const rival = await account('rival', 'SELLER');
+    assert.equal((await call(rival, 'PUT', url, { content: 'Không phải hàng của tôi' })).statusCode, 404);
+    assert.equal((await call(rival, 'GET', '/seller/reviews')).json().reviews.length, 0);
+    assert.equal((await call(buyer, 'PUT', url, { content: 'Tự trả lời' })).statusCode, 403);
+    assert.equal((await call(seller, 'PUT', url, { content: ' ' })).statusCode, 400);
+    assert.equal((await call(seller, 'PUT', url, { content: 'Khách này lừa đảo' })).json().error.code, 'CONTENT_FLAGGED');
+
+    const replies = async () => (await ctx.db.query<{ envelope: { payload: object } }>(
+      `DELETE FROM messaging.outbox WHERE envelope->>'type' = $1 RETURNING envelope`, [REVIEW_REPLIED])).rows.map(row => row.envelope.payload);
+    assert.equal((await call(seller, 'PUT', url, { content: 'Shop xin lỗi, sẽ gửi nhanh hơn.' })).statusCode, 200);
+    assert.deepEqual(await replies(), [{
+      reviewId: review.id, productTitle: 'Nồi chiên không dầu', productSlug: 'noi-chien', buyerId: 'buyer', shopName: 'Shop Test',
+      reply: 'Shop xin lỗi, sẽ gửi nhanh hơn.',
+    }]);
+    await call(seller, 'PUT', url, { content: 'Shop xin lỗi bạn.' });
+    assert.deepEqual(await replies(), []);
+    const [shown] = (await call(null, 'GET', '/catalog/products/p-ok/reviews')).json().reviews as ReviewDto[];
+    assert.equal(shown.reply!.content, 'Shop xin lỗi bạn.');
+    const [mine] = (await call(seller, 'GET', '/seller/reviews')).json().reviews as SellerReviewDto[];
+    assert.deepEqual([mine.id, mine.product.title, mine.product.slug], [review.id, 'Nồi chiên không dầu', 'noi-chien']);
+    assert.equal((await call(rival, 'DELETE', url)).statusCode, 404);
+    assert.equal((await call(seller, 'DELETE', url)).json().review.reply, null);
   });
 });

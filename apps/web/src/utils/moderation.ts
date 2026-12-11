@@ -1,4 +1,4 @@
-import type { ModerationEntryDto, ReviewDto } from '@nextshop/contracts';
+import type { ModerationEntryDto, ReviewContent, ReviewDto } from '@nextshop/contracts';
 import type { Product, ProductReview } from '@/types';
 
 export type ModerationEntry = {
@@ -24,6 +24,8 @@ export function toUiReview(review: ReviewDto): ProductReview {
     userName: review.userName,
     rating: review.rating,
     comment: review.comment,
+    images: review.images,
+    reply: review.reply ? { content: review.reply.content, at: formatTime(review.reply.at) } : undefined,
     createdAt: formatTime(review.createdAt),
     isVerifiedBuyer: review.isVerifiedBuyer,
   };
@@ -42,12 +44,12 @@ export function toModerationEntry(dto: ModerationEntryDto): ModerationEntry {
     status: dto.status.toLowerCase() as ModerationEntry['status'],
   };
   if (dto.kind === 'review') {
-    const review = dto.payload as Omit<ReviewDto, 'id' | 'createdAt'>;
+    const review = dto.payload as ReviewContent;
     return {
       ...common,
       kind: 'review',
       productId: dto.targetId,
-      review: toUiReview({ ...review, id: dto.id, createdAt: dto.createdAt }),
+      review: toUiReview({ ...review, id: dto.id, createdAt: dto.createdAt, reply: null }),
     };
   }
   return {

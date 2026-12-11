@@ -1,4 +1,4 @@
-import type { OrderStatusChangedPayload, OrderSummary, RefundAccountNeededPayload } from '@nextshop/contracts';
+import type { OrderStatusChangedPayload, OrderSummary, RefundAccountNeededPayload, ReviewCreatedPayload, ReviewRepliedPayload } from '@nextshop/contracts';
 
 export type Draft = {
   userId: string;
@@ -93,6 +93,20 @@ export const refundAccountDraft = ({ buyerId, orderNumber, amount }: RefundAccou
   userId: buyerId, kind: 'refund.account_needed', title: `Thêm tài khoản nhận tiền hoàn đơn #${orderNumber}`,
   body: `Bạn được hoàn ${money(amount)}. Thêm tài khoản ngân hàng để NextShop chuyển tiền cho bạn.`,
   link: '/tai-khoan?tab=profile', role: 'buyer', email: true,
+});
+
+const short = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+/** Có đánh giá mới: báo shop. */
+export const reviewCreatedDraft = ({ sellerId, productTitle, userName, rating, comment }: ReviewCreatedPayload): Draft => ({
+  userId: sellerId, kind: 'review.created', title: `Đánh giá ${rating} sao: ${short(productTitle, 60)}`,
+  body: `${userName}: ${short(comment, 160)}`, link: '/kenh-nguoi-ban?tab=reviews', role: 'seller', email: false,
+});
+
+/** Shop trả lời đánh giá: báo người viết. */
+export const reviewRepliedDraft = ({ buyerId, shopName, productTitle, productSlug, reply }: ReviewRepliedPayload): Draft => ({
+  userId: buyerId, kind: 'review.replied', title: `${shopName} trả lời đánh giá của bạn`, body: `${short(productTitle, 60)}: ${short(reply, 160)}`,
+  link: productSlug ? `/san-pham/${encodeURIComponent(productSlug)}#danh-gia` : BUYER_LINK, role: 'buyer', email: false,
 });
 
 export const escape = (value: string) => value.replace(/[&<>"']/g, char =>

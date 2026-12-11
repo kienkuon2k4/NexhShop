@@ -7,7 +7,7 @@ import { internalRoutes } from './http/internal.ts';
 import { catalogRoutes } from './modules/catalog/routes.ts';
 import { financeRoutes } from './modules/finance/routes.ts';
 import * as catalog from './modules/catalog/repository.ts';
-import { createContentChecker, type ContentChecker } from './modules/moderation/checker.ts';
+import { createContentChecker, createImageResolver, type ContentChecker } from './modules/moderation/checker.ts';
 import { moderationRoutes } from './modules/moderation/routes.ts';
 import * as reviews from './modules/reviews/repository.ts';
 import { reviewRoutes } from './modules/reviews/routes.ts';
@@ -44,7 +44,7 @@ export async function buildApp({
   const users = usersOverride ?? httpUserDirectory(createInternalClient({
     name: 'tài khoản', baseUrl: config.identityUrl, key: config.internalApiKey,
   }));
-  const check = checkOverride ?? createContentChecker(config.openaiApiKey, app.log);
+  const check = checkOverride ?? createContentChecker(config.openaiApiKey, app.log, fetch, createImageResolver(config.mediaUrl));
 
   app.get('/health', async (_request, reply) => {
     const checks = await Promise.allSettled([db.query('SELECT 1'), redis.ping()]);
@@ -62,7 +62,7 @@ export async function buildApp({
   await app.register(async scope => promotionRoutes(scope, { db }));
   await app.register(async scope => shoppingRoutes(scope, { db }));
   await app.register(async scope => financeRoutes(scope, { db }));
-  await app.register(async scope => reviewRoutes(scope, { db, check }));
+  await app.register(async scope => reviewRoutes(scope, { db, check, mediaPublicUrl: config.mediaPublicUrl }));
   // Nội dung được duyệt do module sở hữu đăng lên.
   await app.register(async scope => moderationRoutes(scope, {
     db,
