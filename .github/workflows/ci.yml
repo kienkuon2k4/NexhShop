@@ -90,7 +90,8 @@ jobs:
     runs-on: ubuntu-latest
     needs: verify
     env:
-      # Mọi test đăng nhập từ cùng một IP.
+      # Mọi test chạy từ cùng một IP.
+      RATE_LIMIT_PER_MINUTE: 100000
       AUTH_RATE_LIMIT_PER_MINUTE: 1000
       E2E_MAIL_URL: http://localhost:8025
     steps:
@@ -110,6 +111,8 @@ jobs:
         with:
           name: e2e-results
           path: e2e/.results
+          # Thư mục bắt đầu bằng dấu chấm mặc định bị bỏ qua.
+          include-hidden-files: true
       - name: Logs khi lỗi
         if: failure()
         run: docker compose --profile app logs --tail 100

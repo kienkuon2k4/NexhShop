@@ -3,9 +3,10 @@ import Link from 'next/link';
 import { Package, X } from 'lucide-react';
 import { routes } from '@/components/marketplace/routes';
 import { getListing } from '@/lib/catalog-server';
-import { CATEGORY_LABELS, isLanding, sortOptions, type ListingState } from '@/utils/catalog-filter';
+import { CATEGORY_LABELS, hasFilters, isLanding, sortOptions, type ListingState } from '@/utils/catalog-filter';
 import { Pagination } from './Pagination';
 import { ProductCard } from './ProductCard';
+import { ProductFilters } from './ProductFilters';
 import { SortSelect } from './SortSelect';
 
 /** 4 hàng x 5 cột trên màn hình rộng. */
@@ -49,7 +50,7 @@ export async function ProductListing({ state }: { state: ListingState }) {
           <div className="flex items-center gap-2 flex-wrap">
             {state.q && (
               <Link
-                href={routes.home({ category: state.category })}
+                href={routes.home({ category: state.category, filters: state.filters })}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition"
               >
                 <X className="w-3.5 h-3.5" />
@@ -73,6 +74,7 @@ export async function ProductListing({ state }: { state: ListingState }) {
             </Link>
           ))}
         </nav>
+        <ProductFilters state={state} />
       </div>
 
       {products.length === 0 ? (
@@ -92,6 +94,7 @@ export async function ProductListing({ state }: { state: ListingState }) {
 function EmptyListing({ state, total }: { state: ListingState; total: number }) {
   const [title, text] = total > 0
     ? ['Trang này không có sản phẩm', 'Danh sách ngắn hơn số trang bạn mở.']
+    : hasFilters(state) ? ['Không có sản phẩm nào khớp bộ lọc', 'Hãy nới khoảng giá hoặc bỏ bớt bộ lọc.']
     : state.category === 'flash' && !state.q
       ? ['Chưa có flash sale nào đang diễn ra', 'Quay lại sau nhé!']
       : ['Không tìm thấy sản phẩm nào phù hợp', 'Hãy thử từ khóa khác hoặc bỏ bộ lọc ngành hàng.'];
@@ -101,10 +104,10 @@ function EmptyListing({ state, total }: { state: ListingState; total: number }) 
       <p className="font-bold text-slate-700 text-sm">{title}</p>
       <p className="text-slate-500 max-w-sm mx-auto">{text}</p>
       <Link
-        href={total > 0 ? routes.home({ ...state, page: 1 }) : routes.home()}
+        href={total > 0 ? routes.home({ ...state, page: 1 }) : hasFilters(state) ? routes.home({ ...state, filters: {}, page: 1 }) : routes.home()}
         className="inline-block mt-2 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold"
       >
-        {total > 0 ? 'Về trang đầu' : 'Xem tất cả sản phẩm'}
+        {total > 0 ? 'Về trang đầu' : hasFilters(state) ? 'Xóa bộ lọc' : 'Xem tất cả sản phẩm'}
       </Link>
     </div>
   );

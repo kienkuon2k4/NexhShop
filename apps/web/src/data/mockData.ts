@@ -344,7 +344,7 @@ const RAW_MOCK_PRODUCTS: DemoProduct[] = [
     price: 690000,
     originalPrice: 950000,
     icon: 'shoe',
-    image: 'https://images.unsplash.com/photo-1542272604-780c96856592?auto=format&fit=crop&w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1604176354204-9268737828e4?auto=format&fit=crop&w=800&q=80',
     inStock: true,
     deliveryTime: 'Giao 2h',
     bulletPoints: [
@@ -722,7 +722,7 @@ const RAW_MOCK_PRODUCTS: DemoProduct[] = [
     price: 1150000,
     originalPrice: 1590000,
     icon: 'headphones',
-    image: 'https://images.unsplash.com/photo-1609592424364-585474c33f27?auto=format&fit=crop&w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1609091839311-d5365f9ff1c5?auto=format&fit=crop&w=800&q=80',
     inStock: true,
     deliveryTime: 'Giao 2h',
     bulletPoints: [
@@ -967,7 +967,7 @@ const RAW_MOCK_PRODUCTS: DemoProduct[] = [
     price: 290000,
     originalPrice: 450000,
     icon: 'briefcase',
-    image: 'https://images.unsplash.com/photo-1607344645866-009c320c5ab8?auto=format&fit=crop&w=800&q=80',
+    image: 'https://images.unsplash.com/photo-1457545195570-67f207084966?auto=format&fit=crop&w=800&q=80',
     inStock: true,
     deliveryTime: 'Giao 2h',
     bulletPoints: [

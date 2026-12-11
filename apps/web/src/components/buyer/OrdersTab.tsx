@@ -14,6 +14,7 @@ import { ReviewForm } from '@/components/reviews/ReviewForm';
 import { Modal } from '@/components/ui/Modal';
 import { useAuth } from '@/context/AuthContext';
 import { confirmDialog, notify } from '@/lib/notify';
+import { useCoreResource } from '@/lib/use-core-resource';
 import { useOrderSearch } from '@/lib/use-order-search';
 import { fetchProducts } from '@/lib/use-products';
 import { useRefundAccount } from '@/lib/use-refund-account';
@@ -45,6 +46,7 @@ export function OrdersTab() {
   const [filter, setFilter] = useState<Filter>('ALL');
   const [query, setQuery] = useOrderSearch();
   const { waiting: waitingRefunds } = useRefundAccount().data;
+  const reviewed = useCoreResource<string[]>('/me/reviews', (data: { productIds: string[] }) => data.productIds, [], 120_000);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   // Đơn đang chạy một thao tác (hủy, thanh toán, mua lại): khóa nút để không bấm hai lần.
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -152,6 +154,7 @@ export function OrdersTab() {
           key={order.id}
           order={order}
           busy={busyId === order.id}
+          reviewedIds={reviewed.data}
           onDetail={() => setDialog({ kind: 'detail', orderId: order.id })}
           onShowQr={() => setDialog({ kind: 'qr', orderId: order.id })}
           onReturn={() => setDialog({ kind: 'return', orderId: order.id })}
@@ -172,7 +175,7 @@ export function OrdersTab() {
       )}
       {dialog?.kind === 'review' && (
         <Modal title={`Đánh giá: ${dialog.product.title}`} icon={<Star className="w-4 h-4 fill-amber-400 text-amber-400" />} onClose={close}>
-          <ReviewForm productId={dialog.product.id} onSubmitted={close} onCancel={close} />
+          <ReviewForm productId={dialog.product.id} onSubmitted={() => { close(); void reviewed.refresh().catch(() => {}); }} onCancel={close} />
         </Modal>
       )}
     </section>

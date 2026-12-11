@@ -31,7 +31,9 @@ export async function signIn(page: Page, account: keyof typeof ACCOUNTS) {
   expect(response.ok(), `đăng nhập ${account}: ${response.status()}`).toBe(true);
   // Giỏ hàng lưu trong tài khoản: làm trống để test trước không ảnh hưởng.
   if (account === 'customer') {
-    const { lines } = await (await page.request.get('/api/v1/me/cart')).json();
+    const cart = await page.request.get('/api/v1/me/cart');
+    expect(cart.ok(), `đọc giỏ: ${cart.status()}`).toBe(true);
+    const { lines } = await cart.json();
     if (!lines.length) return;
     const changes = lines.map((line: object) => ({ ...line, quantity: 0 }));
     const cleared = await page.request.patch('/api/v1/me/cart', { data: { changes } });

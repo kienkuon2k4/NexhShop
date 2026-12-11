@@ -441,7 +441,7 @@ Service core:
 
 | Endpoint | Mô tả |
 |---|---|
-| `GET /catalog/products?ids\|category\|sellerId\|flash\|sort\|limit\|offset` | Danh mục sản phẩm (kèm số còn bán được), lọc và phân trang |
+| `GET /catalog/products?ids\|category\|sellerId\|flash\|minPrice\|maxPrice\|minRating\|inStock\|mall\|sort\|limit\|offset` | Danh mục sản phẩm (kèm số còn bán được), lọc và phân trang |
 | `GET /catalog/home`, `GET /catalog/products/by-slug/:slug` | Các khối trang chủ; một sản phẩm theo đường dẫn |
 | `GET/PATCH /me/cart`, `POST /me/cart/merge`, `GET /me/wishlist`, `PUT/DELETE /me/wishlist/:productId` | Giỏ hàng và sản phẩm yêu thích của tài khoản |
 | `POST /media/uploads` | Người bán/quản trị viên xin vé tải ảnh: `{ contentType, size }` → `{ uploadId, uploadUrl, headers, expiresAt }` |
@@ -473,6 +473,7 @@ Service core:
 | `GET /seller/boosts`, `PUT /seller/boosts/:productId`, `GET /admin/boosts` | Đẩy top (gắn nhãn tài trợ cho sản phẩm) |
 | `GET /finance/commission`, `PUT /admin/finance/commission` | Tỉ lệ phí sàn |
 | `GET /reviews/summary`, `GET/POST /catalog/products/:id/reviews` | Đánh giá (chỉ người đã nhận hàng, mỗi người một lần; kèm tối đa 5 ảnh tải lên NextShop) |
+| `GET /me/reviews` | Id các sản phẩm mình đã đánh giá (kể cả đang chờ duyệt) |
 | `GET /seller/reviews`, `PUT/DELETE /seller/reviews/:id/reply` | Người bán xem và trả lời đánh giá sản phẩm của mình |
 | `GET /admin/moderation`, `POST /admin/moderation/:id/approve`, `.../reject`, `GET /seller/moderation` | Hàng đợi kiểm duyệt nội dung |
 | `GET /support/conversation`, `POST /support/messages` | Chat hỗ trợ của người dùng (chỉ hội thoại của mình) — service chat |

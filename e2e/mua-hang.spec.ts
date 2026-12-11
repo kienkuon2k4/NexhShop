@@ -279,6 +279,11 @@ test('đánh giá kèm ảnh, shop trả lời, khách xem trên trang sản ph�
     await dialog.getByRole('button', { name: 'Gửi đánh giá' }).click();
     await expect(page.getByText('Đã đăng đánh giá')).toBeVisible();
   }
+  // Đã đánh giá thì đơn hàng không mời đánh giá nữa.
+  await page.goto('/tai-khoan');
+  const reviewed = page.getByTestId('order-card').filter({ hasText: '✓ Đã giao hàng' }).filter({ hasText: FRYER_TITLE }).first();
+  await expect(reviewed.getByText('Đã đánh giá')).toBeVisible();
+  await expect(reviewed.getByRole('button', { name: 'Đánh giá' })).toHaveCount(0);
 
   const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
   const seller = await context.newPage();

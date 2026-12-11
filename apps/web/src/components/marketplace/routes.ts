@@ -32,9 +32,14 @@ export const CHECKOUT_STEP = { key: 'buoc', value: 'thanh-toan' } as const;
 /** Đường dẫn các trang mua sắm. */
 export const routes = {
   /** Trang chủ, hoặc danh sách sản phẩm đã lọc/tìm kiếm; bỏ trống là giá trị mặc định. */
-  home: ({ q, category, sort, page }: Partial<ListingState> = {}) => withQuery('/', {
+  home: ({ q, category, sort, page, filters = {} }: Partial<ListingState> = {}) => withQuery('/', {
     q: q?.trim() || undefined,
     cat: category !== 'all' ? category : undefined,
+    min: filters.minPrice?.toString(),
+    max: filters.maxPrice?.toString(),
+    rating: filters.minRating?.toString(),
+    stock: filters.inStock && '1',
+    mall: filters.mall && '1',
     sort: sort !== 'featured' && sort !== 'relevance' ? sort : undefined,
     page: page && page > 1 ? String(page) : undefined,
   }),

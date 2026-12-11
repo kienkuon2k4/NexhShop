@@ -9,7 +9,7 @@ import type {
   ApiError, CatalogHomeDto, CatalogPageDto, CatalogSort, ProductDto, PublicShopDto, SearchResultDto, VoucherDto,
 } from '@nextshop/contracts';
 import type { Product } from '@/types';
-import { filterByCategory, sortProducts, type ListingState } from '@/utils/catalog-filter';
+import { hasFilters, sortProducts, type ListingState } from '@/utils/catalog-filter';
 import { suggestCompanions } from '@/utils/companions';
 import { searchRankedProducts } from '@/utils/search-ranker';
 import { gatewayUrl } from './gateway-url';
@@ -52,7 +52,10 @@ const query = (params: Record<string, string | number | undefined>) => {
   return search.toString();
 };
 
-type CatalogParams = { ids?: string; category?: string; sellerId?: string; flash?: '1'; sort?: CatalogSort; limit?: number; offset?: number };
+type CatalogParams = {
+  ids?: string; category?: string; sellerId?: string; flash?: '1'; minPrice?: number; maxPrice?: number; minRating?: number;
+  inStock?: '1'; mall?: '1'; sort?: CatalogSort; limit?: number; offset?: number;
+};
 
 async function listProducts(params: CatalogParams): Promise<{ products: Product[]; total: number }> {
   const page = await gateway<CatalogPageDto>(`/catalog/products?${query(params)}`);
@@ -164,10 +167,21 @@ export async function getListing(state: ListingState, pageSize: number): Promise
 
 const categoryParam = (category: string) => (category === 'all' || category === 'flash' ? undefined : category);
 
-async function catalogListing({ category, sort, page }: ListingState, pageSize: number): Promise<Listing> {
+/** Ngành hàng và bộ lọc trên URL thành tham số của danh mục. */
+const filterParams = ({ category, filters }: ListingState): CatalogParams => ({
+  category: categoryParam(category),
+  flash: category === 'flash' ? '1' : undefined,
+  minPrice: filters.minPrice,
+  maxPrice: filters.maxPrice,
+  minRating: filters.minRating,
+  inStock: filters.inStock && '1',
+  mall: filters.mall && '1',
+});
+
+async function catalogListing(state: ListingState, pageSize: number): Promise<Listing> {
+  const { sort, page } = state;
   const listing = await listProducts({
-    category: categoryParam(category),
-    flash: category === 'flash' ? '1' : undefined,
+    ...filterParams(state),
     sort: sort === 'relevance' ? undefined : sort,
     limit: pageSize,
     offset: (page - 1) * pageSize,
@@ -179,15 +193,16 @@ async function catalogListing({ category, sort, page }: ListingState, pageSize: 
  * Service search quyết định sản phẩm nào khớp và thứ tự; dữ liệu hiển thị (giá, tồn kho) luôn lấy từ danh mục.
  * Search gián đoạn thì xếp hạng trên toàn danh mục, nên ô tìm kiếm không "chết" theo.
  */
-async function searchListing({ q, category, sort, page }: ListingState, pageSize: number): Promise<Listing> {
+async function searchListing(state: ListingState, pageSize: number): Promise<Listing> {
+  const { q, category, sort, page } = state;
   const start = (page - 1) * pageSize;
   const slice = (products: Product[]) => ({ products: products.slice(start, start + pageSize), total: products.length });
-  // Search không lọc được flash sale (bật/tắt liên tục): lấy một lượt nhiều kết quả rồi lọc ở đây.
-  const flash = category === 'flash';
+  // Search không biết giá flash sale, tồn kho, điểm đánh giá (đổi liên tục): lấy một lượt nhiều kết quả rồi để danh mục lọc.
+  const refine = category === 'flash' || hasFilters(state);
   let result: SearchResultDto;
   try {
     result = await gateway<SearchResultDto>(`/search?${query({
-      q, category: categoryParam(category), sort, limit: flash ? 100 : pageSize, offset: flash ? 0 : start,
+      q, category: categoryParam(category), sort, limit: refine ? 100 : pageSize, offset: refine ? 0 : start,
     })}`);
   } catch (error) {
     // Lỗi nội bộ của Next (bản dựng tạm dừng ở đây), không phải service search gián đoạn.
@@ -195,12 +210,13 @@ async function searchListing({ q, category, sort, page }: ListingState, pageSize
     // Gõ tìm quá nhanh (429) thì báo lỗi, không dồn thêm tải sang danh mục.
     if (error instanceof GatewayError && error.status < 500) throw error;
     console.warn('Service search gián đoạn, xếp hạng trên danh mục:', error);
-    const { products } = await listProducts({});
-    return { ...slice(sortProducts(filterByCategory(searchRankedProducts(products, q), category), sort)), source: 'fallback' };
+    const { products } = await listProducts(filterParams(state));
+    return { ...slice(sortProducts(searchRankedProducts(products, q), sort)), source: 'fallback' };
   }
-  const found = result.ids.length ? (await listProducts({ ids: result.ids.join(',') })).products : [];
-  return flash
-    ? { ...slice(filterByCategory(found, 'flash')), source: 'search' }
+  const ids = result.ids.join(',');
+  const found = ids ? (await listProducts(refine ? { ...filterParams(state), ids } : { ids })).products : [];
+  return refine
+    ? { ...slice(found), source: 'search' }
     : { products: found, total: result.total, source: 'search' };
 }
 

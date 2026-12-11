@@ -6,8 +6,8 @@ import { ProductImage } from '@/components/ui/ProductImage';
 import type { CartItem } from '@/types';
 import { formatVND } from '@/utils/format';
 
-/** Một dòng sản phẩm trong đơn (dữ liệu chụp lại lúc đặt). `onReview`: có nút đánh giá. */
-export function OrderItem({ item, onReview }: { item: CartItem; onReview?: () => void }) {
+/** Một dòng sản phẩm trong đơn (dữ liệu chụp lại lúc đặt). `onReview`: có nút đánh giá; `reviewed`: đã đánh giá rồi. */
+export function OrderItem({ item, onReview, reviewed = false }: { item: CartItem; onReview?: () => void; reviewed?: boolean }) {
   const { product, quantity, selectedVariant } = item;
   const title = <span className="font-bold text-slate-900">{product.title}</span>;
   return (
@@ -21,7 +21,8 @@ export function OrderItem({ item, onReview }: { item: CartItem; onReview?: () =>
           {selectedVariant && <>Phân loại: <span className="font-semibold text-slate-700">{selectedVariant}</span> · </>}
           x{quantity}
         </div>
-        {onReview && (
+        {onReview && reviewed && <p className="mt-1 text-emerald-700 font-semibold flex items-center gap-1"><Star className="w-3.5 h-3.5 fill-emerald-600 text-emerald-600" /> Đã đánh giá</p>}
+        {onReview && !reviewed && (
           <button type="button" onClick={onReview} className="mt-1 text-amber-700 font-bold hover:underline cursor-pointer flex items-center gap-1">
             <Star className="w-3.5 h-3.5" /> Đánh giá
           </button>

@@ -33,7 +33,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   const { q } = parseListing({ q: request.nextUrl.searchParams.get('q') ?? '' });
   if (!q) return Response.json({ products: [], total: 0 } satisfies SearchSuggestionsResponse);
   try {
-    const listing = await getListing({ q, category: 'all', sort: 'relevance', page: 1 }, MAX_SUGGESTIONS);
+    const listing = await getListing({ q, category: 'all', sort: 'relevance', page: 1, filters: {} }, MAX_SUGGESTIONS);
     return Response.json({ products: listing.products.map(toSuggestion), total: listing.total } satisfies SearchSuggestionsResponse);
   } catch (error) {
     console.warn('Không lấy được gợi ý tìm kiếm:', error);

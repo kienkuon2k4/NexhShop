@@ -112,12 +112,18 @@ export async function findProducts(db: Queryable, query: Partial<CatalogQuery> =
     AND ($1::text[] IS NULL OR id = ANY($1))
     AND ($2::text IS NULL OR data->>'category' = $2)
     AND ($3::text IS NULL OR seller_id = $3)
-    AND (NOT $4::boolean OR flash_sale_price IS NOT NULL)`;
-  const params = [query.ids ?? null, query.category ?? null, query.sellerId ?? null, query.flash ?? false];
+    AND (NOT $4::boolean OR flash_sale_price IS NOT NULL)
+    AND ($5::bigint IS NULL OR coalesce(flash_sale_price, price) >= $5)
+    AND ($6::bigint IS NULL OR coalesce(flash_sale_price, price) <= $6)
+    AND ($7::int IS NULL OR (SELECT round(avg(r.rating), 1) FROM reviews.reviews r WHERE r.product_id = products.id) >= $7)
+    AND (NOT $8::boolean OR on_hand > reserved)
+    AND (NOT $9::boolean OR EXISTS (SELECT 1 FROM shops.shops s WHERE s.seller_id = products.seller_id AND s.is_mall))`;
+  const params = [query.ids ?? null, query.category ?? null, query.sellerId ?? null, query.flash ?? false,
+    query.minPrice ?? null, query.maxPrice ?? null, query.minRating ?? null, query.inStock ?? false, query.mall ?? false];
   const { rows } = await db.query<ProductRow & { total: number }>(`
     SELECT ${COLUMNS}, count(*) OVER ()::int AS total FROM catalog.products WHERE ${filter}
     ORDER BY ${query.ids ? 'array_position($1::text[], id)' : ORDER_BY[query.sort ?? 'newest']}
-    LIMIT $5 OFFSET $6`, [...params, query.limit ?? null, query.offset ?? 0]);
+    LIMIT $10 OFFSET $11`, [...params, query.limit ?? null, query.offset ?? 0]);
   if (rows.length || !query.offset) return { products: rows.map(toProductDto), total: rows[0]?.total ?? 0 };
   // Trang vượt quá số sản phẩm: vẫn báo đúng tổng để giao diện quay về trang cuối.
   const { rows: [{ total }] } = await db.query<{ total: number }>(

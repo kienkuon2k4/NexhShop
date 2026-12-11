@@ -8,7 +8,7 @@ import { ProductSlider } from '@/components/home/ProductSlider';
 import { CardsSkeleton, ListingSkeleton } from '@/components/home/skeletons';
 import { routes } from '@/components/marketplace/routes';
 import { getHomeSections } from '@/lib/catalog-server';
-import { isLanding, parseListing } from '@/utils/catalog-filter';
+import { hasFilters, isLanding, parseListing } from '@/utils/catalog-filter';
 
 type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
 
@@ -16,12 +16,12 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
   const state = parseListing(await searchParams);
   if (isLanding(state)) return { alternates: { canonical: routes.home() } };
   const title = listingTitle(state) + (state.page > 1 ? ` - Trang ${state.page}` : '');
-  // Trang kết quả tìm kiếm không đưa lên Google; trang ngành hàng thì có.
-  if (state.q) return { title, robots: { index: false, follow: true } };
+  // Trang kết quả tìm kiếm, trang đang lọc không đưa lên Google; trang ngành hàng thì có.
+  if (state.q || hasFilters(state)) return { title, robots: { index: false, follow: true } };
   return { title, alternates: { canonical: routes.home({ category: state.category, page: state.page }) } };
 }
 
-// Bộ lọc (?q, ?cat, ?sort, ?page) đọc từ URL lúc có người xem nên phần nội dung nằm trong <Suspense>.
+// Bộ lọc (?q, ?cat, ?sort, ?page, ?min...) đọc từ URL lúc có người xem nên phần nội dung nằm trong <Suspense>.
 export default function HomePage({ searchParams }: Props) {
   return (
     <Suspense fallback={<div className="space-y-6"><CardsSkeleton /><ListingSkeleton /></div>}>

@@ -15,6 +15,8 @@ export async function reviewRoutes(app: FastifyInstance, deps: repo.ReviewDeps) 
     return { reviews: await repo.listReviews(db, id) };
   });
 
+  app.get('/me/reviews', async request => ({ productIds: await repo.listReviewedProducts(db, requireUser(request).id) }));
+
   app.post('/catalog/products/:id/reviews', async (request, reply) => {
     const { id } = params.parse(request.params);
     const input = createReviewRequestSchema.parse(request.body);

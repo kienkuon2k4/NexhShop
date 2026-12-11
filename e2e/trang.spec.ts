@@ -48,6 +48,55 @@ test('chuyển trang danh sách', async ({ page }) => {
   await expect(page).toHaveURL(/page=2/);
 });
 
+test('bộ lọc sản phẩm: khoảng giá, chính hãng, kết hợp với sắp xếp và tìm kiếm', async ({ page }) => {
+  // Lúc trang đang tải dần, React giữ một bản ẩn của danh sách.
+  const listing = page.locator('section').filter({ has: page.getByRole('navigation', { name: 'Lọc theo ngành hàng' }) }).filter({ visible: true });
+  const filters = page.getByRole('group', { name: 'Bộ lọc' });
+  const cards = listing.getByRole('article');
+
+  await page.goto('/?cat=dientu');
+  const all = await cards.count();
+  await filters.getByRole('link', { name: 'Trên 3 triệu' }).click();
+  await expect(page).toHaveURL(/cat=dientu&min=3000000/);
+  await expect(cards).toHaveCount(2);
+  await expect(listing.getByText('2 sản phẩm', { exact: true })).toBeVisible();
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', /noindex/);
+
+  // Sắp xếp vẫn giữ bộ lọc.
+  await page.getByRole('combobox', { name: /Sắp xếp/ }).selectOption({ label: 'Giá thấp đến cao' });
+  await expect(page).toHaveURL(/min=3000000&sort=price_asc/);
+  await expect(cards.first()).toContainText('Sony');
+
+  // Tự nhập khoảng giá; nhập ngược thì đổi chỗ. Bấm lại vào bộ lọc đang chọn thì bỏ chọn.
+  await filters.getByLabel('Giá từ').fill('900000');
+  await filters.getByLabel('Giá đến').fill('500000');
+  await filters.getByRole('button', { name: 'Áp dụng' }).click();
+  await expect(page).toHaveURL(/min=500000&max=900000/);
+  await expect(filters.getByLabel('Giá từ')).toHaveValue('500.000');
+  await expect(cards).toHaveCount(2);
+  await filters.getByRole('link', { name: 'Còn hàng' }).click();
+  await expect(page).toHaveURL(/stock=1/);
+  await filters.getByRole('link', { name: 'Còn hàng' }).click();
+  await expect(page).not.toHaveURL(/stock=1/);
+  await filters.getByRole('link', { name: 'Xóa bộ lọc' }).click();
+  await expect(page).toHaveURL(/cat=dientu&sort=price_asc$/);
+  await expect(cards).toHaveCount(all);
+
+  // Không có gì khớp: có lối thoát.
+  await page.goto('/?cat=dientu&max=1000');
+  await expect(listing.getByText('Không có sản phẩm nào khớp bộ lọc')).toBeVisible();
+  await listing.getByRole('link', { name: 'Xóa bộ lọc' }).last().click();
+  await expect(cards).toHaveCount(all);
+
+  // Tìm kiếm kèm bộ lọc: search tìm, danh mục lọc.
+  await page.goto('/?q=philips&max=1000000');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText('BHD350');
+  await page.goto('/?q=philips&mall=1&stock=1&min=1000000');
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText('HD9280');
+});
+
 test('trang gian hàng: mở từ sản phẩm, chỉ có hàng của shop; người bán sửa được phần giới thiệu', async ({ page }) => {
   await signIn(page, 'seller');
   const { shop } = await (await page.request.get('/api/v1/me/shop')).json();

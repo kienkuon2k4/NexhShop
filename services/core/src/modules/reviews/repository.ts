@@ -59,6 +59,14 @@ export async function listSummaries(db: Queryable): Promise<ReviewSummaryDto[]> 
   return rows.map(row => ({ productId: row.product_id, count: row.count, average: Number(row.average) }));
 }
 
+/** Các sản phẩm người này đã đánh giá, kể cả đánh giá đang chờ duyệt. */
+export async function listReviewedProducts(db: Queryable, userId: string): Promise<string[]> {
+  const { rows } = await db.query<{ id: string }>(`
+    SELECT product_id AS id FROM reviews.reviews WHERE user_id = $1
+    UNION SELECT target_id FROM moderation.entries WHERE kind = 'review' AND submitted_by = $1 AND status = 'PENDING'`, [userId]);
+  return rows.map(row => row.id);
+}
+
 async function insertReview(db: Db, payload: ReviewContent) {
   try {
     return await withTransaction(db, async client => {

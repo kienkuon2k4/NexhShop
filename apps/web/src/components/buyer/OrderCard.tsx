@@ -21,10 +21,12 @@ const RETURN_STATUS: Record<ReturnStatus, { label: string; className: string }> 
 const buttonClass = 'px-3 py-1.5 font-bold rounded-lg cursor-pointer flex items-center gap-1 disabled:opacity-60 disabled:cursor-wait';
 const outlineButton = `${buttonClass} border border-slate-300 hover:bg-slate-50 text-slate-700`;
 
-export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview, onPay, onCancel, onReceived, onReorder }: {
+export function OrderCard({ order, busy, reviewedIds, onDetail, onShowQr, onReturn, onReview, onPay, onCancel, onReceived, onReorder }: {
   order: BuyerOrder;
   /** Đang chạy một thao tác trên đơn này. */
   busy: boolean;
+  /** Các sản phẩm người mua đã đánh giá. */
+  reviewedIds: readonly string[];
   onDetail: () => void;
   onShowQr: () => void;
   onReturn: () => void;
@@ -67,6 +69,7 @@ export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview,
               key={`${item.product.id}|${item.selectedVariant ?? ''}`}
               item={item}
               onReview={order.status === 'DELIVERED' ? () => onReview(item.product) : undefined}
+              reviewed={reviewedIds.includes(item.product.id)}
             />
           ))}
         </ul>

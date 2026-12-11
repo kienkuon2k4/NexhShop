@@ -110,6 +110,15 @@ export const catalogQuerySchema = z.object({
   sellerId: z.string().trim().min(1).max(200).optional(),
   /** Chỉ sản phẩm đang chạy flash sale. */
   flash: z.enum(['1', 'true']).transform(() => true).optional(),
+  /** Khoảng giá đang bán (giá flash sale nếu đang chạy). */
+  minPrice: z.coerce.number().int().min(0).max(10_000_000_000).optional(),
+  maxPrice: z.coerce.number().int().min(0).max(10_000_000_000).optional(),
+  /** Điểm đánh giá trung bình tối thiểu; sản phẩm chưa có đánh giá thì không khớp. */
+  minRating: z.coerce.number().int().min(1).max(5).optional(),
+  /** Chỉ sản phẩm còn bán được. */
+  inStock: z.enum(['1', 'true']).transform(() => true).optional(),
+  /** Chỉ sản phẩm của gian hàng chính hãng. */
+  mall: z.enum(['1', 'true']).transform(() => true).optional(),
   sort: catalogSortSchema.default('newest'),
   limit: z.coerce.number().int().min(1).max(100).optional(),
   offset: z.coerce.number().int().min(0).max(1_000_000).default(0),

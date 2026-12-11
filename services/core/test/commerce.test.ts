@@ -46,6 +46,40 @@ beforeEach(async () => {
 });
 
 describe('danh mục', () => {
+  test('lọc theo khoảng giá, số sao, còn hàng, chính hãng; kết hợp và phân trang', async () => {
+    const list = async (query: string) => {
+      const res = await call(null, 'GET', `/catalog/products?${query}`);
+      assert.equal(res.statusCode, 200, res.body);
+      const { products, total } = res.json() as { products: { id: string }[]; total: number };
+      return [products.map(p => p.id).sort().join(' '), total];
+    };
+    // p-a 100k, p-b 300k, p-c 200k đang flash sale còn 90k và đã hết hàng.
+    assert.equal((await call(shopA, 'PUT', '/catalog/products/p-c', product({ price: 200_000, stockQuantity: 2, shopName: 'Shop A' }))).statusCode, 200);
+    await ctx.db.query(`UPDATE catalog.products SET flash_sale_price = 90000, flash_sale_slot = 'x', on_hand = 2, reserved = 2 WHERE id = 'p-c'`);
+    await ctx.db.query(`UPDATE shops.shops SET is_mall = true WHERE seller_id = 'shop-b'`);
+    for (const [user, rating, id] of [['u1', 5, 'p-b'], ['u2', 4, 'p-b'], ['u1', 3, 'p-a']] as const) {
+      await ctx.db.query(`INSERT INTO reviews.reviews (id, product_id, user_id, user_name, rating, comment, images)
+        VALUES ($1, $2, $3, $3, $4, 'Tốt', '{}')`, [`r-${user}-${id}`, id, user, rating]);
+    }
+    assert.deepEqual(await list(''), ['p-a p-b p-c', 3]);
+    // Giá đang bán là giá flash sale; hai đầu khoảng giá đều tính.
+    assert.deepEqual(await list('maxPrice=100000'), ['p-a p-c', 2]);
+    assert.deepEqual(await list('minPrice=100000&maxPrice=300000'), ['p-a p-b', 2]);
+    assert.deepEqual(await list('minPrice=400000'), ['', 0]);
+    // Chưa có đánh giá thì không khớp.
+    assert.deepEqual(await list('minRating=4'), ['p-b', 1]);
+    assert.deepEqual(await list('minRating=3'), ['p-a p-b', 2]);
+    assert.deepEqual(await list('inStock=1'), ['p-a p-b', 2]);
+    assert.deepEqual(await list('mall=1'), ['p-b', 1]);
+    assert.deepEqual(await list('inStock=1&minRating=3&maxPrice=200000'), ['p-a', 1]);
+    // Lọc trong danh sách id (kết quả của service search), tổng vẫn đúng khi phân trang.
+    assert.deepEqual(await list('ids=p-c,p-b&inStock=1'), ['p-b', 1]);
+    assert.deepEqual(await list('inStock=1&limit=1&offset=5'), ['', 2]);
+    for (const bad of ['minPrice=-1', 'maxPrice=abc', 'minRating=6', 'inStock=khong']) {
+      assert.equal((await call(null, 'GET', `/catalog/products?${bad}`)).statusCode, 400, bad);
+    }
+  });
+
   test('người bán chỉ sửa sản phẩm của mình; PUT không đặt được flash sale hay nhãn tài trợ', async () => {
     assert.equal((await call(shopB, 'PUT', '/catalog/products/p-a', product({ price: 1 }))).statusCode, 403);
     assert.equal((await call(buyer, 'PUT', '/catalog/products/p-x', product())).statusCode, 403);

@@ -149,10 +149,13 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (debounce) clearTimeout(debounce);
       debounce = setTimeout(tickSupport, 150);
     };
+    // Luồng mở xong thì tải hội thoại; chậm hoặc không mở được thì không chờ nữa.
+    const initial = setTimeout(tick, 2000);
     const connect = () => {
       if (!active) return;
       source = new EventSource('/api/v1/support/stream');
       source.onopen = () => {
+        clearTimeout(initial);
         if (fallback) clearInterval(fallback);
         fallback = null;
         tick();
@@ -166,10 +169,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         retry = setTimeout(connect, 15_000);
       };
     };
-    tick();
     connect();
     return () => {
       active = false;
+      clearTimeout(initial);
       source?.close();
       if (debounce) clearTimeout(debounce);
       if (retry) clearTimeout(retry);
