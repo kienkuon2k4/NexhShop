@@ -1,4 +1,4 @@
-import type { OrderEventDto, ReturnDto } from '@nextshop/contracts';
+import type { OrderEventDto, ProductVariants, ReturnDto } from '@nextshop/contracts';
 
 export type UserRole = 'CUSTOMER' | 'SELLER' | 'ADMIN';
 
@@ -23,7 +23,6 @@ export interface BuyerOrder {
   items: CartItem[];
   totalPrice: number;
   shippingFee: number;
-  taxFee?: number;
   voucherDiscount?: number;
   voucherCode?: string;
   /** Phí sàn (%) chốt lúc đặt và số tiền phí sàn của đơn. */
@@ -45,6 +44,8 @@ export interface BuyerOrder {
   checkoutId?: string;
   /** Hạn thanh toán dạng ISO của đơn đang chờ thanh toán. */
   paymentDueAt?: string;
+  /** Thời điểm thanh toán dạng ISO của đơn trả trước. */
+  paidAt?: string;
   note?: string;
   events?: OrderEventDto[];
   returns?: ReturnDto[];
@@ -91,35 +92,30 @@ export interface Product {
   brand: string;
   category: 'giadung' | 'thoitrang' | 'dientu' | 'phukien';
   categoryName: string;
+  /** Giá bán; sản phẩm có phân loại thì là giá phân loại thấp nhất. */
   price: number;
   originalPrice?: number;
+  /** Điểm trung bình và số đánh giá thật của người mua (0 khi chưa có). */
   rating: number;
   reviewsCount: number;
-  reviews?: ProductReview[];
-  soldCountMonth?: string;
-  isBestSeller?: boolean;
-  isNextChoice?: boolean;
-  icon: string;
+  /** Số đã bán thật. */
+  soldCount: number;
+  /** Gian hàng chính hãng do sàn xác nhận. */
+  isMall: boolean;
   image?: string;
   gallery?: string[];
-  shopeeMall?: boolean;
   inStock: boolean;
   stockQuantity?: number;
   /** Ngưỡng cảnh báo tồn kho thấp do người bán đặt. */
   lowStockThreshold?: number;
-  deliveryTime: string;
   bulletPoints: string[];
   specifications?: { label: string; value: string }[];
   fullDescription?: string;
-  sourcePlatform?: 'Shopee' | 'NextShop';
   sellerId?: string;
   shopName?: string;
-  variants?: {
-    name: string;
-    options: { label: string; price: number }[];
-  };
+  /** Phân loại (size, màu...); mỗi phân loại một giá, tồn kho tính chung. */
+  variants?: ProductVariants;
   isSponsored?: boolean;
-  boostBudgetDaily?: number;
   isFlashSale?: boolean;
   flashSalePrice?: number;
   flashSaleSlot?: string;
@@ -127,98 +123,11 @@ export interface Product {
   flashSaleRemaining?: number;
 }
 
-export interface ShopVoucher {
-  id: string;
-  code: string;
-  title: string;
-  discountType: 'FIXED' | 'PERCENT' | 'FREESHIP';
-  discountValue: number;
-  minOrderValue: number;
-  maxDiscountAmount?: number;
-  freeshipMaxAmount?: number;
-  usageLimit: number;
-  usedCount: number;
-  startDate: string;
-  endDate: string;
-  status: 'ACTIVE' | 'EXPIRED' | 'PAUSED';
-  shopName?: string;
-}
-
-export interface FlashSaleRequest {
-  id: string;
-  shopName: string;
-  productId: string;
-  productTitle: string;
-  productImage?: string;
-  slotName: string;
-  originalPrice: number;
-  discountPercent: number;
-  flashPrice: number;
-  quantityCommitted: number;
-  soldCount: number;
-  /** ENDED: đã bán hết suất hoặc quản trị viên dừng. */
-  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'ENDED';
-  rejectReason?: string;
-  sellerId?: string;
-  createdAt: string;
-}
-
-export interface PromotionCampaign {
-  id: string;
-  productId: string;
-  productTitle: string;
-  productImage?: string;
-  type: 'BOOST_TOP' | 'FLASH_SALE';
-  budgetDaily?: number;
-  spentAmount: number;
-  impressionsCount: number;
-  clicksCount: number;
-  ordersCount: number;
-  revenue: number;
-  status: 'ACTIVE' | 'PAUSED' | 'SCHEDULED' | 'PENDING';
-  startDate: string;
-  flashSaleSlot?: string;
-  flashSalePrice?: number;
-  sellerId?: string;
-  shopName?: string;
-}
-
 export interface CartItem {
   product: Product;
   quantity: number;
+  /** Phân loại đã chọn (không có nếu sản phẩm không có phân loại). */
   selectedVariant?: string;
-}
-
-export interface SellerOrder {
-  id: string;
-  orderNumber: string;
-  customerName: string;
-  customerPhone?: string;
-  customerAddress?: string;
-  addressLabel?: 'NHÀ RIÊNG' | 'CƠ QUAN' | 'KHÁC';
-  customerNote?: string;
-  productTitle: string;
-  productImage?: string;
-  variant?: string;
-  quantity: number;
-  unitPrice?: number;
-  totalPrice: number;
-  shippingFee?: number;
-  taxFee?: number;
-  finalPrice?: number;
-  status: OrderStatus;
-  orderDate: string;
-  paymentMethod?: 'COD' | 'VIETQR' | 'CARD';
-  paymentStatus?: 'PAID' | 'UNPAID';
-  shippingCarrier?: string;
-  trackingCode?: string;
-  items?: Array<{
-    title: string;
-    image?: string;
-    quantity: number;
-    price: number;
-    variant?: string;
-  }>;
 }
 
 export interface ShopRegistrationRequest {

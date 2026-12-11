@@ -24,6 +24,7 @@ const ROUTES: Rule[] = [
   { service: 'identity', exact: '/me' },
   { service: 'identity', prefix: '/me/addresses' },
   { service: 'identity', exact: '/me/password' },
+  { service: 'identity', exact: '/me/email' },
   { service: 'identity', prefix: '/.well-known' },
   { service: 'ordering', prefix: '/orders' },
   { service: 'ordering', prefix: '/me/orders' },
@@ -56,6 +57,10 @@ export function serviceFor(path: string): ServiceName {
 /** API nội bộ giữa các service: không bao giờ mở ra ngoài qua gateway. */
 export const isInternalPath = (path: string) => path === '/internal' || path.startsWith('/internal/');
 
+const CREDENTIAL_PATHS = new Set([
+  '/auth/login', '/auth/register', '/auth/google/verify', '/auth/password/forgot', '/auth/password/reset', '/auth/email/confirm',
+  '/me/password', '/me/email', '/newsletter/subscribe',
+]);
+
 /** Request đăng nhập/đăng ký/xác minh OTP và các request gửi email: giới hạn tần suất chặt hơn để chống dò mật khẩu. */
-export const isCredentialRequest = (method: string, path: string) =>
-  method === 'POST' && ['/auth/login', '/auth/register', '/auth/google/verify', '/auth/password/forgot', '/auth/password/reset', '/me/password', '/newsletter/subscribe'].includes(path);
+export const isCredentialRequest = (method: string, path: string) => method === 'POST' && CREDENTIAL_PATHS.has(path);

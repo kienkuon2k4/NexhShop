@@ -6,12 +6,11 @@ import type { Directory } from '../clients/directory.ts';
 /** Kênh Postgres NOTIFY: phát khi transaction đổi một hội thoại commit (payload: id người dùng của hội thoại). */
 export const CHANNEL = 'support_changed';
 
-type ConversationRow = { user_id: string; agent_requested: boolean; unread_for_admin: number; updated_at: Date };
+type ConversationRow = { user_id: string; unread_for_admin: number; updated_at: Date };
 type MessageRow = { id: number; user_id: string; sender: SupportMessageDto['sender']; sender_name: string; text: string; created_at: Date };
 
 const MESSAGES_PER_CONVERSATION = 200;
 export const AGENT_NAME = '🛡️ Quản Trị Viên Sàn (Admin Support)';
-const AGENT_NOTICE = '🔔 Đã kết nối với Tổng Đài Quản Trị Viên trực ca! Mọi tin nhắn của bạn sẽ được chuyển thẳng tới màn hình Quản Trị Viên Sàn.';
 
 const changed = (client: Queryable, userId: string) => client.query('SELECT pg_notify($1, $2)', [CHANNEL, userId]);
 
@@ -38,7 +37,6 @@ async function toConversations(db: Queryable, directory: Directory, rows: Conver
       userName: user?.name ?? '',
       userRole: user?.role ?? 'CUSTOMER',
       shopName: shopNames.get(row.user_id) ?? null,
-      isConnectingAgent: row.agent_requested,
       unreadCountForAdmin: row.unread_for_admin,
       updatedAt: row.updated_at.toISOString(),
       messages: messages.filter(message => message.user_id === row.user_id).map(message => ({
@@ -76,41 +74,17 @@ async function ensureConversation(client: Queryable, userId: string) {
   await client.query(`INSERT INTO support.conversations (user_id) VALUES ($1) ON CONFLICT DO NOTHING`, [userId]);
 }
 
-/** Người dùng nhắn cho ban quản trị: hội thoại chuyển sang chờ quản trị viên. */
+/** Người dùng nhắn cho ban quản trị. */
 export async function sendUserMessage(db: Db, directory: Directory, user: UserDto, text: string) {
   await withTransaction(db, async client => {
     await ensureConversation(client, user.id);
     await addMessage(client, user.id, { sender: 'user', senderId: user.id, senderName: user.name, text });
     await client.query(`
-      UPDATE support.conversations SET agent_requested = true, unread_for_admin = unread_for_admin + 1, updated_at = now()
+      UPDATE support.conversations SET unread_for_admin = unread_for_admin + 1, updated_at = now()
       WHERE user_id = $1`, [user.id]);
     await changed(client, user.id);
   });
   return (await findConversation(db, directory, user.id))!;
-}
-
-export async function requestAgent(db: Db, directory: Directory, user: UserDto) {
-  await withTransaction(db, async client => {
-    await ensureConversation(client, user.id);
-    const { rows: [row] } = await client.query<{ agent_requested: boolean }>(
-      `SELECT agent_requested FROM support.conversations WHERE user_id = $1 FOR UPDATE`, [user.id]);
-    if (row!.agent_requested) return;
-    await addMessage(client, user.id, { sender: 'bot', senderId: null, senderName: 'Hệ Thống', text: AGENT_NOTICE });
-    await client.query(`
-      UPDATE support.conversations SET agent_requested = true, unread_for_admin = unread_for_admin + 1, updated_at = now()
-      WHERE user_id = $1`, [user.id]);
-    await changed(client, user.id);
-  });
-  return (await findConversation(db, directory, user.id))!;
-}
-
-export async function switchToBot(db: Db, directory: Directory, user: UserDto) {
-  await withTransaction(db, async client => {
-    const { rowCount } = await client.query(
-      `UPDATE support.conversations SET agent_requested = false WHERE user_id = $1 AND agent_requested`, [user.id]);
-    if (rowCount) await changed(client, user.id);
-  });
-  return findConversation(db, directory, user.id);
 }
 
 export async function sendAgentMessage(db: Db, directory: Directory, admin: UserDto, userId: string, text: string) {
@@ -143,7 +117,7 @@ export async function seedConversation(db: Db, userId: string, messages: Array<{
 }>, unread: number) {
   await withTransaction(db, async client => {
     const { rowCount } = await client.query(`
-      INSERT INTO support.conversations (user_id, agent_requested, unread_for_admin) VALUES ($1, true, $2)
+      INSERT INTO support.conversations (user_id, unread_for_admin) VALUES ($1, $2)
       ON CONFLICT DO NOTHING`, [userId, unread]);
     if (!rowCount) return;
     for (const message of messages) {

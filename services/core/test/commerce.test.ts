@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import type { UserRole } from '@nextshop/contracts';
 import {
-  ORDER_CANCELLED, ORDER_RETURN_APPROVED, ORDER_SHIPPED, PRODUCT_CHANGED, STOCK_REJECTED, STOCK_RESERVED, STOCK_RESTOCKED,
+  FLASH_SALE_SLOTS, ORDER_CANCELLED, ORDER_RETURN_APPROVED, ORDER_SHIPPED, PRODUCT_CHANGED, STOCK_REJECTED, STOCK_RESERVED, STOCK_RESTOCKED,
 } from '@nextshop/contracts';
 import { upsertVoucher } from '../src/modules/promotions/repository.ts';
 import { createShop } from '../src/modules/shops/repository.ts';
@@ -105,13 +105,87 @@ describe('danh mục', () => {
     assert.equal(doc.brand, 'Philips');
     assert.equal(doc.category, 'giadung');
     assert.equal(doc.shopName, 'Shop A');
-    assert.equal(doc.rating, 4.5);
+    // Điểm đánh giá lấy từ đánh giá thật, không tin số người bán gửi.
+    assert.equal(doc.rating, 0);
     assert.deepEqual(doc.bulletPoints, ['Bền']);
 
     await call(shopA, 'DELETE', '/catalog/products/p-a');
     assert.deepEqual(await changed(), ['p-a']);
     assert.deepEqual((await internal(['p-a', 'p-b'])).json().products.map((p: { id: string }) => p.id), ['p-b']);
     assert.equal((await internal()).json().products.length, 1);
+  });
+
+  test('lọc, sắp xếp và phân trang danh mục', async () => {
+    for (const [id, price] of [['p-c', 50_000], ['p-d', 200_000], ['p-e', 10_000]] as const) {
+      await call(shopA, 'PUT', `/catalog/products/${id}`, product({ price, slug: id, category: id === 'p-e' ? 'dientu' : 'giadung' }));
+    }
+    // Hai sản phẩm tạo ở beforeEach đều thuộc "giadung".
+    await ctx.db.query(`UPDATE catalog.products SET is_sponsored = true WHERE id = 'p-a'`);
+    const page = async (query: string) => {
+      const res = await call(null, 'GET', `/catalog/products${query}`);
+      assert.equal(res.statusCode, 200, res.body);
+      const body = res.json();
+      return { ids: body.products.map((p: { id: string }) => p.id) as string[], total: body.total as number };
+    };
+    assert.deepEqual(await page('?sort=price_asc'), { ids: ['p-e', 'p-c', 'p-a', 'p-d', 'p-b'], total: 5 });
+    assert.deepEqual(await page('?sort=price_desc&limit=2'), { ids: ['p-b', 'p-d'], total: 5 });
+    assert.deepEqual(await page('?sort=price_desc&limit=2&offset=4'), { ids: ['p-e'], total: 5 });
+    // Trang vượt quá cuối danh sách vẫn báo đúng tổng.
+    assert.deepEqual(await page('?limit=2&offset=40'), { ids: [], total: 5 });
+    assert.deepEqual((await page('?sort=featured&limit=1')).ids, ['p-a']);
+    assert.deepEqual((await page('?sort=newest&limit=1')).ids, ['p-e']);
+    assert.deepEqual(await page('?category=dientu'), { ids: ['p-e'], total: 1 });
+    assert.deepEqual(await page('?sellerId=shop-b'), { ids: ['p-b'], total: 1 });
+    assert.deepEqual(await page('?sellerId=khong-co'), { ids: [], total: 0 });
+    assert.deepEqual((await page('?flash=1')).ids, []);
+    // Theo danh sách id: đúng thứ tự đã nêu, bỏ qua sản phẩm không còn bán.
+    await call(shopA, 'DELETE', '/catalog/products/p-c');
+    assert.deepEqual(await page('?ids=p-d,p-c,p-a,khong-co'), { ids: ['p-d', 'p-a'], total: 2 });
+    assert.deepEqual((await page('?ids=')).ids, []);
+    assert.equal((await call(null, 'GET', '/catalog/products?limit=0')).statusCode, 400);
+    assert.equal((await call(null, 'GET', '/catalog/products?category=xe-may')).statusCode, 400);
+
+    const home = (await call(null, 'GET', '/catalog/home')).json();
+    assert.deepEqual(home.featured.map((p: { id: string }) => p.id)[0], 'p-a');
+    assert.deepEqual(home.flashSales, []);
+    assert.deepEqual(home.categories.map((c: { category: string; total: number }) => [c.category, c.total]),
+      [['giadung', 3], ['thoitrang', 0], ['dientu', 1], ['phukien', 0]]);
+  });
+
+  test('tìm sản phẩm theo đường dẫn; trùng đường dẫn thì sản phẩm đăng trước giữ', async () => {
+    const bySlug = (slug: string, method: 'GET' | 'HEAD' = 'GET') =>
+      ctx.app.inject({ method, url: `/catalog/products/by-slug/${encodeURIComponent(slug)}` });
+    await call(shopB, 'PUT', '/catalog/products/p-b', product({ price: 300_000, slug: 'noi-chien' }));
+    assert.equal((await bySlug('noi-chien')).json().product.id, 'p-a');
+    assert.equal((await bySlug('noi-chien', 'HEAD')).statusCode, 200);
+    for (const slug of ['khong-co', "x' OR 1=1 --"]) assert.equal((await bySlug(slug)).statusCode, 404);
+    await call(shopA, 'DELETE', '/catalog/products/p-a');
+    assert.equal((await bySlug('noi-chien')).json().product.id, 'p-b');
+    await call(shopB, 'DELETE', '/catalog/products/p-b');
+    assert.equal((await bySlug('noi-chien', 'HEAD')).statusCode, 404);
+  });
+
+  test('điểm đánh giá và số đã bán là số thật, người bán không tự đặt được', async () => {
+    const fake = await call(shopA, 'PUT', '/catalog/products/p-a',
+      product({ rating: 5, reviewsCount: 999, soldCount: 999, soldCountMonth: 'Đã bán 99k', isMall: true, shopeeMall: true }));
+    const { rating, reviewsCount, soldCount, soldCountMonth, isMall, shopeeMall } = fake.json().product;
+    assert.deepEqual({ rating, reviewsCount, soldCount, soldCountMonth, isMall, shopeeMall },
+      { rating: 0, reviewsCount: 0, soldCount: 0, soldCountMonth: undefined, isMall: false, shopeeMall: undefined });
+    await ctx.db.query(`UPDATE shops.shops SET is_mall = true WHERE seller_id = 'shop-a'`);
+    assert.equal((await call(null, 'GET', '/catalog/products?ids=p-a')).json().products[0].isMall, true);
+
+    await ctx.db.query(`INSERT INTO reviews.reviews (id, product_id, user_id, user_name, rating, comment)
+      VALUES ('r1', 'p-a', 'u1', 'A', 5, 'tốt'), ('r2', 'p-a', 'u2', 'B', 4, 'ổn'), ('r3', 'p-a', 'u3', 'C', 4, 'ổn')`);
+    const checkoutId = randomUUID();
+    await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 2 }], { checkoutId });
+    const reserved = (await call(null, 'GET', '/catalog/products?ids=p-a')).json().products[0];
+    assert.equal(reserved.soldCount, 0);
+    await ctx.deliver(ORDER_SHIPPED, { orderId: 'ord-a', checkoutId, sellerId: 'shop-a' });
+    const [after] = (await call(null, 'GET', '/catalog/products?ids=p-a')).json().products;
+    assert.deepEqual([after.rating, after.reviewsCount, after.soldCount], [4.3, 3, 2]);
+    const list = await call(null, 'GET', '/catalog/products?sort=rating');
+    assert.equal(list.json().products[0].id, 'p-a');
+    assert.equal((await call(null, 'GET', '/catalog/products?sort=best_selling')).json().products[0].id, 'p-a');
   });
 
   test('API nội bộ tra tên shop theo id người bán (cho service chat)', async () => {
@@ -127,6 +201,7 @@ describe('danh mục', () => {
 });
 
 describe('giữ hàng cho đơn (saga đặt hàng)', () => {
+  const sizes = { name: 'Màu', options: [{ label: 'Đen', price: 100_000 }, { label: 'Bạc', price: 150_000 }] };
   const reservedShops = (reply: Awaited<ReturnType<TestContext['reserve']>>) => {
     assert.equal(reply.type, STOCK_RESERVED, JSON.stringify(reply.payload));
     return reply.payload.shops;
@@ -141,6 +216,7 @@ describe('giữ hàng cho đơn (saga đặt hàng)', () => {
 
   test('giá lấy từ danh mục, tách theo shop, giữ hàng và áp voucher', async () => {
     await voucher('GIAM40K', 1);
+    await call(shopA, 'PUT', '/catalog/products/p-a', product({ variants: sizes }));
     const shops = reservedShops(await ctx.reserve('buyer', [
       { productId: 'p-a', quantity: 2, variant: 'Đen' },
       { productId: 'p-b', quantity: 1 },
@@ -157,9 +233,62 @@ describe('giữ hàng cho đơn (saga đặt hàng)', () => {
     assert.deepEqual(await stockOf('p-a'), { on_hand: 5, reserved: 2 });
 
     // Voucher chỉ còn 1 lượt và đã dùng.
-    const again = await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 1 }], { voucherCode: 'GIAM40K' });
+    const again = await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 1, variant: 'Đen' }], { voucherCode: 'GIAM40K' });
     assert.equal(again.type, STOCK_REJECTED);
     assert.match(again.payload.message, /hết lượt/);
+  });
+
+  test('phân loại: tính đúng giá từng phân loại, tồn kho chung; chưa chọn hoặc phân loại đã bỏ thì từ chối', async () => {
+    // Giá sản phẩm là giá phân loại thấp nhất, dù người bán gửi giá khác.
+    const saved = await call(shopA, 'PUT', '/catalog/products/p-a', product({ price: 999_000, variants: sizes }));
+    assert.equal(saved.json().product.price, 100_000);
+    assert.deepEqual(saved.json().product.variants, sizes);
+
+    const [shop] = reservedShops(await ctx.reserve('buyer', [
+      { productId: 'p-a', quantity: 1, variant: 'Đen' }, { productId: 'p-a', quantity: 2, variant: 'Bạc' },
+    ], { expectedTotal: 100_000 + 300_000 + 30_000 }));
+    assert.deepEqual(shop.lines.map(line => [line.variant, line.unitPrice, line.quantity]), [['Đen', 100_000, 1], ['Bạc', 150_000, 2]]);
+    assert.deepEqual(await stockOf('p-a'), { on_hand: 5, reserved: 3 });
+    // Hai phân loại cộng lại vượt tồn kho chung.
+    const over = await ctx.reserve('buyer', [
+      { productId: 'p-a', quantity: 1, variant: 'Đen' }, { productId: 'p-a', quantity: 2, variant: 'Bạc' },
+    ]);
+    assert.equal(over.payload.code, 'OUT_OF_STOCK');
+
+    const missing = await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 1 }]);
+    assert.equal(missing.payload.code, 'VARIANT_REQUIRED');
+    assert.match(missing.payload.message, /Hãy chọn phân loại/);
+    const unknown = await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 1, variant: 'Vàng' }]);
+    assert.equal(unknown.payload.code, 'VARIANT_UNAVAILABLE');
+    // Sản phẩm không còn phân loại: giỏ hàng cũ có phân loại cũng không đặt được.
+    assert.equal((await ctx.reserve('buyer', [{ productId: 'p-b', quantity: 1, variant: 'Đen' }])).payload.code, 'VARIANT_UNAVAILABLE');
+  });
+
+  test('flash sale giảm cùng tỉ lệ cho mọi phân loại', async () => {
+    await call(shopA, 'PUT', '/catalog/products/p-a', product({ variants: sizes }));
+    const request = await call(shopA, 'POST', '/seller/flash-sales', {
+      productId: 'p-a', slotName: FLASH_SALE_SLOTS[0], discountPercent: 20, quantityCommitted: 4,
+    });
+    assert.equal(request.statusCode, 201, request.body);
+    await call(admin, 'POST', `/admin/flash-sales/${request.json().flashSale.id}/approve`);
+    const [shop] = reservedShops(await ctx.reserve('buyer', [
+      { productId: 'p-a', quantity: 1, variant: 'Đen' }, { productId: 'p-a', quantity: 2, variant: 'Bạc' },
+    ]));
+    assert.deepEqual(shop.lines.map(line => line.unitPrice), [80_000, 120_000]);
+    // Suất flash sale cũng tính chung.
+    assert.equal((await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 2, variant: 'Đen' }])).payload.code, 'FLASH_SALE_LIMIT');
+  });
+
+  test('phân loại không hợp lệ bị từ chối khi đăng sản phẩm', async () => {
+    const bad = (variants: object) => call(shopA, 'PUT', '/catalog/products/p-a', product({ variants }));
+    assert.equal((await bad({ name: 'Size', options: [] })).statusCode, 400);
+    assert.equal((await bad({ name: 'Size', options: [{ label: 'M', price: 1 }, { label: 'm', price: 2 }] })).statusCode, 400);
+    assert.equal((await bad({ name: 'Size', options: [{ label: 'M', price: -1 }] })).statusCode, 400);
+    // Bỏ phân loại khỏi sản phẩm: lưu không kèm variants.
+    await call(shopA, 'PUT', '/catalog/products/p-a', product({ variants: sizes }));
+    const cleared = await call(shopA, 'PUT', '/catalog/products/p-a', product());
+    assert.equal(cleared.json().product.variants, undefined);
+    reservedShops(await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 1 }]));
   });
 
   test('lưu sản phẩm với số tồn cũ trên màn hình không ghi đè hàng đã giữ cho đơn', async () => {

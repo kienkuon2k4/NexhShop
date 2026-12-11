@@ -32,6 +32,10 @@
     "dlq": "node --env-file-if-exists=.env packages/platform/src/scripts/dlq.ts",
     "infra:up": "docker compose up -d --wait",
     "infra:down": "docker compose down",
-    "infra:reset": "docker compose down -v"
+    "infra:reset": "docker compose down -v",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0"
   }
 }

@@ -1,8 +1,8 @@
 import { SHOP_CATEGORY_LABELS } from '@nextshop/contracts';
 import type {
-  AddressDto, AddressLabel, ApiError, BoostDto, FlashSaleRequestDto, OrderDto, ProductDto, ShopDto, UserDto, VoucherDto,
+  AddressDto, AddressLabel, ApiError, OrderDto, ShopDto, UserDto,
 } from '@nextshop/contracts';
-import type { BuyerOrder, FlashSaleRequest, Product, PromotionCampaign, ShippingAddress, ShopVoucher, User } from '@/types';
+import type { BuyerOrder, Product, ShippingAddress, User } from '@/types';
 import { formatEventTime } from '@/utils/order-ops';
 
 /** Lỗi từ core API, message đã ở dạng hiển thị được cho người dùng. */
@@ -98,12 +98,9 @@ export function toUiUser(user: UserDto, shop: ShopDto | null = null): User {
   };
 }
 
-/** Sản phẩm từ core đã có đủ trường hiển thị; đánh giá do web ghép sau. */
-export const toUiProduct = (product: ProductDto): Product => product as unknown as Product;
-
 /**
  * Đơn của core sang kiểu BuyerOrder mà giao diện đang dùng.
- * Giá của từng dòng là giá lúc đặt; phí ship hiển thị là phí sau khi trừ freeship.
+ * Giá của từng dòng là giá lúc đặt. Tổng tiền = tiền hàng + phí vận chuyển - giảm giá (gồm cả phần giảm phí vận chuyển).
  */
 export function toUiOrder(order: OrderDto): BuyerOrder {
   return {
@@ -121,8 +118,7 @@ export function toUiOrder(order: OrderDto): BuyerOrder {
       selectedVariant: item.variant ?? undefined,
     })),
     totalPrice: order.subtotal,
-    shippingFee: order.shippingFee - order.shippingDiscount,
-    taxFee: 0,
+    shippingFee: order.shippingFee,
     voucherCode: order.voucherCode ?? undefined,
     commissionRate: order.commissionRate,
     commissionFee: order.commissionFee,
@@ -135,71 +131,12 @@ export function toUiOrder(order: OrderDto): BuyerOrder {
     placedAt: order.createdAt,
     checkoutId: order.checkoutId,
     paymentDueAt: order.paymentDueAt ?? undefined,
+    paidAt: order.paidAt ?? undefined,
     deliveryEstimate: order.deliveryEstimate,
     sellerId: order.sellerId,
     shopName: order.shopName,
     note: order.note ?? undefined,
     events: order.events,
     returns: order.returns,
-  };
-}
-
-export function toUiVoucher(voucher: VoucherDto): ShopVoucher {
-  return {
-    id: voucher.code,
-    code: voucher.code,
-    title: voucher.title,
-    discountType: voucher.discountType,
-    discountValue: voucher.discountValue,
-    minOrderValue: voucher.minOrderValue,
-    maxDiscountAmount: voucher.maxDiscountAmount ?? undefined,
-    freeshipMaxAmount: voucher.freeshipMaxAmount ?? undefined,
-    usageLimit: voucher.usageLimit,
-    usedCount: voucher.usedCount,
-    startDate: formatDate(voucher.startsAt),
-    endDate: formatDate(voucher.endsAt),
-    status: voucher.status,
-    shopName: voucher.shopName ?? undefined,
-  };
-}
-
-export function toUiFlashSale(request: FlashSaleRequestDto): FlashSaleRequest {
-  return {
-    id: request.id,
-    shopName: request.shopName,
-    productId: request.productId,
-    productTitle: request.productTitle,
-    productImage: request.productImage ?? undefined,
-    slotName: request.slotName,
-    originalPrice: request.originalPrice,
-    discountPercent: request.discountPercent,
-    flashPrice: request.flashPrice,
-    quantityCommitted: request.quantityCommitted,
-    soldCount: request.soldCount,
-    status: request.status,
-    rejectReason: request.rejectReason ?? undefined,
-    sellerId: request.sellerId,
-    createdAt: formatDate(request.createdAt),
-  };
-}
-
-/** Chiến dịch đẩy top; số liệu hiển thị/click chưa được thu thập nên để 0. */
-export function toUiBoost(boost: BoostDto): PromotionCampaign {
-  return {
-    id: boost.productId,
-    productId: boost.productId,
-    productTitle: boost.productTitle,
-    productImage: boost.productImage ?? undefined,
-    type: 'BOOST_TOP',
-    budgetDaily: boost.budgetDaily,
-    spentAmount: 0,
-    impressionsCount: 0,
-    clicksCount: 0,
-    ordersCount: 0,
-    revenue: 0,
-    status: boost.status,
-    startDate: formatDate(boost.startedAt),
-    sellerId: boost.sellerId,
-    shopName: boost.shopName,
   };
 }

@@ -167,6 +167,10 @@ describe('gateway', () => {
       ['/me', 'identity'],
       ['/me/addresses/abc/default', 'identity'],
       ['/me/password', 'identity'],
+      ['/me/email', 'identity'],
+      ['/auth/email/confirm', 'identity'],
+      ['/me/cart/merge', 'core'],
+      ['/me/wishlist/p-1', 'core'],
       ['/newsletter/subscribe', 'notification'],
       ['/me/passwordX', 'core'],
       ['/.well-known/jwks.json', 'identity'],
@@ -324,7 +328,8 @@ describe('gateway', () => {
     assert.equal(blocked.json().error.code, 'RATE_LIMITED');
     assert.ok(Number(blocked.headers['retry-after']) > 0);
     assert.equal(identity.seen.length, 2);
-    // Giới hạn đăng nhập không chặn request khác.
+    // Đổi email, đổi mật khẩu tính chung giới hạn này; request khác không bị chặn.
+    assert.equal((await app.inject({ method: 'POST', url: '/me/email', payload: {} })).statusCode, 429);
     assert.equal((await app.inject({ method: 'GET', url: '/catalog/products' })).statusCode, 200);
   });
 

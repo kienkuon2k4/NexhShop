@@ -29,9 +29,9 @@ try {
       let copied = 0;
       for (const c of conversations) {
         const { rowCount } = await client.query(`
-          INSERT INTO support.conversations (user_id, agent_requested, unread_for_admin, created_at, updated_at)
-          VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-        [c.user_id, c.agent_requested, c.unread_for_admin, c.created_at, c.updated_at]);
+          INSERT INTO support.conversations (user_id, unread_for_admin, created_at, updated_at)
+          VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+        [c.user_id, c.unread_for_admin, c.created_at, c.updated_at]);
         if (!rowCount) continue;
         imported++;
         for (const m of messages.filter(message => message.user_id === c.user_id)) {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ProductVariants } from './catalog.ts';
 import type { AddressDto } from './identity.ts';
 
 // ---------- Đơn hàng của sàn (mỗi đơn thuộc một shop) ----------
@@ -49,6 +50,8 @@ export const updateOrderStatusRequestSchema = z.object({
 export const createReturnRequestSchema = z.object({
   items: z.array(z.object({
     productId: z.string().min(1),
+    /** Phân loại đã mua (bỏ trống nếu sản phẩm không có phân loại). */
+    variant: z.string().trim().max(100).optional(),
     quantity: z.number().int().min(0),
   })).min(1),
   reason: z.string().trim().min(1, 'Hãy chọn lý do trả hàng.').max(200),
@@ -89,6 +92,7 @@ export type ReturnItemDto = {
   productId: string;
   title: string;
   image: string | null;
+  variant: string | null;
   quantity: number;
   unitPrice: number;
 };
@@ -197,9 +201,34 @@ export const DELIVERY_ESTIMATES: Record<ShippingMethod, string> = {
   STANDARD: 'Giao tiêu chuẩn: Dự kiến giao trong 2-4 ngày',
 };
 
-/** Giá bán thực tế của một sản phẩm: giá flash sale nếu đang chạy, ngược lại là giá thường. */
-export function effectiveUnitPrice(product: { price: number; isFlashSale?: boolean; flashSalePrice?: number | null }) {
-  return product.isFlashSale && product.flashSalePrice ? product.flashSalePrice : product.price;
+export type PricedProduct = {
+  price: number;
+  isFlashSale?: boolean;
+  flashSalePrice?: number | null;
+  variants?: ProductVariants | null;
+};
+
+/** Giá thường của phân loại đã chọn (chưa tính flash sale); không có hoặc chưa chọn phân loại thì là giá sản phẩm. */
+export function variantPrice(product: PricedProduct, variant?: string | null) {
+  return product.variants?.options.find(option => option.label === variant)?.price ?? product.price;
+}
+
+/**
+ * Giá bán thực tế của một sản phẩm (theo phân loại đã chọn): giá flash sale nếu đang chạy, ngược lại là giá thường.
+ * Flash sale đăng ký theo % giảm trên giá sản phẩm, nên phân loại có giá khác được giảm cùng tỉ lệ.
+ */
+export function effectiveUnitPrice(product: PricedProduct, variant?: string | null) {
+  const price = variantPrice(product, variant);
+  if (!product.isFlashSale || !product.flashSalePrice) return price;
+  if (price === product.price) return product.flashSalePrice;
+  return Math.max(1, Math.round((price * product.flashSalePrice) / product.price));
+}
+
+/** Lý do phân loại đã chọn không đặt được, hoặc null nếu đặt được. */
+export function variantProblem(product: Pick<PricedProduct, 'variants'>, variant?: string | null) {
+  if (product.variants && !variant) return 'VARIANT_REQUIRED' as const;
+  if (variant && !product.variants?.options.some(option => option.label === variant)) return 'VARIANT_UNAVAILABLE' as const;
+  return null;
 }
 
 export type PricingLine = { sellerId: string; unitPrice: number; quantity: number };

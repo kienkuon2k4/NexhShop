@@ -1,33 +1,45 @@
-import type { Product, ProductReview } from '@/types';
+'use client';
 
-export type ModerationEntry = {
-  id: string;
-  categories: string[];
-  submittedAt: string;
-  submittedByName?: string;
-  decidedAt?: string;
-  decidedBy?: string;
-  reason?: string;
-  status: 'pending' | 'approved' | 'rejected';
-} & (
-  { kind: 'product'; action: 'create' | 'edit'; product: Product; submittedBySellerId?: string } |
-  { kind: 'review'; productId: string; review: ProductReview }
-);
+import React, { useState } from 'react';
+import { ContentLoading } from '@/components/marketplace/StoreFrame';
+import { ProductImage } from '@/components/ui/ProductImage';
+import { coreApi } from '@/lib/core-api';
+import { notify, promptDialog } from '@/lib/notify';
+import type { ModerationEntry } from '@/utils/moderation';
+import { formatEventTime } from '@/utils/order-ops';
 
-export function ModerationPanel({ entries, onDecision }: {
-  entries: ModerationEntry[];
-  onDecision: (entry: ModerationEntry, approve: boolean, reason: string) => void;
-}) {
+/** Nội dung (sản phẩm, đánh giá) bị bộ kiểm tra tự động gắn cờ, chờ quản trị viên quyết định. */
+export function ModerationPanel({ entries, ready, refresh }: { entries: ModerationEntry[]; ready: boolean; refresh: () => Promise<void> }) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  if (!ready) return <ContentLoading />;
+
+  const decide = async (entry: ModerationEntry, approve: boolean) => {
+    let reason: string | null = null;
+    if (!approve) {
+      reason = await promptDialog({
+        title: 'Từ chối nội dung', label: 'Lý do (người gửi sẽ thấy)', required: true, maxLength: 500, confirmLabel: 'Từ chối', danger: true,
+      });
+      if (reason === null) return;
+    }
+    setBusyId(entry.id);
+    try {
+      await coreApi(`/admin/moderation/${encodeURIComponent(entry.id)}/${approve ? 'approve' : 'reject'}`, { method: 'POST', body: reason ? { reason } : {} });
+      notify.success(approve ? 'Đã duyệt, nội dung được hiển thị.' : 'Đã từ chối nội dung.');
+      await refresh().catch(() => {});
+    } catch (error) {
+      notify.error(error, 'Không xử lý được nội dung này.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  if (entries.length === 0) return <p className="p-8 text-center text-slate-500">Chưa có nội dung nào bị gắn cờ.</p>;
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-bold">Kiểm duyệt nội dung</h2>
-      {entries.length === 0 && <p className="text-slate-500">Chưa có nội dung bị gắn cờ.</p>}
+    <ul className="space-y-3">
       {entries.map(entry => (
-        <article key={entry.id} className="space-y-2 rounded-xl border border-slate-200 bg-white p-4">
-          <p className="font-bold">
-            {entry.kind === 'product' ? entry.product.title : `Đánh giá của ${entry.review.userName}`}
-          </p>
-          <p className="whitespace-pre-wrap break-words text-sm">
+        <li key={entry.id} className="space-y-2 rounded-xl border border-slate-200 p-4">
+          <p className="font-bold text-sm">{entry.kind === 'product' ? entry.product.title : `Đánh giá của ${entry.review.userName}`}</p>
+          <p className="whitespace-pre-wrap break-words text-slate-700">
             {entry.kind === 'product'
               ? [entry.product.fullDescription, ...(entry.product.bulletPoints ?? [])].filter(Boolean).join('\n')
               : entry.review.comment}
@@ -35,41 +47,27 @@ export function ModerationPanel({ entries, onDecision }: {
           {entry.kind === 'product' && (
             <div className="flex flex-wrap gap-2">
               {[...new Set([entry.product.image, ...(entry.product.gallery ?? [])])].filter(Boolean).map(url => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={url} src={url} alt="Ảnh sản phẩm cần duyệt" className="h-20 w-20 rounded object-cover" referrerPolicy="no-referrer" />
+                <span key={url} className="relative h-20 w-20 rounded-lg overflow-hidden border border-slate-200"><ProductImage src={url} alt="Ảnh cần duyệt" sizes="80px" /></span>
               ))}
             </div>
           )}
-          <p className="text-sm text-slate-600">
-            AI gắn cờ · {entry.categories.join(', ') || 'Cần xem xét'}
-            {entry.submittedByName && ` · Gửi bởi ${entry.submittedByName}`}
-            {' · '}{new Date(entry.submittedAt).toLocaleString('vi-VN')}
+          <p className="text-slate-500">
+            Lý do gắn cờ: {entry.categories.join(', ') || 'cần xem xét'}
+            {entry.submittedByName && ` · gửi bởi ${entry.submittedByName}`} · {formatEventTime(entry.submittedAt)}
           </p>
           {entry.status === 'pending' ? (
-            <form className="flex flex-wrap gap-2" onSubmit={event => {
-              event.preventDefault();
-              const reason = String(new FormData(event.currentTarget).get('reason') ?? '').trim();
-              const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
-              const approve = submitter?.value === 'approve';
-              if (!approve && !reason) {
-                alert('Vui lòng nhập lý do từ chối.');
-                return;
-              }
-              if (submitter) onDecision(entry, approve, reason);
-            }}>
-              <input name="reason" maxLength={500} placeholder="Lý do quyết định" className="rounded border px-2 py-1" />
-              <button type="submit" value="approve" className="rounded bg-emerald-700 px-3 py-1 text-white">Duyệt</button>
-              <button type="submit" value="reject" className="rounded bg-rose-700 px-3 py-1 text-white">Từ chối</button>
-            </form>
+            <div className="flex gap-2">
+              <button type="button" disabled={busyId === entry.id} onClick={() => void decide(entry, true)} className="px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold cursor-pointer disabled:opacity-60">Duyệt</button>
+              <button type="button" disabled={busyId === entry.id} onClick={() => void decide(entry, false)} className="px-4 py-2 rounded-lg border border-rose-300 text-rose-700 hover:bg-rose-50 font-bold cursor-pointer disabled:opacity-60">Từ chối</button>
+            </div>
           ) : (
-            <p className="text-sm">
-              {entry.status === 'approved' ? 'Đã duyệt' : 'Đã từ chối'} · {entry.decidedBy} ·{' '}
-              {entry.decidedAt && new Date(entry.decidedAt).toLocaleString('vi-VN')}
+            <p className="font-semibold text-slate-600">
+              {entry.status === 'approved' ? 'Đã duyệt' : 'Đã từ chối'}{entry.decidedBy && ` bởi ${entry.decidedBy}`} {formatEventTime(entry.decidedAt)}
               {entry.reason && ` · ${entry.reason}`}
             </p>
           )}
-        </article>
+        </li>
       ))}
-    </section>
+    </ul>
   );
 }

@@ -12,6 +12,7 @@ import { moderationRoutes } from './modules/moderation/routes.ts';
 import * as reviews from './modules/reviews/repository.ts';
 import { reviewRoutes } from './modules/reviews/routes.ts';
 import { promotionRoutes } from './modules/promotions/routes.ts';
+import { shoppingRoutes } from './modules/shopping/routes.ts';
 import { shopRoutes } from './modules/shops/routes.ts';
 import type { RedisClient } from './data/redis.ts';
 import { httpUserDirectory, type UserDirectory } from './clients/users.ts';
@@ -30,7 +31,7 @@ export type AppDeps = {
 };
 
 /**
- * Core: danh mục và tồn kho, shop, marketing, đánh giá, kiểm duyệt, hỗ trợ.
+ * Core: danh mục và tồn kho, shop, marketing, đánh giá, kiểm duyệt, giỏ hàng và sản phẩm yêu thích.
  * Đơn hàng thuộc service ordering; core giữ hàng cho đơn qua sự kiện (modules/inventory).
  * Không đọc cookie phiên: người dùng đến từ token nội bộ do gateway gắn (xem packages/platform/src/auth.ts).
  */
@@ -59,6 +60,7 @@ export async function buildApp({
   await app.register(async scope => internalRoutes(scope, { db, internalApiKey: config.internalApiKey }));
   await app.register(async scope => shopRoutes(scope, { db, users }));
   await app.register(async scope => promotionRoutes(scope, { db }));
+  await app.register(async scope => shoppingRoutes(scope, { db }));
   await app.register(async scope => financeRoutes(scope, { db }));
   await app.register(async scope => reviewRoutes(scope, { db, check }));
   // Nội dung được duyệt do module sở hữu đăng lên.

@@ -71,17 +71,23 @@ Các trang của web (`apps/web/src/app`):
 | `/` (`?q=` từ khóa, `?cat=` ngành hàng hoặc `flash` cho sản phẩm đang flash sale) | Trang chủ, tìm kiếm |
 | `/san-pham/<slug>` | Chi tiết sản phẩm, đánh giá |
 | `/gio-hang` | Giỏ hàng và đặt hàng |
-| `/tai-khoan` (`?tab=orders\|addresses\|profile\|settings`) | Đơn mua, sổ địa chỉ, hồ sơ (cần đăng nhập) |
+| `/tai-khoan` (`?tab=orders\|wishlist\|addresses\|profile`) | Đơn mua, yêu thích, sổ địa chỉ, hồ sơ (cần đăng nhập) |
+| `/dat-hang/[mã]` | Kết quả một lần đặt hàng, mã QR thanh toán |
+| `/tro-giup`, `/tro-giup/[chủ đề]` | Trung tâm trợ giúp (nội dung: `src/components/help/topics.tsx`) |
 | `/kenh-nguoi-ban` (`?tab=`, `?subtab=`) | Kênh người bán (tài khoản SELLER) |
 | `/quan-tri` (`?tab=`) | Cổng quản trị (tài khoản ADMIN) |
 | `/xac-minh-google` | Nhập mã OTP khi đăng nhập Google |
 | `/quen-mat-khau` | Nhận link đặt lại mật khẩu qua email |
 | `/dat-lai-mat-khau#token=...` | Đặt mật khẩu mới từ link trong email |
 | `/nhan-tin#confirm=...`, `/nhan-tin#unsubscribe=...` | Xác nhận / hủy đăng ký nhận tin từ link trong email |
+| `/xac-nhan-email` | Xác nhận đổi email từ link gửi tới email mới |
+| `/robots.txt`, `/sitemap.xml` | Cho công cụ tìm kiếm; địa chỉ lấy từ `WEB_URL` |
 
-Các trang mua sắm nằm trong route group `(shop)`, layout chung giữ danh mục và các modal. Giỏ hàng lưu trong
-`localStorage` của trình duyệt (`nextshop:cart:v1`, chỉ id sản phẩm và số lượng; giá luôn lấy từ danh mục mới nhất),
-nên không mất khi tải lại trang và đồng bộ giữa các tab. Link cũ dạng `/?view=...` được chuyển hướng sang trang mới (`redirects` trong `next.config.ts`).
+Các trang mua sắm nằm trong route group `(shop)/(cua-hang)`, dùng chung header và footer. Trang chủ, danh sách và trang
+sản phẩm do server dựng: server của web gọi thẳng gateway qua biến `API_GATEWAY_URL`. `src/proxy.ts` hỏi trước để sản phẩm
+không tồn tại trả mã 404 thật. Giỏ hàng của khách nằm trong `localStorage` (chỉ id, phân loại và số lượng; giá luôn lấy từ
+danh mục mới nhất); đăng nhập thì gộp vào giỏ của tài khoản và đồng bộ giữa các thiết bị.
+Link cũ dạng `/?view=...` được chuyển hướng sang trang mới (`redirects` trong `next.config.ts`).
 Giao diện quản lý RabbitMQ: http://localhost:15672 (mặc định `nextshop` / `nextshop`).
 
 Chạy toàn bộ trong container:
@@ -389,6 +395,7 @@ Service identity:
 | `POST /auth/password/forgot` | Gửi link đặt lại mật khẩu (hạn 30 phút, một lần dùng) tới email; trả 202 như nhau dù email có tài khoản hay không; mỗi email 1 lần/phút |
 | `POST /auth/password/reset` | Đặt mật khẩu mới bằng token trong link; thu hồi mọi phiên cũ, gỡ khóa đăng nhập sai, đăng nhập bằng phiên mới |
 | `PATCH /me` | Sửa tên, số điện thoại |
+| `POST /me/email`, `POST /auth/email/confirm` | Đổi email: gửi link tới email mới, chỉ đổi khi link được xác nhận |
 | `POST /me/password` | Đổi mật khẩu (cần mật khẩu hiện tại; sai tính vào khóa đăng nhập); đăng xuất thiết bị khác. Tài khoản Google chưa có mật khẩu trả 409 `PASSWORD_NOT_SET` |
 | `GET/POST /me/addresses`, `PUT/DELETE /me/addresses/:id`, `POST /me/addresses/:id/default` | Sổ địa chỉ |
 
@@ -407,7 +414,9 @@ Service core:
 
 | Endpoint | Mô tả |
 |---|---|
-| `GET /catalog/products` | Danh mục sản phẩm (kèm số còn bán được) |
+| `GET /catalog/products?ids\|category\|sellerId\|flash\|sort\|limit\|offset` | Danh mục sản phẩm (kèm số còn bán được), lọc và phân trang |
+| `GET /catalog/home`, `GET /catalog/products/by-slug/:slug` | Các khối trang chủ; một sản phẩm theo đường dẫn |
+| `GET/PATCH /me/cart`, `POST /me/cart/merge`, `GET /me/wishlist`, `PUT/DELETE /me/wishlist/:productId` | Giỏ hàng và sản phẩm yêu thích của tài khoản |
 | `POST /media/uploads` | Người bán/quản trị viên xin vé tải ảnh: `{ contentType, size }` → `{ uploadId, uploadUrl, headers, expiresAt }` |
 | `POST /media/uploads/:id/complete` | Kiểm tra ảnh vừa PUT, tạo bản hiển thị + thumbnail → `{ image: { url, thumbnailUrl, width, height } }` |
 | `GET /media/files/:id/display.webp`, `thumb.webp` | Ảnh đã xử lý (công khai) |
@@ -436,7 +445,7 @@ Service core:
 | `GET /finance/commission`, `PUT /admin/finance/commission` | Tỉ lệ phí sàn |
 | `GET /reviews/summary`, `GET/POST /catalog/products/:id/reviews` | Đánh giá (chỉ người đã nhận hàng, mỗi người một lần) |
 | `GET /admin/moderation`, `POST /admin/moderation/:id/approve`, `.../reject`, `GET /seller/moderation` | Hàng đợi kiểm duyệt nội dung |
-| `GET /support/conversation`, `POST /support/messages`, `/support/agent`, `/support/bot` | Chat hỗ trợ của người dùng (chỉ hội thoại của mình) — service chat |
+| `GET /support/conversation`, `POST /support/messages` | Chat hỗ trợ của người dùng (chỉ hội thoại của mình) — service chat |
 | `GET /support/stream` | Tín hiệu thời gian thực (SSE) khi hội thoại đổi: của mình, hoặc mọi hội thoại với quản trị viên |
 | `GET /admin/support/conversations`, `POST .../:userId/messages`, `POST .../:userId/read` | Quản trị viên trả lời chat hỗ trợ |
 | `GET /health` | Gateway: trạng thái identity, ordering và core (mỗi service còn có `/health` riêng) |
@@ -476,6 +485,7 @@ flash sale hay nhãn tài trợ. Phí sàn do quản trị viên đặt; mỗi �
 | `npm run lint` | ESLint |
 | `npm run typecheck` | Kiểm tra kiểu TypeScript |
 | `npm test` | Chạy test của mọi workspace (test của các service cần `npm run infra:up`) |
+| `npm run test:e2e` | Test bằng trình duyệt: mua hàng, thanh toán, trả hàng, các trang. Cần stack đang chạy đã nạp dữ liệu demo, và `npx playwright install --only-shell chromium` một lần. Test đặt đơn thật nên đừng chạy vào dữ liệu cần giữ; đổi địa chỉ bằng `E2E_BASE_URL` |
 | `npm run dlq -- <consumer> [replay [id] \| drop <id>]` | Xem / xử lý tin trong DLQ của một consumer |
 | `npm run infra:up` / `infra:down` | Bật / tắt hạ tầng Docker |
 | `npm run infra:reset` | Tắt hạ tầng và xóa dữ liệu (volume) |

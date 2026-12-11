@@ -326,6 +326,9 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         API_GATEWAY_URL: http://gateway:8080
+    environment:
+      # Server của web gọi thẳng gateway lúc chạy (trang sản phẩm, trang chủ); args ở trên cho rewrite /api/v1 lúc build.
+      API_GATEWAY_URL: http://gateway:8080
     env_file:
       - path: .env
         required: false

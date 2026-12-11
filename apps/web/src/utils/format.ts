@@ -5,3 +5,6 @@ export const formatVND = (amount: number): string => {
 };
 
 export const formatPrice = formatVND;
+
+/** Rút gọn chuỗi dài để hiển thị trong thông báo. */
+export const shorten = (text: string, max = 40) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text);

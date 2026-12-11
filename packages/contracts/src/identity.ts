@@ -30,11 +30,11 @@ export type LoginRequest = z.infer<typeof loginRequestSchema>;
 export const forgotPasswordRequestSchema = z.object({ email });
 export type ForgotPasswordRequest = z.infer<typeof forgotPasswordRequestSchema>;
 
-/** Token trong link đặt lại mật khẩu: 32 byte ngẫu nhiên, base64url. */
-export const PASSWORD_RESET_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+/** Token trong link gửi qua email (đặt lại mật khẩu, đổi email): 32 byte ngẫu nhiên, base64url. */
+export const LINK_TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
 export const resetPasswordRequestSchema = z.object({
-  token: z.string().regex(PASSWORD_RESET_TOKEN_PATTERN, 'Liên kết đặt lại mật khẩu không hợp lệ.'),
+  token: z.string().regex(LINK_TOKEN_PATTERN, 'Liên kết đặt lại mật khẩu không hợp lệ.'),
   password: newPassword,
 });
 export type ResetPasswordRequest = z.infer<typeof resetPasswordRequestSchema>;
@@ -48,6 +48,17 @@ export const changePasswordRequestSchema = z.object({
   path: ['newPassword'],
 });
 export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
+
+/** Đổi email đăng nhập: phải nhập đúng mật khẩu, rồi xác nhận bằng link gửi tới email mới. */
+export const changeEmailRequestSchema = z.object({
+  newEmail: email,
+  currentPassword: z.string().min(1, 'Vui lòng nhập mật khẩu hiện tại.').max(200),
+});
+export type ChangeEmailRequest = z.infer<typeof changeEmailRequestSchema>;
+
+export const confirmEmailRequestSchema = z.object({
+  token: z.string().regex(LINK_TOKEN_PATTERN, 'Liên kết xác nhận email không hợp lệ.'),
+});
 
 /** Người dùng như API trả về. Không bao giờ chứa mật khẩu hay hash. */
 export const userSchema = z.object({

@@ -12,7 +12,7 @@ import { requestFlashSale, upsertVoucher } from '../modules/promotions/repositor
 import { createShop } from '../modules/shops/repository.ts';
 import { recordPurchases } from '../modules/reviews/repository.ts';
 
-// Danh mục demo vẫn nằm trong web (giao diện dùng làm dữ liệu dự phòng); image Docker của core chép kèm thư mục này.
+// Danh mục demo nằm trong thư mục của web; image Docker của core chép kèm thư mục này.
 // Import động để typecheck của core không kéo theo mã của web.
 type DemoProduct = Record<string, unknown> & {
   id: string; title: string; price: number; sellerId?: string; shopName?: string;

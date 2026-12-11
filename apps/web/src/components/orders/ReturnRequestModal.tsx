@@ -1,110 +1,108 @@
 'use client';
 
 import React, { useState } from 'react';
-import { RotateCcw, X } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
+import { Modal } from '@/components/ui/Modal';
+import { QuantityStepper } from '@/components/ui/QuantityStepper';
 import { useAuth } from '@/context/AuthContext';
-import { RETURN_REASONS } from '@/utils/order-ops';
-import { formatVND } from '@/utils/format';
+import { notify } from '@/lib/notify';
 import type { BuyerOrder } from '@/types';
+import { formatVND } from '@/utils/format';
+import { RETURN_REASONS } from '@/utils/order-ops';
 
-export const ReturnRequestModal: React.FC<{ order: BuyerOrder; onClose: () => void; onSubmitted?: () => void }> = ({
-  order,
-  onClose,
-  onSubmitted,
-}) => {
-  const [quantities, setQuantities] = useState<Record<string, number>>(
-    () => Object.fromEntries(order.items.map(i => [i.product.id, i.quantity])),
-  );
+/** Gửi yêu cầu trả hàng: chọn từng sản phẩm (theo phân loại) và số lượng muốn trả. */
+export function ReturnRequestModal({ order, onClose }: { order: BuyerOrder; onClose: () => void }) {
+  const { requestReturn } = useAuth();
+  // Số lượng trả của từng dòng trong đơn (cùng thứ tự với order.items); 0 là không trả.
+  const [quantities, setQuantities] = useState(() => order.items.map(item => item.quantity));
   const [reason, setReason] = useState<string>(RETURN_REASONS[0]);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const { requestReturn } = useAuth();
 
-  const refund = order.items.reduce((sum, i) => sum + i.product.price * (quantities[i.product.id] ?? 0), 0);
+  const setQuantity = (index: number, value: number) => setQuantities(current => current.map((old, i) => (i === index ? value : old)));
+  const chosen = order.items.map((item, index) => ({ item, quantity: quantities[index] })).filter(line => line.quantity > 0);
+  const refund = chosen.reduce((sum, { item, quantity }) => sum + item.product.price * quantity, 0);
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
     if (submitting) return;
+    if (!chosen.length) return setError('Hãy chọn ít nhất một sản phẩm muốn trả.');
     setError('');
     setSubmitting(true);
     try {
       await requestReturn(order.id, {
-        items: Object.entries(quantities).map(([productId, quantity]) => ({ productId, quantity })),
+        items: chosen.map(({ item, quantity }) => ({
+          productId: item.product.id,
+          quantity,
+          ...(item.selectedVariant ? { variant: item.selectedVariant } : {}),
+        })),
         reason,
         ...(note.trim() ? { note: note.trim() } : {}),
       });
-      onSubmitted?.();
+      notify.success('Đã gửi yêu cầu trả hàng. Shop sẽ duyệt trong mục đơn hàng.');
       onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không gửi được yêu cầu.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Không gửi được yêu cầu.');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 bg-black/60 backdrop-blur-xs">
-      <form onSubmit={submit} className="bg-white rounded-3xl shadow-2xl max-w-lg w-full border border-slate-200 overflow-hidden text-xs flex flex-col max-h-[90vh]" role="dialog" aria-label="Yêu cầu trả hàng">
-        <div className="bg-[#273142] text-white p-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <RotateCcw className="w-4 h-4 text-amber-400" />
-            <h3 className="font-black text-sm">Yêu cầu trả hàng / hoàn tiền #{order.orderNumber}</h3>
-          </div>
-          <button type="button" onClick={onClose} className="w-8 h-8 rounded-xl hover:bg-white/10 text-slate-300 flex items-center justify-center cursor-pointer" aria-label="Đóng">
-            <X className="w-4 h-4" />
+    <Modal title={`Trả hàng: đơn ${order.orderNumber}`} icon={<RotateCcw className="w-4 h-4 text-amber-400" />} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <fieldset className="space-y-2">
+          <legend className="font-bold text-slate-900 mb-2">Sản phẩm muốn trả</legend>
+          <ul className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
+            {order.items.map((item, index) => (
+              <li key={`${item.product.id}|${item.selectedVariant ?? ''}`} className="flex items-center gap-3 p-2.5">
+                <label className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={quantities[index] > 0}
+                    onChange={event => setQuantity(index, event.target.checked ? item.quantity : 0)}
+                    className="w-4 h-4 accent-amber-500"
+                  />
+                  <span className="min-w-0">
+                    <span className="block font-semibold text-slate-900 truncate">{item.product.title}</span>
+                    <span className="block text-[11px] text-slate-500">
+                      {item.selectedVariant && `${item.selectedVariant} · `}Đã mua x{item.quantity} · {formatVND(item.product.price)} / sản phẩm
+                    </span>
+                  </span>
+                </label>
+                {quantities[index] > 0 && item.quantity > 1 && (
+                  <QuantityStepper label={`Số lượng trả ${item.product.title}`} value={quantities[index]} max={item.quantity} onChange={value => setQuantity(index, value)} />
+                )}
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+
+        <label className="block">
+          <span className="block font-bold text-slate-900 mb-1.5">Lý do trả hàng</span>
+          <select value={reason} onChange={event => setReason(event.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white">
+            {RETURN_REASONS.map(text => <option key={text} value={text}>{text}</option>)}
+          </select>
+        </label>
+        <label className="block">
+          <span className="block font-bold text-slate-900 mb-1.5">Mô tả thêm (không bắt buộc)</span>
+          <textarea value={note} onChange={event => setNote(event.target.value)} rows={3} maxLength={500} placeholder="Ví dụ: hộp bị móp, thiếu dây nguồn..." className="w-full px-3 py-2 border border-slate-300 rounded-xl" />
+        </label>
+
+        <p className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex justify-between font-bold">
+          <span className="text-slate-700">Số tiền dự kiến hoàn</span>
+          <span className="text-rose-700 text-sm">{formatVND(refund)}</span>
+        </p>
+        {error && <p className="text-rose-700 font-semibold" role="alert">{error}</p>}
+
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="px-4 py-2 border border-slate-300 rounded-xl font-bold cursor-pointer hover:bg-slate-50">Đóng</button>
+          <button type="submit" disabled={submitting} className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl font-bold cursor-pointer disabled:opacity-60">
+            {submitting ? 'Đang gửi...' : 'Gửi yêu cầu'}
           </button>
         </div>
-
-        <div className="p-4 space-y-4 overflow-y-auto">
-          <div>
-            <div className="font-bold text-slate-900 mb-2">Chọn sản phẩm và số lượng muốn trả</div>
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
-              {order.items.map(item => (
-                <label key={item.product.id} className="flex items-center gap-3 p-2.5">
-                  <div className="flex-1 min-w-0">
-                    <div className="font-semibold text-slate-900 truncate">{item.product.title}</div>
-                    <div className="text-[10px] text-slate-500">Đã mua x{item.quantity} &bull; {formatVND(item.product.price)} / món</div>
-                  </div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={item.quantity}
-                    value={quantities[item.product.id] ?? 0}
-                    onChange={e => setQuantities(q => ({ ...q, [item.product.id]: Math.max(0, Math.min(item.quantity, Math.floor(Number(e.target.value) || 0))) }))}
-                    className="w-16 px-2 py-1 border border-slate-300 rounded-lg text-center font-bold"
-                    aria-label={`Số lượng trả ${item.product.title}`}
-                  />
-                </label>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="font-bold text-slate-900 mb-1.5">Lý do trả hàng</div>
-            <select value={reason} onChange={e => setReason(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-xl bg-white">
-              {RETURN_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
-            </select>
-          </div>
-
-          <div>
-            <div className="font-bold text-slate-900 mb-1.5">Mô tả thêm (không bắt buộc)</div>
-            <textarea value={note} onChange={e => setNote(e.target.value)} rows={3} maxLength={500} className="w-full px-3 py-2 border border-slate-300 rounded-xl" placeholder="Ví dụ: hộp bị móp, thiếu dây nguồn..." />
-          </div>
-
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex justify-between font-bold">
-            <span className="text-slate-700">Số tiền dự kiến hoàn</span>
-            <span className="text-rose-700 text-sm">{formatVND(refund)}</span>
-          </div>
-
-          {error && <div className="text-rose-700 font-semibold" role="alert">{error}</div>}
-        </div>
-
-        <div className="p-4 border-t border-slate-200 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="px-4 py-2 border border-slate-300 rounded-xl font-bold cursor-pointer hover:bg-slate-50">Huỷ</button>
-          <button type="submit" disabled={submitting} className="px-4 py-2 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-xl font-bold cursor-pointer disabled:opacity-60">{submitting ? 'Đang gửi...' : 'Gửi yêu cầu'}</button>
-        </div>
       </form>
-    </div>
+    </Modal>
   );
-};
+}

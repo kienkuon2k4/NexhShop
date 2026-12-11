@@ -1,21 +1,14 @@
 'use client';
 
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { Eye, EyeOff, Lock, RefreshCw, ShieldCheck, AlertCircle } from 'lucide-react';
-import { PASSWORD_MIN_LENGTH, PASSWORD_RESET_TOKEN_PATTERN } from '@nextshop/contracts';
+import { LINK_TOKEN_PATTERN, PASSWORD_MIN_LENGTH } from '@nextshop/contracts';
 import { CoreApiError, coreApi } from '@/lib/core-api';
-
-// Token nằm sau dấu # nên không bao giờ gửi lên máy chủ trong request tải trang hay header Referer.
-function subscribe(onChange: () => void) {
-  window.addEventListener('hashchange', onChange);
-  return () => window.removeEventListener('hashchange', onChange);
-}
-const readToken = () => new URLSearchParams(window.location.hash.slice(1)).get('token') ?? '';
-const serverToken = () => null;
+import { useHashToken } from '@/lib/use-location-hash';
 
 export function ResetPasswordForm() {
-  const token = useSyncExternalStore(subscribe, readToken, serverToken);
+  const token = useHashToken();
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [show, setShow] = useState(false);
@@ -26,7 +19,7 @@ export function ResetPasswordForm() {
 
   if (token === null) return <div className="h-40 rounded-2xl bg-slate-100 animate-pulse" />;
 
-  if (invalidLink || !PASSWORD_RESET_TOKEN_PATTERN.test(token)) {
+  if (invalidLink || !LINK_TOKEN_PATTERN.test(token)) {
     return (
       <div className="space-y-4 text-center py-2">
         <div className="w-12 h-12 mx-auto rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center">

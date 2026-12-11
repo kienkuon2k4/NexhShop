@@ -5,12 +5,15 @@ import type { AddressDto, CheckoutDto, CheckoutRequest, OrderDto, ShopApplicatio
 import { User, ShopRegistrationRequest, ShippingAddress, BuyerOrder } from '@/types';
 
 import { CoreApiError, coreApi, formatDate, toAddressInput, toUiAddress, toUiOrder, toUiUser } from '@/lib/core-api';
+import { notify } from '@/lib/notify';
 
 // Mọi tài khoản (kể cả đăng nhập Google + OTP) đều là tài khoản core, phiên là cookie httpOnly của core.
 
 interface AuthContextType {
   currentUser: User | null;
   isAuthLoaded: boolean;
+  /** Id người đang đăng nhập; null: khách; undefined: chưa biết (đang khôi phục phiên, hoặc không hỏi được server). */
+  sessionUserId: string | null | undefined;
   /** Ném CoreApiError (message hiển thị được) khi sai thông tin hoặc lỗi mạng. */
   login: (email: string, password: string, remember?: boolean) => Promise<User>;
   register: (email: string, password: string, name?: string) => Promise<User>;
@@ -29,7 +32,11 @@ interface AuthContextType {
   setDefaultAddress: (id: string) => Promise<void>;
   // Đơn mua hàng của người đang đăng nhập (core API). Các hàm ném CoreApiError khi server từ chối.
   buyerOrders: BuyerOrder[];
-  updateUserProfile: (data: { name?: string; phone?: string; email?: string }) => Promise<void>;
+  /** Đã tải danh sách đơn mua ít nhất một lần. */
+  buyerOrdersLoaded: boolean;
+  /** Nạp lại tài khoản từ server (vd. vừa xác nhận email mới). */
+  reloadUser: () => Promise<void>;
+  updateUserProfile: (data: { name?: string; phone?: string }) => Promise<void>;
   /**
    * Đặt hàng; giỏ nhiều shop trả về nhiều đơn. Trả về mảng rỗng nếu kho chưa xác nhận kịp (đơn vẫn đang xử lý,
    * sẽ hiện trong Đơn mua khi xong). Kho từ chối (hết hàng, giá đổi...) thì ném CoreApiError.
@@ -39,7 +46,7 @@ interface AuthContextType {
   payCheckout: (checkoutId: string) => Promise<BuyerOrder[]>;
   cancelOrder: (orderId: string) => Promise<void>;
   requestReturn: (orderId: string, input: {
-    items: { productId: string; quantity: number }[];
+    items: { productId: string; variant?: string; quantity: number }[];
     reason: string;
     note?: string;
   }) => Promise<void>;
@@ -90,21 +97,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Quản lý Sổ địa chỉ người mua
   const [addresses, setAddresses] = useState<ShippingAddress[]>([]);
 
-  // Khôi phục phiên từ cookie của core (đăng nhập mật khẩu hoặc Google đều như nhau).
+  // Khôi phục phiên từ cookie của core (đăng nhập mật khẩu hoặc Google đều như nhau). Không hỏi được server (mất mạng,
+  // server đang khởi động lại) thì chưa kết luận là khách: thử lại sau vài giây.
+  const [isSessionKnown, setIsSessionKnown] = useState(false);
   useEffect(() => {
     let mounted = true;
-    (async () => {
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const restore = async () => {
       let user: User | null = null;
+      let known = true;
       try {
         user = await loadUiUser((await coreApi<{ user: UserDto }>('/auth/me')).user);
-      } catch {
-        // Không có phiên: khách chưa đăng nhập.
+      } catch (error) {
+        known = error instanceof CoreApiError && error.status === 401;
       }
-      if (mounted && user && !authChanged.current) setCurrentUser(user);
-      if (mounted) setIsAuthLoaded(true);
-    })();
-    return () => { mounted = false; };
+      if (!mounted) return;
+      if (user && !authChanged.current) setCurrentUser(user);
+      setIsAuthLoaded(true);
+      if (known) setIsSessionKnown(true);
+      else retry = setTimeout(restore, 5_000);
+    };
+    void restore();
+    return () => {
+      mounted = false;
+      clearTimeout(retry);
+    };
   }, []);
+  const sessionUserId = currentUser ? currentUser.id : isSessionKnown ? null : undefined;
 
   // Tải sổ địa chỉ theo người đang đăng nhập.
   const addressOwner = currentUser?.id ?? null;
@@ -175,7 +194,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Đơn mua của người đang đăng nhập; làm mới định kỳ để thấy shop cập nhật trạng thái.
   const [orderState, setOrderState] = useState<{ owner: string | null; orders: BuyerOrder[] }>({ owner: null, orders: [] });
   const orderOwner = currentUser?.id ?? null;
-  const buyerOrders = orderOwner && orderState.owner === orderOwner ? orderState.orders : [];
+  const buyerOrdersLoaded = !!orderOwner && orderState.owner === orderOwner;
+  const buyerOrders = buyerOrdersLoaded ? orderState.orders : [];
 
   useEffect(() => {
     if (!orderOwner) return;
@@ -303,15 +323,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await coreApi('/auth/logout', { method: 'POST' });
     } catch {
-      window.alert('Không thể đăng xuất. Vui lòng thử lại.');
+      notify.error('Không thể đăng xuất. Vui lòng thử lại.');
       return;
     }
     authChanged.current = true;
+    setIsSessionKnown(true);
     setCurrentUser(null);
-    try {
-    } catch {
-      // Ignored
-    }
   };
 
   const submitShopRegistration = async (data: ShopRegistrationRequest) => {
@@ -332,12 +349,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     await loadShopApplications('/admin/shop-applications');
   };
 
-  // Cập nhật thông tin hồ sơ cá nhân. Đổi email cần xác minh nên chưa hỗ trợ.
-  const updateUserProfile = async (data: { name?: string; phone?: string; email?: string }) => {
+  const reloadUser = async () => {
+    const { user } = await coreApi<{ user: UserDto }>('/auth/me');
+    setCurrentUser(await loadUiUser(user));
+  };
+
+  // Cập nhật tên và số điện thoại. Đổi email đi qua link xác nhận (xem ChangeEmailForm).
+  const updateUserProfile = async (data: { name?: string; phone?: string }) => {
     if (!currentUser) throw new CoreApiError(401, 'UNAUTHORIZED', 'Bạn cần đăng nhập.');
-    if (data.email !== undefined && data.email !== currentUser.email) {
-      throw new CoreApiError(400, 'EMAIL_CHANGE_UNSUPPORTED', 'Chưa hỗ trợ đổi email. Các thay đổi khác chưa được lưu.');
-    }
     const { user } = await coreApi<{ user: UserDto }>('/me', {
       method: 'PATCH', body: { name: data.name, phone: data.phone || null },
     });
@@ -348,6 +367,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <AuthContext.Provider value={{
       currentUser,
       isAuthLoaded,
+      sessionUserId,
       login,
       register,
       logout,
@@ -361,6 +381,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       deleteShippingAddress,
       setDefaultAddress,
       buyerOrders,
+      buyerOrdersLoaded,
+      reloadUser,
       updateUserProfile,
       placeOrder,
       payCheckout,

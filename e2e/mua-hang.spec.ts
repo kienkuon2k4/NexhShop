@@ -1,0 +1,104 @@
+import { ACCOUNTS, FRYER, addFryer, checkout, expect, fillLogin, signIn, test } from './helpers';
+
+test('khách: tìm hàng → chọn phân loại → giỏ → đăng nhập → đặt COD → hủy đơn', async ({ page }) => {
+  await page.goto('/');
+  const search = page.getByRole('textbox', { name: 'Tìm kiếm sản phẩm' });
+  await search.fill('noi chien philips');
+  await search.press('Enter');
+  await expect(page).toHaveURL(/\?q=/);
+  await page.getByRole('main').getByRole('link', { name: /Nồi Chiên Không Dầu Điện Tử Philips/ }).first().click();
+  await expect(page).toHaveURL(new RegExp(FRYER.path));
+
+  // Chưa chọn phân loại thì chưa cho mua.
+  await page.getByRole('button', { name: 'Thêm vào giỏ hàng' }).click();
+  await expect(page.getByText(/Hãy chọn phân loại trước khi mua/)).toBeVisible();
+  await page.getByRole('button', { name: FRYER.variant }).click();
+  await page.getByRole('button', { name: 'Thêm vào giỏ hàng' }).click();
+  await expect(page.getByRole('link', { name: 'Giỏ hàng, 1 sản phẩm' })).toBeVisible();
+
+  // Giỏ của khách còn nguyên sau khi tải lại trang.
+  await page.goto('/gio-hang');
+  await page.reload();
+  const line = page.getByTestId('cart-line');
+  await expect(line).toHaveCount(1);
+  await expect(line.getByRole('combobox')).toHaveValue(FRYER.variant);
+  const total = await page.getByTestId('cart-total').innerText();
+
+  await page.getByRole('button', { name: 'Đăng nhập để đặt hàng' }).click();
+  await fillLogin(page, ACCOUNTS.customer, 'sai-mat-khau');
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible();
+  await fillLogin(page, ACCOUNTS.customer);
+  await expect(page.getByRole('dialog', { name: 'Đăng nhập' })).toBeHidden();
+  await expect(page.getByTestId('cart-total')).toHaveText(total);
+
+  const orderNumber = await checkout(page, 'COD');
+  await expect(page.getByRole('heading', { name: 'Đặt hàng thành công' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Giỏ hàng, 0 sản phẩm' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Xem đơn mua' }).click();
+  const card = page.getByTestId('order-card').filter({ hasText: orderNumber });
+  await expect(card).toContainText(FRYER.variant);
+  await card.getByRole('button', { name: 'Hủy đơn' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Hủy đơn' }).click();
+  await expect(card).toContainText('Đã hủy');
+});
+
+test('thanh toán VietQR: hiện mã QR, tiền về thì đơn tự cập nhật', async ({ page }) => {
+  await signIn(page, 'customer');
+  await addFryer(page);
+  await checkout(page, 'VietQR');
+  await expect(page.getByRole('heading', { name: 'Đã đặt hàng, chờ thanh toán' })).toBeVisible();
+  await expect(page.getByRole('img', { name: 'Mã QR chuyển khoản VietQR' })).toBeVisible();
+  await page.getByRole('button', { name: /giả lập/i }).click();
+  await expect(page.getByText('✓ Đã thanh toán')).toBeVisible();
+});
+
+test('thanh toán thẻ giả lập', async ({ page }) => {
+  await signIn(page, 'customer');
+  await addFryer(page);
+  await checkout(page, 'thẻ');
+  await page.getByRole('button', { name: 'Thanh toán bằng thẻ (giả lập)' }).click();
+  await expect(page.getByText('✓ Đã thanh toán')).toBeVisible();
+});
+
+test('giỏ hàng và yêu thích theo tài khoản sang trình duyệt khác', async ({ page, browser }) => {
+  await signIn(page, 'customer');
+  await addFryer(page);
+  const heart = page.getByRole('button', { name: /vào yêu thích|khỏi yêu thích/ }).first();
+  if (await heart.getAttribute('aria-pressed') === 'false') await heart.click();
+  await expect(heart).toHaveAttribute('aria-pressed', 'true');
+  // Giỏ đồng bộ lên tài khoản sau một nhịp ngắn.
+  await expect.poll(async () => (await (await page.request.get('/api/v1/me/cart')).text()).includes('shopee-philips-hd9280')).toBe(true);
+
+  const other = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const otherPage = await other.newPage();
+  await otherPage.request.post('/api/v1/auth/login', { data: { email: ACCOUNTS.customer, password: '123456' } });
+  await otherPage.goto('/gio-hang');
+  await expect(otherPage.getByTestId('cart-line')).toHaveCount(1);
+  await otherPage.goto('/tai-khoan?tab=wishlist');
+  await expect(otherPage.getByRole('main').getByText(/Nồi Chiên Không Dầu Điện Tử Philips/).first()).toBeVisible();
+  await other.close();
+});
+
+test('người bán xử lý đơn đến khi giao xong, người mua trả hàng', async ({ page, browser }) => {
+  await signIn(page, 'customer');
+  await addFryer(page);
+  const orderNumber = await checkout(page, 'COD');
+
+  const sellerContext = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const seller = await sellerContext.newPage();
+  await signIn(seller, 'seller');
+  await seller.goto('/kenh-nguoi-ban?tab=orders');
+  const row = seller.getByTestId('seller-order').filter({ hasText: orderNumber });
+  for (const step of ['Xác nhận & đóng gói', 'Bàn giao vận chuyển', 'Khách đã nhận hàng']) await row.getByRole('button', { name: step }).click();
+  await expect(row).toContainText('Đã giao');
+
+  await page.goto('/tai-khoan');
+  const card = page.getByTestId('order-card').filter({ hasText: orderNumber });
+  await card.getByRole('button', { name: /Trả hàng/ }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('textarea').fill('Sản phẩm không đúng mô tả.');
+  await dialog.getByRole('button', { name: /Gửi yêu cầu/ }).click();
+  await expect(card).toContainText('Chờ shop duyệt trả hàng');
+  await sellerContext.close();
+});

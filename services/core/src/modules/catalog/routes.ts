@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
-  adjustStockRequestSchema, lowStockThresholdRequestSchema, productInputSchema, productModerationContent,
+  adjustStockRequestSchema, catalogQuerySchema, lowStockThresholdRequestSchema, productInputSchema, productModerationContent,
 } from '@nextshop/contracts';
 import type { Db } from '../../data/db.ts';
 import { notFound } from '../../http/errors.ts';
@@ -18,7 +18,17 @@ const PRODUCT_BODY_LIMIT = 1024 * 1024;
 
 /** `aiReview`: có kiểm duyệt AI chạy nền (khóa OpenAI) cho nội dung người bán đăng. */
 export async function catalogRoutes(app: FastifyInstance, { db, aiReview }: { db: Db; aiReview: boolean }) {
-  app.get('/catalog/products', async () => ({ products: await repo.listProducts(db) }));
+  app.get('/catalog/products', async request => repo.findProducts(db, catalogQuerySchema.parse(request.query)));
+
+  app.get('/catalog/home', async () => repo.homeSections(db));
+
+  // Trang sản phẩm; HEAD để web biết sản phẩm còn bán không trước khi trả trang (mã 404 thật).
+  app.get('/catalog/products/by-slug/:slug', async request => {
+    const { slug } = z.object({ slug: z.string().min(1).max(300) }).parse(request.params);
+    const product = await repo.findProductBySlug(db, slug);
+    if (!product) throw notFound('sản phẩm');
+    return { product };
+  });
 
   const manage = { preHandler: requireRole('SELLER', 'ADMIN') };
 

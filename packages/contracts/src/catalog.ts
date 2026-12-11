@@ -8,6 +8,30 @@ const stock = z.number().int().min(0, 'Tồn kho không được âm.').max(1_00
 const imageUrl = z.string().trim().max(2000)
   .refine(url => /^(https?:\/\/|\/)/i.test(url), 'Ảnh phải là đường dẫn (tải ảnh lên bằng nút "Tải ảnh từ máy tính").');
 
+/** Phân loại của sản phẩm (size, màu, phiên bản...). Mỗi phân loại một giá; tồn kho tính chung cho cả sản phẩm. */
+export const productVariantsSchema = z.object({
+  /** Tên nhóm phân loại: "Size", "Màu sắc"... */
+  name: z.string().trim().min(1, 'Hãy đặt tên nhóm phân loại (vd. Size, Màu sắc).').max(50),
+  options: z.array(z.object({
+    label: z.string().trim().min(1, 'Tên phân loại không được để trống.').max(100),
+    price: money,
+  })).min(1, 'Cần ít nhất một phân loại.').max(50, 'Tối đa 50 phân loại cho một sản phẩm.')
+    .refine(options => new Set(options.map(option => option.label.toLowerCase())).size === options.length,
+      'Tên các phân loại không được trùng nhau.'),
+});
+export type ProductVariants = z.infer<typeof productVariantsSchema>;
+
+/** Đọc phân loại từ dữ liệu sản phẩm đã lưu; null nếu sản phẩm không có phân loại (hoặc dữ liệu cũ không hợp lệ). */
+export function readVariants(value: unknown): ProductVariants | null {
+  const parsed = productVariantsSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+/** Giá niêm yết của sản phẩm: có phân loại thì là giá thấp nhất ("từ ..."). */
+export function listedPrice(product: { price: number; variants?: ProductVariants | null }) {
+  return product.variants ? Math.min(...product.variants.options.map(option => option.price)) : product.price;
+}
+
 /**
  * Sản phẩm người bán (hoặc quản trị viên khi duyệt) gửi lên.
  * Chỉ kiểm tra các trường server dùng; các trường hiển thị khác (ảnh, mô tả, thông số...) được giữ nguyên.
@@ -25,6 +49,8 @@ export const productInputSchema = z.looseObject({
   sellerId: z.string().min(1).max(100).optional(),
   image: imageUrl.optional(),
   gallery: z.array(imageUrl).max(12, 'Tối đa 12 ảnh cho một sản phẩm.').optional(),
+  /** Có phân loại thì giá sản phẩm là giá thấp nhất trong các phân loại (server tự tính). */
+  variants: productVariantsSchema.optional(),
 });
 export type ProductInput = z.input<typeof productInputSchema>;
 
@@ -49,6 +75,45 @@ export type ProductDto = Record<string, unknown> & {
   stockQuantity: number;
   inStock: boolean;
   lowStockThreshold: number;
+  variants?: ProductVariants;
+  /** Điểm trung bình và số đánh giá thật của người mua (0 khi chưa có). */
+  rating: number;
+  reviewsCount: number;
+  /** Số đã bán thật: hàng đã bàn giao vận chuyển. */
+  soldCount: number;
+  /** Gian hàng chính hãng (do sàn xác nhận, người bán không tự đặt được). */
+  isMall: boolean;
+};
+
+// ---------- Danh mục (lọc, sắp xếp, phân trang ở server) ----------
+
+export const catalogSortSchema = z.enum(['featured', 'newest', 'best_selling', 'price_asc', 'price_desc', 'rating']);
+export type CatalogSort = z.infer<typeof catalogSortSchema>;
+
+/** Query của GET /catalog/products. Không kèm `limit` thì trả mọi sản phẩm khớp bộ lọc. */
+export const catalogQuerySchema = z.object({
+  /** Chỉ lấy các sản phẩm này (cách nhau bằng dấu phẩy), trả về theo đúng thứ tự đã nêu. */
+  ids: z.string().max(10_500)
+    .transform(value => [...new Set(value.split(',').map(id => id.trim()).filter(Boolean))])
+    .pipe(z.array(z.string().max(100)).max(100, 'Tối đa 100 sản phẩm mỗi lần.')).optional(),
+  category: productCategorySchema.optional(),
+  sellerId: z.string().trim().min(1).max(200).optional(),
+  /** Chỉ sản phẩm đang chạy flash sale. */
+  flash: z.enum(['1', 'true']).transform(() => true).optional(),
+  sort: catalogSortSchema.default('newest'),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+});
+export type CatalogQuery = z.infer<typeof catalogQuerySchema>;
+
+/** Một trang danh mục; `total` là tổng số sản phẩm khớp bộ lọc. */
+export type CatalogPageDto = { products: ProductDto[]; total: number };
+
+/** Các khối của trang chủ. */
+export type CatalogHomeDto = {
+  featured: ProductDto[];
+  flashSales: ProductDto[];
+  categories: Array<{ category: z.infer<typeof productCategorySchema>; total: number; products: ProductDto[] }>;
 };
 
 export const adjustStockRequestSchema = z.object({

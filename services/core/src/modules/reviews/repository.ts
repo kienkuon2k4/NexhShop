@@ -3,7 +3,7 @@ import type { z } from 'zod';
 import type {
   ModerationEntryDto, PendingModerationResponse, ReviewDto, ReviewSummaryDto, UserDto, createReviewRequestSchema,
 } from '@nextshop/contracts';
-import type { Db, Queryable } from '../../data/db.ts';
+import { withTransaction, type Db, type Queryable } from '../../data/db.ts';
 import { AppError, notFound } from '../../http/errors.ts';
 import * as catalog from '../catalog/repository.ts';
 import type { ContentChecker } from '../moderation/checker.ts';
@@ -53,13 +53,17 @@ export async function listSummaries(db: Queryable): Promise<ReviewSummaryDto[]> 
 
 type ReviewPayload = Omit<ReviewDto, 'id' | 'createdAt'>;
 
-async function insertReview(db: Queryable, payload: ReviewPayload) {
+async function insertReview(db: Db, payload: ReviewPayload) {
   try {
-    const { rows: [row] } = await db.query<ReviewRow>(`
-      INSERT INTO reviews.reviews (id, product_id, user_id, user_name, rating, comment)
-      VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-    [`rev-${randomUUID()}`, payload.productId, payload.userId, payload.userName, payload.rating, payload.comment]);
-    return toReview(row);
+    return await withTransaction(db, async client => {
+      const { rows: [row] } = await client.query<ReviewRow>(`
+        INSERT INTO reviews.reviews (id, product_id, user_id, user_name, rating, comment)
+        VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [`rev-${randomUUID()}`, payload.productId, payload.userId, payload.userName, payload.rating, payload.comment]);
+      // Điểm đánh giá nằm trong index tìm kiếm.
+      await catalog.productsChanged(client, [payload.productId]);
+      return toReview(row);
+    });
   } catch (error) {
     if ((error as { code?: string }).code === '23505') {
       throw new AppError(409, 'ALREADY_REVIEWED', 'Bạn đã đánh giá sản phẩm này.');
@@ -69,7 +73,7 @@ async function insertReview(db: Queryable, payload: ReviewPayload) {
 }
 
 /** Đăng đánh giá đã được quản trị viên duyệt. */
-export const publishApproved = (db: Queryable, entry: ModerationEntryDto) => insertReview(db, entry.payload as ReviewPayload);
+export const publishApproved = (db: Db, entry: ModerationEntryDto) => insertReview(db, entry.payload as ReviewPayload);
 
 type ReviewInput = z.output<typeof createReviewRequestSchema>;
 

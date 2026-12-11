@@ -29,6 +29,8 @@ const nextConfig: NextConfig = {
       { source: "/", has: [view("admin")], destination: "/quan-tri", permanent: false },
     ];
   },
+  // Ảnh sản phẩm lấy thẳng từ nơi lưu ảnh theo đúng cỡ cần hiển thị (xem src/lib/image-loader.ts).
+  images: { loader: "custom", loaderFile: "./src/lib/image-loader.ts" },
   // Build ra .next/standalone để đóng gói Docker. Trong monorepo phải trỏ tracing về thư mục gốc repo.
   output: "standalone",
   outputFileTracingRoot: path.join(__dirname, "../.."),

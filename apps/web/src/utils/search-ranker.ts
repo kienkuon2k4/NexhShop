@@ -83,7 +83,6 @@ export function rankProducts(products: Product[], query: string): RankedProduct[
     const brandNorm = normalizeVietnamese(product.brand || '');
 
     const catNameNorm = normalizeVietnamese(product.categoryName || '');
-    const slugNorm = normalizeVietnamese(product.slug || '');
     const bulletsNorm = (product.bulletPoints || []).map(b => normalizeVietnamese(b)).join(' ');
     const descNorm = normalizeVietnamese(product.fullDescription || '');
 

@@ -37,6 +37,8 @@ export async function findCredentialsByEmail(db: Queryable, email: string) {
   return rows[0] ?? null;
 }
 
+export const emailTaken = () => new AppError(409, 'EMAIL_TAKEN', 'Email này đã được đăng ký.');
+
 export async function createUser(db: Db, input: {
   id?: string;
   email: string;
@@ -55,12 +57,28 @@ export async function createUser(db: Db, input: {
         `INSERT INTO identity.user_emails (email, user_id, is_primary) VALUES ($1, $2, true)`, [input.email, id]);
     });
   } catch (error) {
-    if ((error as { code?: string }).code === '23505') {
-      throw new AppError(409, 'EMAIL_TAKEN', 'Email này đã được đăng ký.');
-    }
+    if ((error as { code?: string }).code === '23505') throw emailTaken();
     throw error;
   }
   return (await findUserById(db, id))!;
+}
+
+/**
+ * Đổi email chính từ `from` sang `to`; email cũ bị gỡ khỏi tài khoản nên không đăng nhập hay đặt lại mật khẩu được nữa.
+ * Trả về false nếu `from` không còn là email chính (đã đổi sang email khác từ trước).
+ */
+export async function changePrimaryEmail(db: Db, { userId, from, to }: { userId: string; from: string; to: string }) {
+  return withTransaction(db, async client => {
+    const removed = await client.query(
+      `DELETE FROM identity.user_emails WHERE user_id = $1 AND email = $2 AND is_primary`, [userId, from]);
+    if (!removed.rowCount) return false;
+    // Email mới có thể đã là email phụ của chính tài khoản này; là của tài khoản khác thì từ chối.
+    const added = await client.query(`
+      INSERT INTO identity.user_emails (email, user_id, is_primary) VALUES ($2, $1, true)
+      ON CONFLICT (email) DO UPDATE SET is_primary = true WHERE user_emails.user_id = excluded.user_id`, [userId, to]);
+    if (!added.rowCount) throw emailTaken();
+    return true;
+  });
 }
 
 export async function updateProfile(db: Queryable, id: string, patch: { name?: string; phone?: string | null }) {
@@ -194,12 +212,12 @@ export async function deleteAddress(db: Db, userId: string, id: string) {
   return listAddresses(db, userId);
 }
 
-/** Đặt mật khẩu mới (đã băm). Tài khoản tạo qua Google chưa có mật khẩu cũng đặt được, từ đó đăng nhập được bằng email. */
 export async function findPasswordHash(db: Queryable, userId: string): Promise<string | null> {
   const { rows } = await db.query<{ password_hash: string }>(`SELECT password_hash FROM identity.users WHERE id = $1`, [userId]);
   return rows[0]?.password_hash ?? null;
 }
 
+/** Đặt mật khẩu mới (đã băm). Tài khoản tạo qua Google chưa có mật khẩu cũng đặt được, từ đó đăng nhập được bằng email. */
 export async function setPasswordHash(db: Queryable, userId: string, passwordHash: string) {
   const result = await db.query(`UPDATE identity.users SET password_hash = $2, updated_at = now() WHERE id = $1`, [userId, passwordHash]);
   return (result.rowCount ?? 0) > 0;

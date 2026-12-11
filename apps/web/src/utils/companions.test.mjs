@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 const { suggestCompanions } = await import('./companions.ts');
 
 const p = (id, extra = {}) => ({
-  id, slug: id, title: id, category: 'giadung', price: 100, rating: 4, reviewsCount: 0, inStock: true, sellerId: 's1', ...extra,
+  id, slug: id, title: id, category: 'giadung', price: 100, rating: 4, reviewsCount: 0, soldCount: 0, inStock: true, sellerId: 's1', ...extra,
 });
 
 test('không gợi ý chính nó và hàng đã hết', () => {
@@ -28,7 +28,7 @@ test('ưu tiên cùng shop + cùng ngành, rồi cùng shop, rồi cùng ngành;
 
 test('trong cùng nhóm: bán chạy, điểm, số đánh giá; thứ tự ổn định', () => {
   const main = p('main');
-  const catalog = [main, p('b', { rating: 4.5 }), p('a', { rating: 4.5 }), p('nhieu-dg', { rating: 4.5, reviewsCount: 9 }), p('hot', { isBestSeller: true, rating: 3 })];
+  const catalog = [main, p('b', { rating: 4.5 }), p('a', { rating: 4.5 }), p('nhieu-dg', { rating: 4.5, reviewsCount: 9 }), p('hot', { soldCount: 50, rating: 3 })];
   assert.deepEqual(suggestCompanions(main, catalog, 4).map(x => x.id), ['hot', 'nhieu-dg', 'a', 'b']);
 });
 

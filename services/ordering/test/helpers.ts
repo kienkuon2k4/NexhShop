@@ -53,8 +53,10 @@ export class FakeAddressBook implements AddressBook {
 }
 
 /** Danh mục giả mà kho giả dùng để tính giá. */
-export const PRODUCTS: Record<string, { sellerId: string; shopName: string; title: string; price: number }> = {
-  'p-a': { sellerId: 'shop-a', shopName: 'Shop A', title: 'Nồi chiên', price: 100_000 },
+export const PRODUCTS: Record<string, {
+  sellerId: string; shopName: string; title: string; price: number; variantPrices?: Record<string, number>;
+}> = {
+  'p-a': { sellerId: 'shop-a', shopName: 'Shop A', title: 'Nồi chiên', price: 100_000, variantPrices: { Lớn: 150_000 } },
   'p-b': { sellerId: 'shop-b', shopName: 'Shop B', title: 'Áo thun', price: 300_000 },
 };
 
@@ -91,7 +93,10 @@ export async function createTestContext(options: { config?: Partial<Config> } = 
   /** Kho giả: trả lời yêu cầu giữ hàng bằng giá trong PRODUCTS (không voucher), hoặc từ chối. */
   const stockReply = async (request: CheckoutRequestedPayload, reject?: { code: string; message: string }) => {
     if (reject) return deliver(STOCK_REJECTED, { checkoutId: request.checkoutId, ...reject });
-    const lines = request.items.map(item => ({ item, ...PRODUCTS[item.productId], unitPrice: PRODUCTS[item.productId].price }));
+    const lines = request.items.map(item => {
+      const product = PRODUCTS[item.productId];
+      return { item, ...product, unitPrice: product.variantPrices?.[item.variant ?? ''] ?? product.price };
+    });
     const pricing = priceCheckout(lines.map(line => ({ sellerId: line.sellerId, unitPrice: line.unitPrice, quantity: line.item.quantity })));
     return deliver(STOCK_RESERVED, {
       checkoutId: request.checkoutId,

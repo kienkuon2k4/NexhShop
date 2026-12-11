@@ -271,6 +271,40 @@ describe('xử lý đơn và đổi trả', () => {
     assert.equal(order.events.at(-1)!.note, 'Nồi chiên +1');
   });
 
+  test('trả hàng theo phân loại: hoàn đúng giá phân loại đã mua, kho nhập lại theo sản phẩm', async () => {
+    const [order] = (await placeOrder([
+      { productId: 'p-a', quantity: 2, variant: 'Nhỏ' }, { productId: 'p-a', quantity: 1, variant: 'Lớn' },
+    ])).orders;
+    assert.deepEqual(order.items.map(item => [item.variant, item.unitPrice, item.quantity]), [['Nhỏ', 100_000, 2], ['Lớn', 150_000, 1]]);
+    for (const status of ['PACKING', 'SHIPPED', 'DELIVERED']) await setStatus(shopA, order.id, status);
+    const [, delivered] = await ctx.takeEvents();
+    assert.deepEqual(delivered.payload.productIds, ['p-a']);
+
+    const ask = (items: object[]) => call(buyer, 'POST', `/me/orders/${order.id}/returns`, { items, reason: 'Không vừa' });
+    // Không nêu phân loại, phân loại lạ, chọn trùng, hoặc quá số đã mua của phân loại đó đều bị từ chối.
+    assert.equal((await ask([{ productId: 'p-a', quantity: 1 }])).statusCode, 400);
+    assert.equal((await ask([{ productId: 'p-a', variant: 'Vừa', quantity: 1 }])).statusCode, 400);
+    assert.equal((await ask([{ productId: 'p-a', variant: 'Lớn', quantity: 2 }])).statusCode, 400);
+    assert.equal((await ask([
+      { productId: 'p-a', variant: 'Nhỏ', quantity: 1 }, { productId: 'p-a', variant: 'Nhỏ', quantity: 1 },
+    ])).statusCode, 400);
+
+    const created = await ask([{ productId: 'p-a', variant: 'Nhỏ', quantity: 1 }, { productId: 'p-a', variant: 'Lớn', quantity: 1 }]);
+    assert.equal(created.statusCode, 201, created.body);
+    const ret = (created.json().order as OrderDto).returns[0];
+    assert.equal(ret.refundAmount, 250_000);
+    assert.deepEqual(ret.items.map(item => [item.variant, item.unitPrice, item.quantity]), [['Lớn', 150_000, 1], ['Nhỏ', 100_000, 1]]);
+    assert.match((created.json().order as OrderDto).events.at(-1)!.note!, /Nồi chiên \(Lớn\) x1, Nồi chiên \(Nhỏ\) x1|Nồi chiên \(Nhỏ\) x1, Nồi chiên \(Lớn\) x1/);
+    await ctx.takeEvents();
+
+    assert.equal((await call(shopA, 'POST', `/seller/returns/${ret.id}/resolve`, { approve: true })).statusCode, 200);
+    const [event] = await ctx.takeEvents();
+    assert.deepEqual(event.payload, {
+      orderId: order.id, returnId: ret.id, items: [{ productId: 'p-a', title: 'Nồi chiên', quantity: 2 }],
+      refund: { sellerId: 'shop-a', amount: 250_000, commissionRate: 8 },
+    });
+  });
+
   test('mỗi người chỉ thấy đơn của mình; danh sách toàn sàn chỉ dành cho quản trị', async () => {
     await orderOf(1);
     assert.equal((await call(buyer, 'GET', '/me/orders')).json().orders.length, 1);

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { QrCode } from 'lucide-react';
 import type { CheckoutDto, PaymentDto } from '@nextshop/contracts';
 import { CoreApiError, coreApi } from '@/lib/core-api';
+import { notify } from '@/lib/notify';
 import { formatVND } from '@/utils/format';
 
 type Props = {
@@ -65,15 +66,20 @@ export default function VietQrPayment({ checkoutId, onPaid }: Props) {
         `/payments/sandbox/checkouts/${encodeURIComponent(checkoutId)}/pay`, { method: 'POST' });
       setPayment(latest);
     } catch (caught) {
-      alert(caught instanceof Error ? caught.message : 'Không giả lập được chuyển khoản.');
+      notify.error(caught, 'Không giả lập được chuyển khoản.');
     } finally {
       setSimulating(false);
     }
   };
 
-  const copy = (value: string, label: string) => {
-    void navigator.clipboard?.writeText(value);
-    alert(`Đã sao chép ${label}: ${value}`);
+  const copy = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      notify.success(`Đã sao chép ${label}.`, { key: 'copy' });
+    } catch {
+      // Trình duyệt không cho ghi clipboard (trang không chạy HTTPS...).
+      notify.info(`Không sao chép được, hãy chép tay ${label}: ${value}`, { key: 'copy' });
+    }
   };
 
   return (

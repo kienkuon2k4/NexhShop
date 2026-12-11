@@ -1,155 +1,101 @@
-'use client';
-
 import React from 'react';
+import Link from 'next/link';
+import { ArrowUp, Bolt, CreditCard, RotateCcw, ShieldCheck, Truck } from 'lucide-react';
+import { routes } from '@/components/marketplace/routes';
 import { NewsletterForm } from './NewsletterForm';
-import { 
-  Truck, 
-  ShieldCheck, 
-  RotateCcw, 
-  Lock, 
-  ArrowUp, 
-  Bolt, 
-  CheckCircle2 
-} from 'lucide-react';
 
-export const Footer: React.FC = () => {
-  const scrollToTop = () => {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+const HIGHLIGHTS = [
+  { icon: <Truck className="w-6 h-6 text-amber-400" />, box: 'bg-amber-500/10 border-amber-500/20', title: 'Giao hỏa tốc hoặc tiêu chuẩn', text: 'Chọn cách giao cho từng đơn khi thanh toán.' },
+  { icon: <ShieldCheck className="w-6 h-6 text-emerald-400" />, box: 'bg-emerald-500/10 border-emerald-500/20', title: 'Nội dung được kiểm duyệt', text: 'Sản phẩm và đánh giá qua kiểm duyệt của sàn.' },
+  { icon: <RotateCcw className="w-6 h-6 text-cyan-400" />, box: 'bg-cyan-500/10 border-cyan-500/20', title: 'Trả hàng, hoàn tiền', text: 'Gửi yêu cầu ngay trong đơn đã nhận.' },
+  { icon: <CreditCard className="w-6 h-6 text-rose-400" />, box: 'bg-rose-500/10 border-rose-500/20', title: 'Thanh toán linh hoạt', text: 'Khi nhận hàng, chuyển khoản VietQR hoặc thẻ.' },
+];
 
+const COLUMNS = [
+  {
+    title: 'Hỗ Trợ Khách Hàng',
+    links: [
+      { label: 'Trung tâm trợ giúp', href: routes.help() },
+      { label: 'Hướng dẫn đặt hàng & thanh toán', href: routes.help('dat-hang') },
+      { label: 'Giao hàng & phí vận chuyển', href: routes.help('giao-hang') },
+      { label: 'Trả hàng & hoàn tiền', href: routes.help('doi-tra') },
+      { label: 'Tra cứu đơn hàng', href: routes.buyer('orders') },
+    ],
+  },
+  {
+    title: 'Hợp Tác Bán Hàng',
+    links: [
+      { label: 'Hướng dẫn mở gian hàng', href: routes.help('ban-hang') },
+      { label: 'Kênh Người Bán', href: routes.seller() },
+      { label: 'Quy chế hoạt động sàn', href: routes.help('quy-che') },
+    ],
+  },
+];
+
+const PAYMENT_METHODS = ['COD', 'VietQR', 'Thẻ ngân hàng'];
+
+export function Footer() {
   return (
     <footer className="mt-auto bg-[#1a222e] text-slate-300 text-xs">
-      
-      {/* TẦNG 1: 4 CAM KẾT VÀNG (TRUST BAR) */}
       <div className="border-b border-slate-800 bg-[#222b3a] py-6 px-4 md:px-6">
         <div className="max-w-[1440px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center shrink-0">
-              <Truck className="w-6 h-6 text-amber-400" />
+          {HIGHLIGHTS.map(item => (
+            <div key={item.title} className="flex items-center gap-3.5">
+              <div className={`w-12 h-12 rounded-2xl border flex items-center justify-center shrink-0 ${item.box}`}>{item.icon}</div>
+              <div>
+                <h4 className="font-bold text-white text-sm">{item.title}</h4>
+                <p className="text-slate-400 text-[11px] mt-0.5">{item.text}</p>
+              </div>
             </div>
-            <div>
-              <h4 className="font-bold text-white text-sm">Giao Hàng Hỏa Tốc 2H</h4>
-              <p className="text-slate-400 text-[11px] mt-0.5">Nhận hàng trong 120 phút qua gói NextPass.</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-6 h-6 text-emerald-400" />
-            </div>
-            <div>
-              <h4 className="font-bold text-white text-sm">100% Hàng Chính Hãng</h4>
-              <p className="text-slate-400 text-[11px] mt-0.5">Bồi thường 200% nếu phát hiện hàng giả.</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center shrink-0">
-              <RotateCcw className="w-6 h-6 text-cyan-400" />
-            </div>
-            <div>
-              <h4 className="font-bold text-white text-sm">Đổi Mới Tận Nhà 30 Ngày</h4>
-              <p className="text-slate-400 text-[11px] mt-0.5">Lỗi NSX là đổi mới ngay, nhân viên qua tận nơi.</p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center shrink-0">
-              <Lock className="w-6 h-6 text-rose-400" />
-            </div>
-            <div>
-              <h4 className="font-bold text-white text-sm">Thanh Toán An Toàn & 0%</h4>
-              <p className="text-slate-400 text-[11px] mt-0.5">Mã hóa chuẩn SSL 256-bit, trả góp linh hoạt.</p>
-            </div>
-          </div>
+          ))}
         </div>
       </div>
 
-      {/* TẦNG 2: BACK TO TOP NÚT BẤM HIỆN ĐẠI */}
-      <button 
-        onClick={scrollToTop} 
-        className="w-full bg-[#273142] hover:bg-slate-700 text-center py-2.5 font-bold text-slate-200 transition border-b border-slate-700/60 flex items-center justify-center gap-1.5 cursor-pointer"
+      <a
+        href="#top"
+        className="w-full bg-[#273142] hover:bg-slate-700 text-center py-2.5 font-bold text-slate-200 transition border-b border-slate-700/60 flex items-center justify-center gap-1.5"
       >
         <ArrowUp className="w-4 h-4 text-amber-400" />
         <span>Quay lại đầu trang NextShop</span>
-      </button>
+      </a>
 
-      {/* TẦNG 3: NỘI DUNG LIÊN KẾT 4 CỘT & ĐĂNG KÝ BẢN TIN FLASH DEAL */}
       <div className="max-w-[1440px] mx-auto px-6 py-10 grid grid-cols-1 md:grid-cols-12 gap-8">
-        
-        {/* Cột 1: Về NextShop & Newsletter */}
         <div className="md:col-span-4 space-y-4">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-amber-400 to-orange-500 flex items-center justify-center text-slate-950 font-black text-sm">
-              <Bolt className="w-4 h-4 fill-slate-950" />
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-tr from-amber-400 to-orange-500 flex items-center justify-center">
+              <Bolt className="w-4 h-4 fill-slate-950 text-slate-950" />
             </div>
             <span className="text-xl font-black text-white">next<span className="text-amber-400">shop</span></span>
           </div>
-          <p className="text-slate-400 leading-relaxed text-xs">
-            Đại siêu thị mua sắm trực tuyến đa ngành hàng: Gia dụng thông minh, Thời trang xu hướng và Thiết bị điện tử chính hãng. Giao hàng hỏa tốc trong 2 giờ.
+          <p className="text-slate-400 leading-relaxed">
+            Sàn mua sắm trực tuyến nhiều gian hàng: gia dụng, thời trang, điện tử và phụ kiện.
           </p>
-
           <NewsletterForm />
         </div>
 
-        {/* Cột 2: Hỗ Trợ Khách Hàng */}
-        <div className="md:col-span-3 space-y-2.5">
-          <h4 className="font-bold text-white text-sm mb-3 border-l-2 border-amber-400 pl-2.5">Hỗ Trợ Khách Hàng</h4>
-          <p><a href="#" className="text-slate-400 hover:text-white transition">Trung tâm trợ giúp 24/7</a></p>
-          <p><a href="#" className="text-slate-400 hover:text-white transition">Hướng dẫn đặt hàng & thanh toán</a></p>
-          <p><a href="#" className="text-slate-400 hover:text-white transition">Chính sách giao hàng NextPass</a></p>
-          <p><a href="#" className="text-slate-400 hover:text-white transition">Quy trình đổi trả & bảo hành</a></p>
-          <p><a href="#" className="text-slate-400 hover:text-white transition">Tra cứu hành trình đơn hàng</a></p>
-          <div className="pt-2 text-slate-400">
-            <div>Hotline CSKH: <strong className="text-amber-400">1900 8888</strong> (8h - 21h)</div>
-          </div>
-        </div>
+        {COLUMNS.map(column => (
+          <nav key={column.title} aria-label={column.title} className="md:col-span-3 space-y-2.5">
+            <h4 className="font-bold text-white text-sm mb-3 border-l-2 border-amber-400 pl-2.5">{column.title}</h4>
+            {column.links.map(link => (
+              <p key={link.href}><Link href={link.href} className="text-slate-400 hover:text-white transition">{link.label}</Link></p>
+            ))}
+          </nav>
+        ))}
 
-        {/* Cột 3: Hợp Tác Bán Hàng */}
-        <div className="md:col-span-2 space-y-2.5">
-          <h4 className="font-bold text-white text-sm mb-3 border-l-2 border-amber-400 pl-2.5">Hợp Tác Bán Hàng</h4>
-          <p><a href="#" className="text-slate-400 hover:text-white transition">Kênh Người Bán (Seller)</a></p>
-          <p><a href="#" className="text-slate-400 hover:text-white transition">Kho vận NextFBA</a></p>
-          <p><a href="#" className="text-slate-400 hover:text-white transition">Tiếp thị liên kết (Affiliate)</a></p>
-          <p><a href="#" className="text-slate-400 hover:text-white transition">Quy chế hoạt động sàn</a></p>
-          <p><a href="#" className="text-slate-400 hover:text-white transition">Cơ hội nghề nghiệp</a></p>
-        </div>
-
-        {/* Cột 4: Phương Thức Thanh Toán & Chứng Nhận */}
-        <div className="md:col-span-3 space-y-4">
-          <div>
-            <h4 className="font-bold text-white text-sm mb-3 border-l-2 border-amber-400 pl-2.5">Phương Thức Thanh Toán</h4>
-            <div className="flex flex-wrap gap-2 text-xs">
-              <span className="px-2.5 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300 font-bold">VISA</span>
-              <span className="px-2.5 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300 font-bold">MasterCard</span>
-              <span className="px-2.5 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300 font-bold">MoMo</span>
-              <span className="px-2.5 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300 font-bold">VNPay</span>
-              <span className="px-2.5 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300 font-bold">COD</span>
-            </div>
-          </div>
-
-          <div>
-            <h4 className="font-bold text-white text-xs mb-2">Chứng Nhận An Toàn & Uy Tín</h4>
-            <div className="flex items-center gap-3">
-              <div className="px-3 py-1.5 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-emerald-400 font-bold text-[11px] flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Đã Thông Báo Bộ Công Thương</span>
-              </div>
-              <div className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-[11px] flex items-center gap-1">
-                <Lock className="w-3 h-3 text-amber-400" />
-                <span>SSL 256-bit</span>
-              </div>
-            </div>
+        <div className="md:col-span-2">
+          <h4 className="font-bold text-white text-sm mb-3 border-l-2 border-amber-400 pl-2.5">Thanh Toán</h4>
+          <div className="flex flex-wrap gap-2">
+            {PAYMENT_METHODS.map(method => (
+              <span key={method} className="px-2.5 py-1 rounded bg-slate-800 border border-slate-700 text-slate-300 font-bold">{method}</span>
+            ))}
           </div>
         </div>
       </div>
 
-      {/* TẦNG 4: BẢN QUYỀN */}
-      <div className="bg-[#121820] py-5 border-t border-slate-800/80 text-center text-slate-400 text-[11px] space-y-1">
-        <div>&copy; 2026 NextShop E-Commerce Platform. Đã đăng ký bản quyền.</div>
-        <div className="text-slate-400">Địa chỉ: Tòa nhà NextShop Tower, Khu Công Nghệ Cao, Hà Nội | Hotline: 1900 8888 | Email: hotro@nextshop.vn</div>
+      <div className="bg-[#121820] py-5 px-4 border-t border-slate-800/80 text-center text-slate-400 text-[11px]">
+        &copy; 2026 NextShop. Cần hỗ trợ? Nhắn tin cho NextCare ở góc phải màn hình hoặc xem{' '}
+        <Link href={routes.help()} className="underline hover:text-white">Trung tâm trợ giúp</Link>.
       </div>
     </footer>
   );
-};
+}

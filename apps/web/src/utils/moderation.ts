@@ -1,8 +1,19 @@
 import type { ModerationEntryDto, ReviewDto } from '@nextshop/contracts';
-import type { ModerationEntry } from '@/components/admin/ModerationPanel';
 import type { Product, ProductReview } from '@/types';
 
-export type SubmissionResult = 'published' | 'pending' | 'failed';
+export type ModerationEntry = {
+  id: string;
+  categories: string[];
+  submittedAt: string;
+  submittedByName?: string;
+  decidedAt?: string;
+  decidedBy?: string;
+  reason?: string;
+  status: 'pending' | 'approved' | 'rejected';
+} & (
+  { kind: 'product'; action: 'create' | 'edit'; product: Product; submittedBySellerId?: string } |
+  { kind: 'review'; productId: string; review: ProductReview }
+);
 
 const formatTime = (iso: string) => new Date(iso).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
 

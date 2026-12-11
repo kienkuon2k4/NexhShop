@@ -28,6 +28,11 @@ spec:
           image: {{ include "nextshop.image" (list $ "web") }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext: {{- toYaml .Values.common.securityContext | nindent 12 }}
+          env:
+            - { name: API_GATEWAY_URL, value: "http://gateway:8080" }
+            {{- if .Values.ingress.enabled }}
+            - { name: WEB_URL, value: {{ printf "%s://%s" (ternary "https" "http" .Values.ingress.tls.enabled) .Values.ingress.host | quote }} }
+            {{- end }}
           ports:
             - { name: http, containerPort: {{ .Values.web.port }} }
           readinessProbe:

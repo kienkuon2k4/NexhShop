@@ -123,8 +123,10 @@ async function loadOrders(q: Queryable, where: string, params: unknown[], limit 
     refund_amount: number; seller_note: string | null; requested_at: Date; resolved_at: Date | null;
   }>(`SELECT * FROM ordering.returns WHERE order_id = ANY($1) ORDER BY requested_at`, [ids]);
   const returnItems = await q.query<{
-    return_id: string; product_id: string; title: string; image: string | null; quantity: number; unit_price: number;
-  }>(`SELECT * FROM ordering.return_items WHERE return_id = ANY($1) ORDER BY product_id`, [returns.rows.map(r => r.id)]);
+    return_id: string; product_id: string; title: string; image: string | null; variant: string | null;
+    quantity: number; unit_price: number;
+  }>(`SELECT * FROM ordering.return_items WHERE return_id = ANY($1) ORDER BY product_id, variant`,
+    [returns.rows.map(r => r.id)]);
 
   const group = <T, K extends keyof T>(list: T[], key: K) => {
     const map = new Map<T[K], T[]>();
@@ -189,6 +191,7 @@ async function loadOrders(q: Queryable, where: string, params: unknown[], limit 
         productId: item.product_id,
         title: item.title,
         image: item.image,
+        variant: item.variant,
         quantity: item.quantity,
         unitPrice: Number(item.unit_price),
       })),
@@ -256,13 +259,22 @@ async function lockOrder(client: Queryable, id: string) {
   return rows[0] ?? null;
 }
 
-/** Tổng số lượng theo sản phẩm của một đơn (một sản phẩm có thể nằm ở nhiều dòng khác phân loại). */
-async function orderQuantities(client: Queryable, orderId: string) {
-  const { rows } = await client.query<{ product_id: string; title: string; image: string | null; quantity: number; unit_price: number }>(`
-    SELECT product_id, min(title) AS title, min(image) AS image, sum(quantity)::int AS quantity, min(unit_price) AS unit_price
-    FROM ordering.order_items WHERE order_id = $1 GROUP BY product_id ORDER BY product_id`, [orderId]);
+type PurchasedLine = {
+  product_id: string; variant: string | null; title: string; image: string | null; quantity: number; unit_price: number;
+};
+
+/** Hàng đã mua của một đơn, gộp theo sản phẩm và phân loại (cùng phân loại trong một đơn luôn cùng giá). */
+async function purchasedLines(client: Queryable, orderId: string) {
+  const { rows } = await client.query<PurchasedLine>(`
+    SELECT product_id, variant, min(title) AS title, min(image) AS image, sum(quantity)::int AS quantity,
+      min(unit_price) AS unit_price
+    FROM ordering.order_items WHERE order_id = $1 GROUP BY product_id, variant ORDER BY product_id, variant`, [orderId]);
   return rows;
 }
+
+const lineKey = (productId: string, variant: string | null | undefined) => JSON.stringify([productId, variant || null]);
+const lineTitle = (line: Pick<PurchasedLine, 'title' | 'variant'>) =>
+  (line.variant ? `${line.title} (${line.variant})` : line.title);
 
 const actorOf = (user: UserDto): OrderActor => (user.role === 'ADMIN' ? 'SYSTEM' : 'SELLER');
 
@@ -457,7 +469,7 @@ export async function changeStatus(db: Db, actor: UserDto, orderId: string, next
       await enqueueEvent(client, { producer: PRODUCER, type: ORDER_SHIPPED, payload: ref, correlationId: order.checkout_id });
     }
     if (next === 'DELIVERED') {
-      const productIds = (await orderQuantities(client, orderId)).map(line => line.product_id);
+      const productIds = [...new Set((await purchasedLines(client, orderId)).map(line => line.product_id))];
       await enqueueEvent(client, {
         producer: PRODUCER, type: ORDER_DELIVERED, correlationId: order.checkout_id,
         payload: {
@@ -539,16 +551,17 @@ export async function requestReturn(db: Db, buyer: UserDto, orderId: string, inp
       `SELECT 1 FROM ordering.returns WHERE order_id = $1 AND status <> 'REJECTED'`, [orderId]);
     if (active.rowCount) throw new AppError(409, 'RETURN_EXISTS', 'Đơn này đã có yêu cầu trả hàng.');
 
-    const purchased = new Map((await orderQuantities(client, orderId)).map(line => [line.product_id, line]));
+    const purchased = new Map((await purchasedLines(client, orderId)).map(line => [lineKey(line.product_id, line.variant), line]));
     const seen = new Set<string>();
-    const chosen = [];
+    const chosen: PurchasedLine[] = [];
     for (const pick of input.items) {
-      const line = purchased.get(pick.productId);
-      if (!line) throw new AppError(400, 'RETURN_INVALID', 'Sản phẩm không thuộc đơn hàng này.');
-      if (seen.has(pick.productId)) throw new AppError(400, 'RETURN_INVALID', 'Mỗi sản phẩm chỉ chọn một lần.');
-      seen.add(pick.productId);
+      const key = lineKey(pick.productId, pick.variant);
+      const line = purchased.get(key);
+      if (!line) throw new AppError(400, 'RETURN_INVALID', 'Sản phẩm (hoặc phân loại) không thuộc đơn hàng này.');
+      if (seen.has(key)) throw new AppError(400, 'RETURN_INVALID', 'Mỗi sản phẩm chỉ chọn một lần.');
+      seen.add(key);
       if (pick.quantity > line.quantity) {
-        throw new AppError(400, 'RETURN_INVALID', `Số lượng trả của "${line.title}" không hợp lệ.`);
+        throw new AppError(400, 'RETURN_INVALID', `Số lượng trả của "${lineTitle(line)}" không hợp lệ.`);
       }
       if (pick.quantity > 0) chosen.push({ ...line, quantity: pick.quantity });
     }
@@ -561,15 +574,16 @@ export async function requestReturn(db: Db, buyer: UserDto, orderId: string, inp
     [id, orderId, input.reason, input.note || null, chosen.reduce((sum, line) => sum + Number(line.unit_price) * line.quantity, 0)]);
     for (const line of chosen) {
       await client.query(`
-        INSERT INTO ordering.return_items (return_id, product_id, title, image, quantity, unit_price)
-        VALUES ($1, $2, $3, $4, $5, $6)`, [id, line.product_id, line.title, line.image, line.quantity, line.unit_price]);
+        INSERT INTO ordering.return_items (return_id, product_id, title, image, variant, quantity, unit_price)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [id, line.product_id, line.title, line.image, line.variant, line.quantity, line.unit_price]);
     }
     await addEvent(client, orderId, {
       type: 'RETURN_REQUESTED',
       label: 'Người mua gửi yêu cầu trả hàng',
       actor: 'BUYER',
       actorId: buyer.id,
-      note: `${input.reason} — ${chosen.map(line => `${line.title} x${line.quantity}`).join(', ')}`,
+      note: `${input.reason} — ${chosen.map(line => `${lineTitle(line)} x${line.quantity}`).join(', ')}`,
     });
   });
   return loadOrder(db, orderId);
@@ -599,9 +613,10 @@ export async function resolveReturn(db: Db, actor: UserDto, returnId: string, ap
     });
 
     if (approve) {
-      const { rows: items } = await client.query<{ product_id: string; title: string; quantity: number; unit_price: string }>(
-        `SELECT product_id, title, quantity, unit_price FROM ordering.return_items WHERE return_id = $1 ORDER BY product_id`,
-        [returnId]);
+      // Kho nhập lại theo sản phẩm (tồn kho chung cho mọi phân loại); tiền hoàn tính theo giá từng phân loại.
+      const { rows: items } = await client.query<{ product_id: string; title: string; quantity: number; amount: string }>(`
+        SELECT product_id, min(title) AS title, sum(quantity)::int AS quantity, sum(unit_price * quantity) AS amount
+        FROM ordering.return_items WHERE return_id = $1 GROUP BY product_id ORDER BY product_id`, [returnId]);
       await enqueueEvent(client, {
         producer: PRODUCER, type: ORDER_RETURN_APPROVED, correlationId: found.order_id,
         payload: {
@@ -609,7 +624,7 @@ export async function resolveReturn(db: Db, actor: UserDto, returnId: string, ap
           items: items.map(item => ({ productId: item.product_id, title: item.title, quantity: item.quantity })),
           refund: {
             sellerId: found.seller_id, commissionRate: Number(found.commission_rate),
-            amount: items.reduce((sum, item) => sum + Number(item.unit_price) * item.quantity, 0),
+            amount: items.reduce((sum, item) => sum + Number(item.amount), 0),
           },
         },
       });

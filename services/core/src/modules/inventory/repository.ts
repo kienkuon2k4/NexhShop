@@ -14,6 +14,8 @@ import {
   orderReturnApprovedPayloadSchema,
   orderShippedPayloadSchema,
   priceCheckout,
+  readVariants,
+  variantProblem,
   voucherIneligibility,
   type CheckoutRequestedPayload,
   type StockReservedPayload,
@@ -32,9 +34,10 @@ const PRODUCER = 'core';
 type Line = { productId: string; quantity: number };
 
 /**
- * Kiểm tra và giữ hàng cho một lần đặt hàng, trong transaction của nơi gọi: giá lấy từ danh mục (giá flash sale nếu
- * đang chạy), trừ voucher và suất flash sale, giữ hàng theo từng shop. Lỗi nghiệp vụ (hết hàng, giá đổi, voucher...)
- * ném AppError; nơi gọi hoàn tác phần đã làm.
+ * Kiểm tra và giữ hàng cho một lần đặt hàng, trong transaction của nơi gọi: giá lấy từ danh mục (theo phân loại đã
+ * chọn, giá flash sale nếu đang chạy), trừ voucher và suất flash sale, giữ hàng theo từng shop. Tồn kho và suất flash
+ * sale tính chung cho mọi phân loại của sản phẩm. Lỗi nghiệp vụ (hết hàng, giá đổi, voucher...) ném AppError; nơi gọi
+ * hoàn tác phần đã làm.
  */
 export async function reserveForCheckout(client: Queryable, request: CheckoutRequestedPayload)
   : Promise<StockReservedPayload> {
@@ -49,6 +52,13 @@ export async function reserveForCheckout(client: Queryable, request: CheckoutReq
     }
     if (product.seller_id === request.buyerId) {
       throw new AppError(400, 'OWN_PRODUCT', 'Bạn không thể mua sản phẩm của chính shop mình.', { productId: item.productId });
+    }
+    const problem = variantProblem({ variants: readVariants(product.data.variants) }, item.variant);
+    if (problem) {
+      throw new AppError(409, problem, problem === 'VARIANT_REQUIRED'
+        ? `Hãy chọn phân loại của "${product.title}" trước khi đặt hàng.`
+        : `Phân loại "${item.variant}" của "${product.title}" không còn bán. Vui lòng chọn lại.`,
+      { productId: item.productId, variant: item.variant ?? null });
     }
     demand.set(item.productId, (demand.get(item.productId) ?? 0) + item.quantity);
   }
@@ -76,7 +86,8 @@ export async function reserveForCheckout(client: Queryable, request: CheckoutReq
       quantity: item.quantity,
       unitPrice: effectiveUnitPrice({
         price: product.price, isFlashSale: product.flash_sale_price !== null, flashSalePrice: product.flash_sale_price,
-      }),
+        variants: readVariants(product.data.variants),
+      }, item.variant),
     };
   });
 

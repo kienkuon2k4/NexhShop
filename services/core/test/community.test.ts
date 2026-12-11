@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import { ORDER_DELIVERED, type UserRole } from '@nextshop/contracts';
+import { ORDER_DELIVERED, PRODUCT_CHANGED, type UserRole } from '@nextshop/contracts';
 import { createShop } from '../src/modules/shops/repository.ts';
 import { createTestContext, type Session, type TestContext } from './helpers.ts';
 
@@ -108,9 +108,13 @@ describe('đánh giá', () => {
     await deliver('p-ok');
     assert.equal((await call(buyer, 'POST', '/catalog/products/p-ok/reviews', { rating: 6, comment: 'ok ok ok' })).statusCode, 400);
 
+    await ctx.db.query(`DELETE FROM messaging.outbox`);
     const created = await call(buyer, 'POST', '/catalog/products/p-ok/reviews', { ...review, reviewerName: 'Anh Mua' });
     assert.equal(created.statusCode, 201);
     assert.equal(created.json().review.userName, 'Anh Mua');
+    // Điểm đánh giá nằm trong index tìm kiếm: có đánh giá mới thì báo service search.
+    const { rows } = await ctx.db.query<{ envelope: { type: string; payload: object } }>(`SELECT envelope FROM messaging.outbox`);
+    assert.deepEqual(rows.map(row => [row.envelope.type, row.envelope.payload]), [[PRODUCT_CHANGED, { productIds: ['p-ok'] }]]);
     assert.equal((await call(buyer, 'POST', '/catalog/products/p-ok/reviews', review)).json().error.code, 'ALREADY_REVIEWED');
     assert.equal((await call(otherBuyer, 'POST', '/catalog/products/p-ok/reviews', review)).json().error.code, 'NOT_PURCHASED');
 

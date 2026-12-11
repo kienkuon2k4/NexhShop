@@ -1,5 +1,6 @@
 import {
-  PRODUCT_REVIEW_REQUESTED, productModerationContent, productReviewRequestedPayloadSchema, type ContentCheck, type UserDto,
+  PRODUCT_REVIEW_REQUESTED, listedPrice, productModerationContent, productReviewRequestedPayloadSchema, readVariants,
+  type ContentCheck, type UserDto,
 } from '@nextshop/contracts';
 import type { EventHandler } from '@nextshop/platform/messaging';
 import type { Queryable } from '../../data/db.ts';
@@ -40,9 +41,10 @@ async function takeDown(client: Queryable, row: VersionRow, result: ContentCheck
     WHERE product_id = $1 AND version < $2 AND review IN ${GOOD} ORDER BY version DESC LIMIT 1`,
   [row.product_id, row.version]);
   if (previous) {
+    const price = listedPrice({ price: Number(previous.payload.price), variants: readVariants(previous.payload.variants) });
     await client.query(`
       UPDATE catalog.products SET title = $2, price = $3, data = $4, version = $5, updated_at = now() WHERE id = $1`,
-    [row.product_id, previous.payload.title, previous.payload.price, displayData(previous.payload), previous.version]);
+    [row.product_id, previous.payload.title, price, displayData(previous.payload), previous.version]);
   } else {
     await client.query(`UPDATE catalog.products SET hidden_at = now(), updated_at = now() WHERE id = $1`, [row.product_id]);
   }

@@ -8,18 +8,16 @@ import { seedConversation } from '../data/repository.ts';
 /** Hai hội thoại hỗ trợ mẫu (giống bản demo cũ); không ghi đè nếu tài khoản đã có hội thoại. */
 async function seedSupport(db: Db) {
   await seedConversation(db, 'usr-cust-01', [
-    { sender: 'bot', senderName: 'NextCare Bot', minutesAgo: 35,
-      text: 'Xin chào anh Mua! Tôi là Trợ lý CSKH tự động NextCare. Tôi có thể hỗ trợ gì cho anh hôm nay?' },
     { sender: 'user', senderName: 'Nguyễn Văn Mua', minutesAgo: 32,
       text: 'Cho mình hỏi đơn hàng Nồi chiên không dầu Philips của mình khi nào giao tới Cầu Giấy ạ?' },
     { sender: 'user', senderName: 'Nguyễn Văn Mua', minutesAgo: 30,
-      text: 'Mình cần gặp tổng đài viên tư vấn trực tiếp để đổi địa chỉ giao hàng gấp!' },
+      text: 'Mình cần đổi địa chỉ giao hàng gấp, nhờ quản trị viên hỗ trợ ạ!' },
   ], 1);
   await seedConversation(db, 'usr-seller-01', [
     { sender: 'user', senderName: 'Shop Gia Dụng Việt', minutesAgo: 80,
       text: 'Chào Ban Quản Trị Sàn, shop mình muốn đăng ký tham gia chương trình Flash Sale sắp tới thì cần những điều kiện gì ạ?' },
     { sender: 'agent', senderName: 'Quản Trị Viên Sàn', minutesAgo: 77,
-      text: 'Chào Shop Gia Dụng Việt! Điều kiện Flash Sale: giảm giá tối thiểu 15% và cam kết đủ số suất. Shop vào Marketing > Flash Sale để đăng ký, quản trị viên sẽ duyệt.' },
+      text: 'Chào Shop Gia Dụng Việt! Điều kiện Flash Sale: giảm giá tối thiểu 5% và cam kết đủ số suất. Shop vào Khuyến mãi > Flash sale để đăng ký, quản trị viên sẽ duyệt.' },
     { sender: 'user', senderName: 'Shop Gia Dụng Việt', minutesAgo: 75,
       text: 'Dạ cảm ơn Ban Quản Trị! Mình vừa thêm sản phẩm vào kho, nhờ Admin duyệt giùm nhé.' },
   ], 1);

@@ -7,7 +7,7 @@ export const supportMessageRequestSchema = z.object({
 
 export type SupportMessageDto = {
   id: string;
-  /** user: người mua/chủ shop; agent: quản trị viên; bot: thông báo hệ thống. */
+  /** user: người mua/chủ shop; agent: quản trị viên; bot: thông báo hệ thống (chỉ còn trong hội thoại cũ). */
   sender: 'user' | 'agent' | 'bot';
   senderName: string;
   text: string;
@@ -22,8 +22,6 @@ export type SupportConversationDto = {
   userName: string;
   userRole: UserRole;
   shopName: string | null;
-  /** Người dùng đang chờ quản trị viên (đã yêu cầu gặp người thật). */
-  isConnectingAgent: boolean;
   unreadCountForAdmin: number;
   updatedAt: string;
   messages: SupportMessageDto[];

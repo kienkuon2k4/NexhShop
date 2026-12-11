@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { allocate, effectiveUnitPrice, priceCheckout, voucherIneligibility, type VoucherDto } from './index.ts';
+import {
+  allocate, effectiveUnitPrice, listedPrice, priceCheckout, productInputSchema, readVariants, variantProblem,
+  voucherIneligibility, type VoucherDto,
+} from './index.ts';
 
 const voucher = (extra: Partial<VoucherDto>): VoucherDto => ({
   code: 'MA', title: 'Mã', sellerId: null, shopName: null, discountType: 'FIXED', discountValue: 50_000,
@@ -19,6 +22,47 @@ test('chia tiền theo tỉ lệ luôn đúng tổng', () => {
 test('giá flash sale chỉ dùng khi đang chạy', () => {
   assert.equal(effectiveUnitPrice({ price: 100, isFlashSale: true, flashSalePrice: 80 }), 80);
   assert.equal(effectiveUnitPrice({ price: 100, isFlashSale: false, flashSalePrice: 80 }), 100);
+});
+
+const variants = { name: 'Bản', options: [{ label: 'Thường', price: 1_890_000 }, { label: 'Kèm khay', price: 2_150_000 }] };
+
+test('giá theo phân loại; flash sale giảm cùng tỉ lệ cho mọi phân loại', () => {
+  const product = { price: 1_890_000, variants };
+  assert.equal(effectiveUnitPrice(product, 'Thường'), 1_890_000);
+  assert.equal(effectiveUnitPrice(product, 'Kèm khay'), 2_150_000);
+  // Chưa chọn hoặc phân loại lạ: giá sản phẩm (kho từ chối khi đặt, xem variantProblem).
+  assert.equal(effectiveUnitPrice(product), 1_890_000);
+  assert.equal(effectiveUnitPrice(product, 'Bản lạ'), 1_890_000);
+  const flash = { ...product, isFlashSale: true, flashSalePrice: 1_512_000 };
+  assert.equal(effectiveUnitPrice(flash, 'Thường'), 1_512_000);
+  assert.equal(effectiveUnitPrice(flash, 'Kèm khay'), 1_720_000);
+  assert.equal(listedPrice({ price: 5, variants: { name: 'x', options: [{ label: 'a', price: 9 }, { label: 'b', price: 7 }] } }), 7);
+  assert.equal(listedPrice({ price: 5 }), 5);
+});
+
+test('sản phẩm có phân loại thì bắt buộc chọn; phân loại không có thì từ chối', () => {
+  assert.equal(variantProblem({ variants }, 'Thường'), null);
+  assert.equal(variantProblem({ variants }), 'VARIANT_REQUIRED');
+  assert.equal(variantProblem({ variants }, ''), 'VARIANT_REQUIRED');
+  assert.equal(variantProblem({ variants }, 'Bản lạ'), 'VARIANT_UNAVAILABLE');
+  assert.equal(variantProblem({}, 'Thường'), 'VARIANT_UNAVAILABLE');
+  assert.equal(variantProblem({}), null);
+});
+
+test('phân loại của sản phẩm: cần tên nhóm, tên không trùng, giá hợp lệ', () => {
+  const input = { title: 'Áo thun', slug: 'ao-thun', category: 'thoitrang', price: 100_000 };
+  const valid = (value: unknown) => productInputSchema.safeParse({ ...input, variants: value }).success;
+  assert.ok(valid(undefined));
+  assert.ok(valid(variants));
+  assert.ok(!valid({ ...variants, name: ' ' }));
+  assert.ok(!valid({ ...variants, options: [] }));
+  assert.ok(!valid({ ...variants, options: [{ label: 'M', price: 1 }, { label: ' m ', price: 2 }] }));
+  assert.ok(!valid({ ...variants, options: [{ label: 'M', price: 0 }] }));
+  assert.ok(!valid({ ...variants, options: [{ label: 'M' }] }));
+  // Dữ liệu đã lưu không đúng dạng được coi là không có phân loại.
+  assert.deepEqual(readVariants(variants), variants);
+  assert.equal(readVariants({ name: 'Size' }), null);
+  assert.equal(readVariants(undefined), null);
 });
 
 test('mỗi shop một phí vận chuyển, voucher toàn sàn chia theo tiền hàng', () => {

@@ -1,18 +1,12 @@
 'use client';
 
-import React, { useState, useSyncExternalStore } from 'react';
+import React, { useState } from 'react';
 import Link from 'next/link';
 import { AlertCircle, CheckCircle2, MailCheck, MailX, RefreshCw } from 'lucide-react';
 import type { NewsletterStatusResponse } from '@nextshop/contracts';
 import { CoreApiError, coreApi } from '@/lib/core-api';
+import { useLocationHash } from '@/lib/use-location-hash';
 import { parseNewsletterHash } from '@/utils/newsletter-link';
-
-function subscribe(onChange: () => void) {
-  window.addEventListener('hashchange', onChange);
-  return () => window.removeEventListener('hashchange', onChange);
-}
-const readHash = () => window.location.hash;
-const serverHash = () => null;
 
 const copy = {
   confirm: {
@@ -35,7 +29,7 @@ const copy = {
 
 /** Người dùng bấm nút mới gửi (không tự gửi khi mở trang), để trình quét link trong hộp thư không xác nhận/hủy thay. */
 export function NewsletterAction() {
-  const hash = useSyncExternalStore(subscribe, readHash, serverHash);
+  const hash = useLocationHash();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 

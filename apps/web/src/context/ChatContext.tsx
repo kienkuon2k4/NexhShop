@@ -3,15 +3,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { SupportConversationDto } from '@nextshop/contracts';
 import { coreApi } from '@/lib/core-api';
+import { notify } from '@/lib/notify';
 import { useAuth } from './AuthContext';
 
 export interface ChatMessage {
   id: string;
+  /** user: người mua hoặc chủ shop; agent: quản trị viên; bot: thông báo của hệ thống. */
   sender: 'user' | 'bot' | 'agent';
   senderName: string;
   text: string;
   time: string;
-  quickActions?: { label: string; action: string }[];
 }
 
 export interface ChatConversation {
@@ -20,7 +21,6 @@ export interface ChatConversation {
   userName: string;
   userRole: 'CUSTOMER' | 'SELLER' | 'ADMIN';
   shopName?: string;
-  isConnectingAgent: boolean;
   unreadCountForAdmin: number;
   lastUpdated: string;
   messages: ChatMessage[];
@@ -29,17 +29,18 @@ export interface ChatConversation {
 interface ChatContextType {
   /** Mọi hội thoại (chỉ quản trị viên). */
   conversations: ChatConversation[];
-  /** Hội thoại của người dùng hiện tại (khung hỗ trợ). */
-  activeConversation: ChatConversation;
-  sendMessageFromUser: (text: string) => void;
-  sendMessageFromAdmin: (conversationId: string, text: string) => void;
-  requestLiveAgent: () => void;
-  switchChatModeToBot: () => void;
-  markConversationAsReadByAdmin: (conversationId: string) => void;
+  /** Tin nhắn giữa người đang đăng nhập và quản trị viên. */
+  myMessages: ChatMessage[];
+  /** Gửi tin cho quản trị viên; false: không gửi được (đã báo lỗi). */
+  sendMessage: (text: string) => Promise<boolean>;
+  /** Quản trị viên trả lời một hội thoại; false: không gửi được (đã báo lỗi). */
+  replyAsAdmin: (conversationId: string, text: string) => Promise<boolean>;
+  markReadByAdmin: (conversationId: string) => Promise<void>;
 }
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
 
+const NO_MESSAGES: ChatMessage[] = [];
 /** Hỏi lại định kỳ chỉ khi luồng thời gian thực không kết nối được. */
 const FALLBACK_POLL_MS = 10_000;
 
@@ -53,7 +54,6 @@ function toUiConversation(dto: SupportConversationDto): ChatConversation {
     userName: dto.userName,
     userRole: dto.userRole,
     shopName: dto.shopName ?? undefined,
-    isConnectingAgent: dto.isConnectingAgent,
     unreadCountForAdmin: dto.unreadCountForAdmin,
     lastUpdated: timeOf(dto.updatedAt),
     messages: dto.messages.map(message => ({
@@ -63,31 +63,6 @@ function toUiConversation(dto: SupportConversationDto): ChatConversation {
       text: message.text,
       time: timeOf(message.at),
     })),
-  };
-}
-
-// Lời chào của bot luôn đứng đầu khung chat; không lưu trên server.
-function welcomeMessage(name: string | null): ChatMessage {
-  if (!name) {
-    return {
-      id: 'welcome-guest',
-      sender: 'bot',
-      senderName: 'NextCare Bot',
-      text: 'Xin chào bạn! 👋\nVui lòng đăng nhập tài khoản để xem lịch sử trò chuyện và nhắn tin trực tiếp với Quản trị viên sàn.',
-      time: 'Vừa xong',
-    };
-  }
-  return {
-    id: 'welcome',
-    sender: 'bot',
-    senderName: 'NextCare Bot',
-    text: `Xin chào ${name}! 👋\nTôi là Trợ lý CSKH tự động NextCare 24/7. Bạn có thể tra cứu nhanh thông tin hoặc bấm "Gặp Quản Trị Viên" để được hỗ trợ trực tiếp.`,
-    time: 'Vừa xong',
-    quickActions: [
-      { label: '📦 Kiểm tra đơn hàng', action: 'Kiểm tra tình trạng đơn hàng' },
-      { label: '🛡️ Chính sách đổi trả', action: 'Chính sách đổi trả 15 ngày' },
-      { label: '🏪 Hướng dẫn mở shop', action: 'Hướng dẫn đăng ký mở Shop' },
-    ],
   };
 }
 
@@ -117,7 +92,7 @@ const countMessages = (list: ChatConversation[]) => list.reduce((sum, c) => sum 
 
 /**
  * Hội thoại hỗ trợ lưu ở service chat: người dùng chỉ đọc/ghi hội thoại của mình (theo phiên đăng nhập),
- * quản trị viên đọc và trả lời mọi hội thoại (service chat). Tin mới đến thời gian thực qua SSE.
+ * quản trị viên đọc và trả lời mọi hội thoại. Tin mới đến thời gian thực qua SSE.
  */
 export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
@@ -198,70 +173,38 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const mine = state.userId === userId ? state.mine : null;
   const conversations = state.userId === userId && isAdmin ? state.all : [];
 
-  const welcome = welcomeMessage(currentUser ? currentUser.name : null);
-  const activeConversation: ChatConversation = {
-    id: userId ?? 'guest',
-    userEmail: currentUser?.email ?? '',
-    userName: currentUser?.name ?? 'Khách Vãng Lai',
-    userRole: currentUser?.role ?? 'CUSTOMER',
-    shopName: currentUser?.shopInfo?.shopName,
-    isConnectingAgent: mine?.isConnectingAgent ?? false,
-    unreadCountForAdmin: mine?.unreadCountForAdmin ?? 0,
-    lastUpdated: mine?.lastUpdated ?? 'Vừa xong',
-    messages: [welcome, ...(mine?.messages ?? [])],
-  };
-
-  const run = async (path: string, body?: unknown) => {
-    if (!userId) return;
+  /** Chạy một thao tác gửi tin; báo lỗi và trả về false nếu không được. */
+  const send = async (action: () => Promise<unknown>) => {
     try {
-      const { conversation } = await coreApi<{ conversation: SupportConversationDto | null }>(path, { method: 'POST', body });
-      apply(userId, conversation ? toUiConversation(conversation) : null);
+      await action();
+      return true;
     } catch (error) {
-      alert(error instanceof Error ? error.message : 'Không gửi được tin nhắn. Vui lòng thử lại.');
+      notify.error(error, 'Không gửi được tin nhắn. Vui lòng thử lại.');
+      return false;
     }
   };
 
-  const sendMessageFromUser = (text: string) => {
-    if (!text.trim()) return;
-    void run('/support/messages', { text: text.trim() });
-  };
+  const sendMessage = (text: string) => send(async () => {
+    const { conversation } = await coreApi<{ conversation: SupportConversationDto }>('/support/messages', { method: 'POST', body: { text } });
+    if (userId) apply(userId, toUiConversation(conversation));
+  });
 
-  const requestLiveAgent = () => { void run('/support/agent'); };
-  const switchChatModeToBot = () => { void run('/support/bot'); };
+  const replyAsAdmin = (conversationId: string, text: string) => send(async () => {
+    await coreApi(`/admin/support/conversations/${encodeURIComponent(conversationId)}/messages`, { method: 'POST', body: { text } });
+    await load().catch(() => {});
+  });
 
-  const sendMessageFromAdmin = async (conversationId: string, text: string) => {
-    if (!text.trim() || !userId) return;
-    try {
-      await coreApi(`/admin/support/conversations/${encodeURIComponent(conversationId)}/messages`, {
-        method: 'POST', body: { text: text.trim() },
-      });
-      await load();
-    } catch (error) {
-      alert(error instanceof Error ? error.message : 'Không gửi được tin nhắn. Vui lòng thử lại.');
-    }
-  };
-
-  const markConversationAsReadByAdmin = async (conversationId: string) => {
-    const target = conversations.find(c => c.id === conversationId);
-    if (!target || target.unreadCountForAdmin === 0) return;
+  const markReadByAdmin = useCallback(async (conversationId: string) => {
     try {
       await coreApi(`/admin/support/conversations/${encodeURIComponent(conversationId)}/read`, { method: 'POST' });
       await load();
     } catch (error) {
       console.warn('Không đánh dấu đã đọc được:', error);
     }
-  };
+  }, [load]);
 
   return (
-    <ChatContext.Provider value={{
-      conversations,
-      activeConversation,
-      sendMessageFromUser,
-      sendMessageFromAdmin,
-      requestLiveAgent,
-      switchChatModeToBot,
-      markConversationAsReadByAdmin,
-    }}>
+    <ChatContext.Provider value={{ conversations, myMessages: mine?.messages ?? NO_MESSAGES, sendMessage, replyAsAdmin, markReadByAdmin }}>
       {children}
     </ChatContext.Provider>
   );

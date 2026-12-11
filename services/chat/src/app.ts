@@ -48,10 +48,6 @@ export async function buildApp({ config, db, directory, listener, keySet, heartb
     return { conversation: await repo.sendUserMessage(db, directory, requireUser(request), text) };
   });
 
-  app.post('/support/agent', async request => ({ conversation: await repo.requestAgent(db, directory, requireUser(request)) }));
-
-  app.post('/support/bot', async request => ({ conversation: await repo.switchToBot(db, directory, requireUser(request)) }));
-
   app.get('/support/stream', async (request, reply) => {
     const user = requireUser(request);
     const stream = openStream(request, reply);

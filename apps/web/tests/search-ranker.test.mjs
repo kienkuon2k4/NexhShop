@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { rankProducts, searchRankedProducts } from '../src/utils/search-ranker.ts';
+import { searchRankedProducts } from '../src/utils/search-ranker.ts';
 
 const SAMPLE_PRODUCTS = [
   {

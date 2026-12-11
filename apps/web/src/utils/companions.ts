@@ -15,7 +15,7 @@ export function suggestCompanions(product: Product, catalog: Product[], limit = 
     .filter(candidate => tier(candidate) < 3)
     .sort((a, b) =>
       tier(a) - tier(b)
-      || Number(!!b.isBestSeller) - Number(!!a.isBestSeller)
+      || b.soldCount - a.soldCount
       || b.rating - a.rating
       || b.reviewsCount - a.reviewsCount
       || a.id.localeCompare(b.id))

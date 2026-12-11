@@ -1,4 +1,6 @@
-export const BUYER_TABS = ['orders', 'addresses', 'profile', 'settings'] as const;
+import type { ListingState } from '@/utils/catalog-filter';
+
+export const BUYER_TABS = ['orders', 'wishlist', 'addresses', 'profile', 'settings'] as const;
 export const SELLER_TABS = ['overview', 'products', 'add', 'orders', 'marketing'] as const;
 export const SELLER_SUBTABS = ['boost', 'flashsale', 'vouchers'] as const;
 export const ADMIN_TABS = ['pending', 'active_shops', 'analytics', 'live_chat', 'moderation', 'flash_sales', 'payments'] as const;
@@ -20,15 +22,31 @@ const withQuery = (path: string, query: Record<string, string | undefined>) => {
   return search ? `${path}?${search}` : path;
 };
 
+/** Các trang trợ giúp (nội dung ở app/(shop)/(cua-hang)/tro-giup). */
+export const HELP_TOPICS = ['dat-hang', 'giao-hang', 'doi-tra', 'ban-hang', 'quy-che'] as const;
+export type HelpTopic = typeof HELP_TOPICS[number];
+
+/** Tham số URL của bước thanh toán trên trang giỏ hàng. */
+export const CHECKOUT_STEP = { key: 'buoc', value: 'thanh-toan' } as const;
+
 /** Đường dẫn các trang mua sắm. */
 export const routes = {
-  home: ({ cat, q }: { cat?: string; q?: string } = {}) =>
-    withQuery('/', { q: q?.trim() || undefined, cat: cat !== 'all' ? cat : undefined }),
+  /** Trang chủ, hoặc danh sách sản phẩm đã lọc/tìm kiếm; bỏ trống là giá trị mặc định. */
+  home: ({ q, category, sort, page }: Partial<ListingState> = {}) => withQuery('/', {
+    q: q?.trim() || undefined,
+    cat: category !== 'all' ? category : undefined,
+    sort: sort !== 'featured' && sort !== 'relevance' ? sort : undefined,
+    page: page && page > 1 ? String(page) : undefined,
+  }),
   product: (slug: string) => `/san-pham/${encodeURIComponent(slug)}`,
   cart: '/gio-hang',
+  checkout: `/gio-hang?${CHECKOUT_STEP.key}=${CHECKOUT_STEP.value}`,
+  /** Kết quả của một lần đặt hàng (kèm mã thanh toán nếu là đơn trả trước). */
+  placedOrders: (checkoutId: string) => `/dat-hang/${encodeURIComponent(checkoutId)}`,
   buyer: (tab?: BuyerTab) => withQuery('/tai-khoan', { tab }),
-  seller: '/kenh-nguoi-ban',
-  admin: '/quan-tri',
+  seller: (tab?: SellerTab) => withQuery('/kenh-nguoi-ban', { tab }),
+  admin: (tab?: AdminTab) => withQuery('/quan-tri', { tab }),
+  help: (topic?: HelpTopic) => (topic ? `/tro-giup/${topic}` : '/tro-giup'),
 };
 
 /**

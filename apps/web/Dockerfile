@@ -26,7 +26,10 @@ COPY apps/web apps/web
 RUN npm run build -w @nextshop/web
 
 FROM node:22-alpine AS runner
+# Server của web gọi thẳng gateway lúc dựng trang; chạy ở nơi khác thì đặt lại API_GATEWAY_URL.
+ARG API_GATEWAY_URL=http://gateway:8080
 ENV NODE_ENV=production \
+    API_GATEWAY_URL=$API_GATEWAY_URL \
     NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000 \
     HOSTNAME=0.0.0.0
