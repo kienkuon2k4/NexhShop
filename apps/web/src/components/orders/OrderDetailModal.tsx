@@ -52,6 +52,13 @@ export function OrderDetailModal({ order, forSeller = false, footer, onClose }: 
           {!!order.voucherDiscount && <Row label={`Mã ${order.voucherCode ?? 'giảm giá'}`} value={`-${formatVND(order.voucherDiscount)}`} className="text-emerald-700" />}
           <Row label="Cách thanh toán" value={PAYMENT_LABEL[order.paymentMethod]} />
           {order.paidAt && <Row label="Đã thanh toán" value={formatEventTime(order.paidAt)} className="text-emerald-700" />}
+          {order.refund && (
+            <Row
+              label={order.refund.refundedAt ? `Đã hoàn tiền ${formatEventTime(order.refund.refundedAt)}` : 'Chờ hoàn tiền'}
+              value={formatVND(order.refund.amount)}
+              className={order.refund.refundedAt ? 'text-emerald-700' : 'text-amber-800'}
+            />
+          )}
           <Row label={forSeller ? 'Người mua trả' : 'Tổng thanh toán'} value={formatVND(order.finalPrice)} className="text-sm font-black text-rose-700 border-t border-slate-200 pt-2" />
           {forSeller && order.status !== 'CANCELLED' && order.commissionFee !== undefined && (
             <>

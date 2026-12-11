@@ -5,6 +5,7 @@ import {
   DELIVERY_ESTIMATES,
   ORDER_CANCELLED,
   ORDER_DELIVERED,
+  ORDER_REFUND_REQUIRED,
   ORDER_RETURN_APPROVED,
   ORDER_SHIPPED,
   ORDER_STATUS_CHANGED,
@@ -21,6 +22,8 @@ import {
   type OrderEventDto,
   type OrderEventType,
   type OrderItemDto,
+  type OrderRefundRequiredPayload,
+  type OrderRefundedPayload,
   type OrderStatusChangedPayload,
   type PaymentMethod,
   type PaymentRefundRequiredPayload,
@@ -64,6 +67,8 @@ type OrderRow = {
   delivery_estimate: string;
   payment_due_at: Date | null;
   paid_at: Date | null;
+  refund_amount: string | null;
+  refunded_at: Date | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -161,6 +166,8 @@ async function loadOrders(q: Queryable, where: string, params: unknown[], limit 
     deliveryEstimate: row.delivery_estimate,
     paymentDueAt: row.status === 'AWAITING_PAYMENT' ? row.payment_due_at?.toISOString() ?? null : null,
     paidAt: row.paid_at?.toISOString() ?? null,
+    refund: row.refund_amount === null ? null
+      : { amount: Number(row.refund_amount), refundedAt: row.refunded_at?.toISOString() ?? null },
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     items: (itemsByOrder.get(row.id) ?? []).map((item): OrderItemDto => ({
@@ -405,6 +412,10 @@ export async function applyPayment(client: Queryable, payment: PaymentSucceededP
       status: 'PENDING', note: `VietQR: ${Number(order.total).toLocaleString('vi-VN')}₫ (mã giao dịch ${payment.reference})`,
     });
   }
+  // Mã QR thu tiền của cả lần đặt hàng, kể cả đơn bị hủy trước khi người mua quét mã: hoàn lại phần đó.
+  for (const order of orders) {
+    if (order.status === 'CANCELLED') await requireRefund(client, order, 'Đơn đã hủy trước khi nhận được tiền chuyển khoản.');
+  }
 }
 
 /** Kho từ chối (hết hàng, giá đổi, voucher...): không có đơn nào, người mua xem lý do. */
@@ -427,6 +438,37 @@ async function cancelLocked(client: Queryable, order: OrderRow, by: {
   await enqueueEvent(client, {
     producer: PRODUCER, type: ORDER_CANCELLED, correlationId: order.checkout_id,
     payload: { orderId: order.id, checkoutId: order.checkout_id, sellerId: order.seller_id, reason: by.reason },
+  });
+  // Đơn trả trước đã thanh toán: tiền đang ở sàn, phải hoàn cho người mua.
+  if (order.paid_at) {
+    const who = by.actor === 'BUYER' ? 'Người mua' : by.actor === 'SELLER' ? 'Shop' : 'Hệ thống';
+    await requireRefund(client, order, `${who} hủy đơn đã thanh toán.`);
+  }
+}
+
+/** Ghi nhận phải hoàn toàn bộ tiền của đơn cho người mua và giao việc cho service payment. */
+async function requireRefund(client: Queryable, order: OrderRow, reason: string) {
+  const amount = Number(order.total);
+  if (amount <= 0) return;
+  await client.query(`UPDATE ordering.orders SET refund_amount = $2, updated_at = now() WHERE id = $1`, [order.id, amount]);
+  await addEvent(client, order.id, {
+    type: 'REFUND_REQUIRED', label: 'Chờ hoàn tiền cho người mua', actor: 'SYSTEM', actorId: null, note: `${amount.toLocaleString('vi-VN')}₫`,
+  });
+  const payload: OrderRefundRequiredPayload = {
+    orderId: order.id, checkoutId: order.checkout_id, orderNumber: order.order_number, buyerId: order.buyer_id,
+    paymentMethod: order.payment_method, amount, reason,
+  };
+  await enqueueEvent(client, { producer: PRODUCER, type: ORDER_REFUND_REQUIRED, correlationId: order.checkout_id, payload });
+}
+
+/** Service payment báo quản trị viên đã hoàn tiền cho đơn bị hủy. */
+export async function recordRefund(client: Queryable, { orderId, refundedAt }: OrderRefundedPayload) {
+  const order = await lockOrder(client, orderId);
+  if (!order?.refund_amount || order.refunded_at) return;
+  await client.query(`UPDATE ordering.orders SET refunded_at = $2, updated_at = now() WHERE id = $1`, [orderId, refundedAt]);
+  await addEvent(client, orderId, {
+    type: 'REFUNDED', label: 'Đã hoàn tiền cho người mua', actor: 'SYSTEM', actorId: null,
+    note: `${Number(order.refund_amount).toLocaleString('vi-VN')}₫`,
   });
 }
 

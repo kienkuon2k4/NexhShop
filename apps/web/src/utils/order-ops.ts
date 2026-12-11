@@ -110,7 +110,7 @@ export function buildTimeline(
       done: true,
       tone: e.type === 'RETURN_REJECTED' || e.status === 'CANCELLED'
         ? 'danger'
-        : e.type === 'RETURN_REQUESTED' ? 'warning' : 'success',
+        : e.type === 'RETURN_REQUESTED' || e.type === 'REFUND_REQUIRED' ? 'warning' : 'success',
     });
   }
   return steps;

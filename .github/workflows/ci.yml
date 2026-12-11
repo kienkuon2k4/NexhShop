@@ -132,7 +132,7 @@ jobs:
             sleep 2
           done
           curl -sf -o /dev/null http://127.0.0.1:3000/
-          for page in /san-pham/noi-chien-khong-dau-philips-6-5l /gio-hang /tai-khoan /kenh-nguoi-ban /quan-tri \
+          for page in /gio-hang /tai-khoan /kenh-nguoi-ban /quan-tri \
             /tro-giup /robots.txt "/xac-minh-google?status=wait"; do curl -sf -o /dev/null "http://127.0.0.1:3000$page"; done
           # Link cũ /?view=... chuyển sang trang mới.
           curl -s -o /dev/null -w '%{redirect_url}' "http://127.0.0.1:3000/?view=cart" | grep -q '/gio-hang'
@@ -155,6 +155,9 @@ jobs:
           curl -sf -c jar.txt -H 'content-type: application/json' \
             -d '{"email":"customer@nextshop.vn","password":"123456"}' http://127.0.0.1:3000/api/v1/auth/login
           curl -sf -b jar.txt http://127.0.0.1:3000/api/v1/auth/me | grep -q usr-cust-01
+          # Trang sản phẩm do server dựng; sản phẩm không có thì 404 thật.
+          curl -sf http://127.0.0.1:3000/san-pham/noi-chien-khong-dau-philips-6-5l | grep -q 'application/ld+json'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/san-pham/khong-co)" = 404
           # Tìm kiếm: seed của core phát product.changed, service search nạp vào Meilisearch (bất đồng bộ).
           # Không dấu và sai chính tả nhẹ vẫn ra nồi chiên Philips đầu tiên.
           for i in $(seq 1 30); do
@@ -183,7 +186,7 @@ jobs:
           checkout() {
             id=$(cat /proc/sys/kernel/random/uuid)
             curl -sf -b jar.txt -H 'content-type: application/json' \
-              -d "{\"checkoutId\":\"$id\",\"addressId\":\"addr-01\",\"paymentMethod\":\"$1\",\"items\":[{\"productId\":\"shopee-philips-hd9280\",\"quantity\":1}]}" \
+              -d "{\"checkoutId\":\"$id\",\"addressId\":\"addr-01\",\"paymentMethod\":\"$1\",\"items\":[{\"productId\":\"shopee-cuckoo-cr0675f\",\"quantity\":1}]}" \
               http://127.0.0.1:3000/api/v1/orders/checkout > /dev/null
             echo "$id"
           }

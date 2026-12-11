@@ -1,12 +1,14 @@
 import {
   FLASH_SALE_ENDED,
   FLASH_SALE_STARTED,
+  ORDER_REFUNDED,
   PAYMENT_SUCCEEDED,
   STOCK_REJECTED,
   STOCK_RESERVED,
   STOCK_RESTOCKED,
   flashSaleEndedPayloadSchema,
   flashSaleStartedPayloadSchema,
+  orderRefundedPayloadSchema,
   paymentSucceededPayloadSchema,
   stockRejectedPayloadSchema,
   stockReservedPayloadSchema,
@@ -52,6 +54,9 @@ export function sagaHandlers(options: { paymentTimeoutMs: number; gate?: FlashGa
     } : {}),
     [PAYMENT_SUCCEEDED]: async (event, client) => {
       await repo.applyPayment(client, paymentSucceededPayloadSchema.parse(event.payload));
+    },
+    [ORDER_REFUNDED]: async (event, client) => {
+      await repo.recordRefund(client, orderRefundedPayloadSchema.parse(event.payload));
     },
     [STOCK_RESTOCKED]: async (event, client) => {
       const { orderId, items } = stockRestockedPayloadSchema.parse(event.payload);

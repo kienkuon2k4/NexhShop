@@ -53,12 +53,29 @@ test('thanh toán VietQR: hiện mã QR, tiền về thì đơn tự cập nhậ
   await expect(page.getByText('✓ Đã thanh toán')).toBeVisible();
 });
 
-test('thanh toán thẻ giả lập', async ({ page }) => {
+test('thẻ giả lập: thanh toán, hủy đơn, quản trị viên hoàn tiền', async ({ page, browser }) => {
   await signIn(page, 'customer');
   await addFryer(page);
-  await checkout(page, 'thẻ');
+  const orderNumber = await checkout(page, 'thẻ');
   await page.getByRole('button', { name: 'Thanh toán bằng thẻ (giả lập)' }).click();
   await expect(page.getByText('✓ Đã thanh toán')).toBeVisible();
+
+  await page.goto('/tai-khoan');
+  const card = page.getByTestId('order-card').filter({ hasText: orderNumber });
+  await card.getByRole('button', { name: 'Hủy đơn' }).click();
+  await expect(page.getByRole('dialog')).toContainText('sẽ hoàn');
+  await page.getByRole('dialog').getByRole('button', { name: 'Hủy đơn' }).click();
+  await expect(card).toContainText('Chờ hoàn');
+
+  const adminContext = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const admin = await adminContext.newPage();
+  await signIn(admin, 'admin');
+  await admin.goto('/quan-tri?tab=payments');
+  await admin.getByRole('listitem').filter({ hasText: orderNumber }).getByRole('button', { name: 'Đã xử lý' }).click();
+  await admin.getByRole('dialog').getByRole('button', { name: 'Đã xử lý' }).click();
+  await expect(admin.getByRole('listitem').filter({ hasText: orderNumber })).toHaveCount(0);
+  await adminContext.close();
+  await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Đã hoàn');
 });
 
 test('giỏ hàng và yêu thích theo tài khoản sang trình duyệt khác', async ({ page, browser }) => {

@@ -46,6 +46,8 @@ export interface BuyerOrder {
   paymentDueAt?: string;
   /** Thời điểm thanh toán dạng ISO của đơn trả trước. */
   paidAt?: string;
+  /** Tiền hoàn khi đơn đã trả trước bị hủy; `refundedAt` null: đang chờ sàn hoàn. */
+  refund?: { amount: number; refundedAt: string | null };
   note?: string;
   events?: OrderEventDto[];
   returns?: ReturnDto[];

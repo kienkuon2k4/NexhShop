@@ -55,6 +55,10 @@ export function draftsFor(event: OrderStatusChangedPayload): Draft[] {
       return [buyer(`Chấp nhận trả hàng ${order}`, `${event.shopName} chấp nhận trả hàng và hoàn tiền cho bạn.`, true)];
     case 'RETURN_REJECTED':
       return [buyer(`Từ chối trả hàng ${order}`, event.note ? `Lý do: ${event.note}` : `${event.shopName} từ chối yêu cầu trả hàng.`, true)];
+    case 'REFUND_REQUIRED':
+      return [buyer(`Đơn ${order} chờ hoàn tiền`, `NextShop sẽ hoàn ${event.note ?? money(event.total)} bạn đã thanh toán.`, true)];
+    case 'REFUNDED':
+      return [buyer(`Đã hoàn tiền đơn ${order}`, `NextShop đã hoàn ${event.note ?? money(event.total)} cho bạn.`, true)];
     default:
       // Ghi chú nội bộ (vd. nhập lại kho) không cần báo.
       return [];

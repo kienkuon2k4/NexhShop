@@ -72,7 +72,9 @@ export type OrderEventType =
   | 'RETURN_REJECTED'
   | 'RESTOCKED'
   | 'PAYMENT_SUCCEEDED'
-  | 'PAYMENT_EXPIRED';
+  | 'PAYMENT_EXPIRED'
+  | 'REFUND_REQUIRED'
+  | 'REFUNDED';
 
 export type OrderEventDto = {
   id: string;
@@ -148,6 +150,8 @@ export type OrderDto = {
   /** Hạn thanh toán của đơn trả trước (null với COD hoặc đơn đã thanh toán xong). */
   paymentDueAt: string | null;
   paidAt: string | null;
+  /** Tiền hoàn cho người mua vì đơn đã trả trước bị hủy; `refundedAt` null: đang chờ sàn hoàn. */
+  refund: { amount: number; refundedAt: string | null } | null;
   createdAt: string;
   updatedAt: string;
   items: OrderItemDto[];

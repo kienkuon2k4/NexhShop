@@ -43,6 +43,11 @@ export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview,
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${status.className}`}>{status.label}</span>
+          {order.refund && (
+            <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${order.refund.refundedAt ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+              {order.refund.refundedAt ? 'Đã hoàn' : 'Chờ hoàn'} {formatVND(order.refund.amount)}
+            </span>
+          )}
           {latestReturn && (
             <span className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${RETURN_STATUS[latestReturn.status].className}`}>{RETURN_STATUS[latestReturn.status].label}</span>
           )}

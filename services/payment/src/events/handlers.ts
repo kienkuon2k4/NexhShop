@@ -1,5 +1,6 @@
 import {
-  PAYMENT_REFUND_REQUIRED, PAYMENT_REQUESTED, paymentRefundRequiredPayloadSchema, paymentRequestedPayloadSchema,
+  ORDER_REFUND_REQUIRED, PAYMENT_REFUND_REQUIRED, PAYMENT_REQUESTED, orderRefundRequiredPayloadSchema,
+  paymentRefundRequiredPayloadSchema, paymentRequestedPayloadSchema,
 } from '@nextshop/contracts';
 import type { Db } from '@nextshop/platform/db';
 import type { EventHandler } from '@nextshop/platform/messaging';
@@ -17,6 +18,9 @@ export function paymentHandlers(provider: Provider): Record<string, EventHandler
     [PAYMENT_REFUND_REQUIRED]: async (event, client) => {
       const { checkoutId, reason } = paymentRefundRequiredPayloadSchema.parse(event.payload);
       await repo.markRefundRequired(client, checkoutId, reason);
+    },
+    [ORDER_REFUND_REQUIRED]: async (event, client) => {
+      await repo.addRefund(client, orderRefundRequiredPayloadSchema.parse(event.payload));
     },
   };
 }

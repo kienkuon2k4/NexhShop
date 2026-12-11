@@ -5,6 +5,8 @@ import {
   CHECKOUT_REQUESTED,
   ORDER_CANCELLED,
   ORDER_DELIVERED,
+  ORDER_REFUNDED,
+  ORDER_REFUND_REQUIRED,
   ORDER_RETURN_APPROVED,
   ORDER_SHIPPED,
   PAYMENT_REFUND_REQUIRED,
@@ -172,6 +174,60 @@ describe('thanh toán trước', () => {
     const events = await ctx.takeEvents();
     assert.deepEqual(events.map(event => [event.type, event.payload.checkoutId]), [[PAYMENT_REFUND_REQUIRED, checkout.id]]);
     assert.equal((await call(buyer, 'GET', '/me/orders')).json().orders[0].status, 'CANCELLED');
+  });
+
+  for (const [who, cancel] of [
+    ['người mua', (id: string) => call(buyer, 'POST', `/me/orders/${id}/cancel`)],
+    ['shop', (id: string) => setStatus(shopA, id, 'CANCELLED')],
+  ] as const) {
+    test(`${who} hủy đơn đã thanh toán: yêu cầu hoàn đúng số tiền một lần, hoàn xong ghi vào đơn`, async () => {
+      const checkout = await placeOrder([{ productId: 'p-a', quantity: 1 }, { productId: 'p-b', quantity: 1 }], { paymentMethod: 'CARD' });
+      await call(buyer, 'POST', `/me/checkouts/${checkout.id}/pay`);
+      const order = checkout.orders.find(o => o.sellerId === 'shop-a')!;
+      const cancelled = await cancel(order.id);
+      assert.equal(cancelled.statusCode, 200, cancelled.body);
+      assert.deepEqual(cancelled.json().order.refund, { amount: order.total, refundedAt: null });
+      await cancel(order.id);
+      const refunds = (await ctx.takeEvents()).filter(event => event.type === ORDER_REFUND_REQUIRED);
+      assert.deepEqual(refunds.map(event => ({ ...event.payload, reason: undefined })), [{
+        orderId: order.id, checkoutId: checkout.id, orderNumber: order.orderNumber, buyerId: 'buyer', paymentMethod: 'CARD',
+        amount: order.total, reason: undefined,
+      }]);
+
+      const refundedAt = new Date().toISOString();
+      await ctx.deliver(ORDER_REFUNDED, { orderId: order.id, refundedAt });
+      await ctx.deliver(ORDER_REFUNDED, { orderId: order.id, refundedAt });
+      const orders = (await call(buyer, 'GET', '/me/orders')).json().orders as OrderDto[];
+      const done = orders.find(o => o.id === order.id)!;
+      assert.deepEqual(done.refund, { amount: order.total, refundedAt });
+      assert.equal(done.events.filter(event => event.type === 'REFUNDED').length, 1);
+      // Đơn của shop khác không bị ảnh hưởng.
+      assert.equal(orders.find(o => o.id !== order.id)!.refund, null);
+    });
+  }
+
+  test('hủy đơn chưa thanh toán: không hoàn tiền', async () => {
+    const checkout = await placeOrder([{ productId: 'p-a', quantity: 1 }], { paymentMethod: 'CARD' });
+    const cancelled = await call(buyer, 'POST', `/me/orders/${checkout.orders[0].id}/cancel`);
+    assert.equal(cancelled.json().order.refund, null);
+    assert.deepEqual((await ctx.takeEvents()).map(event => event.type), [ORDER_CANCELLED]);
+  });
+
+  test('VietQR nhiều shop: hủy một đơn trước khi quét mã rồi trả đủ tổng tiền thì được hoàn phần đã hủy', async () => {
+    const checkout = await placeOrder([{ productId: 'p-a', quantity: 1 }, { productId: 'p-b', quantity: 1 }], { paymentMethod: 'VIETQR' });
+    const [dropped, kept] = checkout.orders;
+    await call(buyer, 'POST', `/me/orders/${dropped.id}/cancel`);
+    await ctx.takeEvents();
+    const payment = {
+      checkoutId: checkout.id, amount: dropped.total + kept.total, provider: 'payos', reference: 'FT5', paidAt: new Date().toISOString(),
+    };
+    await ctx.deliver(PAYMENT_SUCCEEDED, payment);
+    await ctx.deliver(PAYMENT_SUCCEEDED, payment);
+    assert.deepEqual((await ctx.takeEvents()).map(event => [event.type, event.payload.orderId, event.payload.amount]),
+      [[ORDER_REFUND_REQUIRED, dropped.id, dropped.total]]);
+    const orders = (await call(buyer, 'GET', '/me/orders')).json().orders as OrderDto[];
+    assert.equal(orders.find(o => o.id === kept.id)!.status, 'PENDING');
+    assert.deepEqual(orders.find(o => o.id === dropped.id)!.refund, { amount: dropped.total, refundedAt: null });
   });
 
   test('quá hạn thanh toán: tự hủy và báo kho trả hàng; không thanh toán được nữa', async () => {

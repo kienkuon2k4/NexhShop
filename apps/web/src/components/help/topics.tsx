@@ -29,7 +29,7 @@ export const HELP_ARTICLES: Record<HelpTopic, HelpArticle> = {
       ) },
       { heading: 'Hạn thanh toán của đơn trả trước', body: <p>Hàng được giữ 15 phút. Quá hạn mà chưa thanh toán, đơn tự hủy và hàng trở lại kho.</p> },
       { heading: 'Giá thay đổi lúc đặt', body: <p>Nếu người bán đổi giá hoặc flash sale vừa hết suất, hệ thống không tự đặt theo giá mới mà báo để bạn xem lại giỏ hàng.</p> },
-      { heading: 'Theo dõi và hủy đơn', body: <p>Xem trạng thái trong {link(routes.buyer('orders'), 'đơn hàng của tôi')}. Đơn hủy được khi chưa thanh toán hoặc gian hàng chưa xác nhận.</p> },
+      { heading: 'Theo dõi và hủy đơn', body: <p>Xem trạng thái trong {link(routes.buyer('orders'), 'đơn hàng của tôi')}. Đơn hủy được khi chưa thanh toán hoặc gian hàng chưa xác nhận. Đơn đã thanh toán bị hủy thì sàn hoàn lại toàn bộ số tiền; trạng thái hoàn tiền hiện ngay trên đơn.</p> },
     ],
   },
   'giao-hang': {

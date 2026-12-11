@@ -18,7 +18,8 @@ const KIND_LABELS: Record<PaymentIssueDto['kind'], { label: string; cls: string 
 };
 
 /**
- * Đối soát chuyển khoản (service payment): tiền về không khớp đơn nào, chuyển thiếu/thừa, tiền về khi đơn đã hủy.
+ * Đối soát (service payment): tiền về không khớp đơn nào, chuyển thiếu/thừa, tiền về khi đơn đã hủy, và đơn đã thanh toán
+ * bị hủy cần hoàn tiền.
  * Quản trị viên xử lý bên ngoài (hoàn tiền, liên hệ người chuyển) rồi đánh dấu đã xử lý.
  */
 export function PaymentIssuesPanel() {
@@ -27,7 +28,9 @@ export function PaymentIssuesPanel() {
 
   const resolve = async (issue: PaymentIssueDto) => {
     if (!await confirmDialog({
-      title: 'Đánh dấu đã xử lý?', message: `Khoản ${formatVND(issue.amount)} đã được hoàn tiền hoặc đối chiếu xong.`,
+      title: 'Đánh dấu đã xử lý?', message: issue.id.startsWith('refund:')
+        ? `Bạn đã chuyển trả ${formatVND(issue.amount)} cho người mua. Người mua sẽ nhận thông báo đã hoàn tiền.`
+        : `Khoản ${formatVND(issue.amount)} đã được hoàn tiền hoặc đối chiếu xong.`,
       confirmLabel: 'Đã xử lý', cancelLabel: 'Chưa',
     })) return;
     setResolving(issue.id);
@@ -43,7 +46,7 @@ export function PaymentIssuesPanel() {
 
   return (
     <section className="space-y-3">
-      <h2 className="font-black text-sm">Đối soát chuyển khoản VietQR</h2>
+      <h2 className="font-black text-sm">Đối soát và hoàn tiền</h2>
       {!ready ? <p className={error ? 'text-rose-700 font-bold' : 'text-slate-500'}>{error?.message ?? 'Đang tải...'}</p>
         : issues.length === 0 ? <p className="text-emerald-700 font-bold">Không có khoản nào cần xử lý.</p> : (
           <ul className="divide-y divide-slate-100 border border-slate-200 rounded-xl">

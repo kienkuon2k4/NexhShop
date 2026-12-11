@@ -16,7 +16,7 @@ import { useAuth } from '@/context/AuthContext';
 import { confirmDialog, notify } from '@/lib/notify';
 import { fetchProducts } from '@/lib/use-products';
 import type { BuyerOrder, OrderStatus, Product } from '@/types';
-import { shorten } from '@/utils/format';
+import { formatVND, shorten } from '@/utils/format';
 import { OrderCard } from './OrderCard';
 
 type Filter = 'ALL' | 'IN_PROGRESS' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED';
@@ -62,7 +62,8 @@ export function OrdersTab() {
   };
   const cancel = async (order: BuyerOrder) => {
     const ok = await confirmDialog({
-      title: `Hủy đơn ${order.orderNumber}?`, message: 'Hàng được trả lại kho, không khôi phục được đơn đã hủy.',
+      title: `Hủy đơn ${order.orderNumber}?`, message: `Hàng được trả lại kho, không khôi phục được đơn đã hủy.${
+        order.paidAt ? ` NextShop sẽ hoàn ${formatVND(order.finalPrice)} bạn đã thanh toán.` : ''}`,
       confirmLabel: 'Hủy đơn', cancelLabel: 'Giữ đơn', danger: true,
     });
     if (ok) await run(order, async () => { await cancelOrder(order.id); notify.success('Đã hủy đơn.'); }, 'Không hủy được đơn. Vui lòng thử lại.');

@@ -3,7 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import {
-  PAYMENT_REFUND_REQUIRED, PAYMENT_REQUESTED, PAYMENT_SUCCEEDED, type UserDto, type UserRole,
+  ORDER_REFUNDED, ORDER_REFUND_REQUIRED, PAYMENT_REFUND_REQUIRED, PAYMENT_REQUESTED, PAYMENT_SUCCEEDED, type UserDto, type UserRole,
 } from '@nextshop/contracts';
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } from '@nextshop/platform/auth';
 import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
@@ -67,7 +67,7 @@ const issues = async () => (await app.inject({ method: 'GET', url: '/admin/payme
 let buyer: Record<string, string>;
 before(async () => { buyer = await as('buyer'); });
 beforeEach(async () => {
-  await db.query(`TRUNCATE payment.transactions, payment.intents, messaging.outbox, messaging.inbox CASCADE`);
+  await db.query(`TRUNCATE payment.transactions, payment.intents, payment.refunds, messaging.outbox, messaging.inbox CASCADE`);
 });
 after(async () => {
   await app.close();
@@ -97,6 +97,29 @@ describe('VietQR và chữ ký', () => {
     assert.throws(() => loadConfig({ NODE_ENV: 'production' }), /sandbox/);
     assert.equal(loadConfig({ NODE_ENV: 'production', PAYMENT_ALLOW_SANDBOX: 'true' }).provider, 'sandbox');
     assert.throws(() => loadConfig({ PAYMENT_PROVIDER: 'payos', PAYOS_CLIENT_ID: 'a' }), /PAYOS_API_KEY/);
+  });
+});
+
+describe('hoàn tiền đơn bị hủy', () => {
+  test('ghi một khoản cho mỗi đơn; quản trị viên xử lý xong thì báo ordering một lần', async () => {
+    const orderId = `ord-${randomUUID()}`;
+    const refund = {
+      orderId, checkoutId: randomUUID(), orderNumber: 'NX-2026-000009', buyerId: 'buyer', paymentMethod: 'CARD', amount: 130_000,
+      reason: 'Người mua hủy đơn đã thanh toán.',
+    };
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, refund);
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, refund);
+    const [issue, ...rest] = await issues();
+    assert.deepEqual(rest, []);
+    assert.deepEqual([issue.id, issue.kind, issue.amount], [`refund:${orderId}`, 'REFUND_REQUIRED', 130_000]);
+
+    const url = `/admin/payments/issues/${encodeURIComponent(issue.id)}/resolve`;
+    assert.equal((await app.inject({ method: 'POST', url, headers: buyer })).statusCode, 403);
+    const headers = await as('admin', 'ADMIN');
+    assert.deepEqual((await app.inject({ method: 'POST', url, headers })).json().issues, []);
+    assert.equal((await app.inject({ method: 'POST', url, headers })).statusCode, 404);
+    const events = await takeEvents();
+    assert.deepEqual(events.map(event => [event.type, event.payload.orderId]), [[ORDER_REFUNDED, orderId]]);
   });
 });
 

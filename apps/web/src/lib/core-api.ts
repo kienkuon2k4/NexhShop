@@ -132,6 +132,7 @@ export function toUiOrder(order: OrderDto): BuyerOrder {
     checkoutId: order.checkoutId,
     paymentDueAt: order.paymentDueAt ?? undefined,
     paidAt: order.paidAt ?? undefined,
+    refund: order.refund ?? undefined,
     deliveryEstimate: order.deliveryEstimate,
     sellerId: order.sellerId,
     shopName: order.shopName,
