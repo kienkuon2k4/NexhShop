@@ -14,6 +14,7 @@ import { OrdersTab } from './OrdersTab';
 import { OverviewTab } from './OverviewTab';
 import { ProductForm } from './ProductForm';
 import { ProductsTab } from './ProductsTab';
+import { ShopProfileTab } from './ShopProfileTab';
 
 const TABS: Record<SellerTab, { label: string; icon: typeof Package }> = {
   overview: { label: 'Tổng quan', icon: LayoutDashboard },
@@ -21,6 +22,7 @@ const TABS: Record<SellerTab, { label: string; icon: typeof Package }> = {
   add: { label: 'Đăng sản phẩm', icon: PlusCircle },
   orders: { label: 'Đơn hàng', icon: ShoppingBag },
   marketing: { label: 'Khuyến mãi', icon: Megaphone },
+  shop: { label: 'Gian hàng', icon: Store },
 };
 
 const openTab = (tab: SellerTab) => replaceQuery({ tab: tab === 'overview' ? undefined : tab, subtab: undefined });
@@ -97,6 +99,7 @@ export function SellerDashboard({ user }: { user: User }) {
           </Activity>
           {tab === 'orders' && <OrdersTab orders={orders} ready={ready} replaceOrder={replaceOrder} />}
           {tab === 'marketing' && <MarketingTab catalog={catalog} />}
+          {tab === 'shop' && <ShopProfileTab />}
         </main>
       </div>
     </div>

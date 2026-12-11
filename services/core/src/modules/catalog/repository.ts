@@ -132,6 +132,15 @@ export async function findProductBySlug(db: Queryable, slug: string): Promise<Pr
   return rows[0] ? toProductDto(rows[0]) : null;
 }
 
+/** Số liệu các sản phẩm đang bán của một gian hàng. */
+export async function shopStats(db: Queryable, sellerId: string) {
+  const { rows: [row] } = await db.query<{ products: number; sold: number; reviews: number; rating: number | null }>(`
+    SELECT count(*)::int AS products, coalesce(sum(sold_count), 0)::int AS sold, coalesce(sum(reviews_count), 0)::int AS reviews,
+      round(sum(rating * reviews_count)::numeric / nullif(sum(reviews_count), 0), 1)::float8 AS rating
+    FROM (SELECT ${COLUMNS} FROM catalog.products WHERE ${VISIBLE} AND seller_id = $1) AS selling`, [sellerId]);
+  return { productCount: row.products, soldCount: row.sold, reviewsCount: row.reviews, rating: row.rating };
+}
+
 /** Các khối của trang chủ: nổi bật, flash sale và vài sản phẩm mỗi ngành hàng. */
 export async function homeSections(db: Queryable): Promise<CatalogHomeDto> {
   const categories = productCategorySchema.options;

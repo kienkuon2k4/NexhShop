@@ -6,6 +6,7 @@ import {
   type ShopApplicationDto,
   type ShopCategory,
   type ShopDto,
+  type ShopProfile,
   type UserDto,
   type shopApplicationInputSchema,
 } from '@nextshop/contracts';
@@ -85,6 +86,15 @@ async function withApplicants(directory: UserDirectory, rows: ApplicationRow[]):
 export async function findShop(db: Queryable, sellerId: string): Promise<ShopDto | null> {
   const { rows } = await db.query<ShopRow>(`SELECT * FROM shops.shops WHERE seller_id = $1`, [sellerId]);
   return rows[0] ? toShop(rows[0]) : null;
+}
+
+/** Người bán sửa phần giới thiệu gian hàng của mình. */
+export async function updateShop(db: Queryable, sellerId: string, profile: ShopProfile): Promise<ShopDto> {
+  const { rows } = await db.query<ShopRow>(`
+    UPDATE shops.shops SET description = $2, open_time = $3, close_time = $4 WHERE seller_id = $1 RETURNING *`,
+  [sellerId, profile.description, profile.openTime, profile.closeTime]);
+  if (!rows[0]) throw notFound('gian hàng');
+  return toShop(rows[0]);
 }
 
 export async function listShops(db: Queryable, users: UserDirectory): Promise<ShopDto[]> {

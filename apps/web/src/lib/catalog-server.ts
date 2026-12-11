@@ -6,7 +6,7 @@ import { headers } from 'next/headers';
 import { unstable_rethrow } from 'next/navigation';
 import { connection } from 'next/server';
 import type {
-  ApiError, CatalogHomeDto, CatalogPageDto, CatalogSort, ProductDto, SearchResultDto,
+  ApiError, CatalogHomeDto, CatalogPageDto, CatalogSort, ProductDto, PublicShopDto, SearchResultDto, VoucherDto,
 } from '@nextshop/contracts';
 import type { Product } from '@/types';
 import { filterByCategory, sortProducts, type ListingState } from '@/utils/catalog-filter';
@@ -93,6 +93,37 @@ export async function countShopProducts(sellerId: string | undefined): Promise<n
     unstable_rethrow(error);
     return 0;
   });
+}
+
+// ---------- Trang gian hàng ----------
+
+/** Gian hàng; null nếu không có. */
+export const getShop = cache(async (sellerId: string): Promise<PublicShopDto | null> => {
+  try {
+    return (await gateway<{ shop: PublicShopDto }>(`/shops/${encodeURIComponent(sellerId)}`)).shop;
+  } catch (error) {
+    if (error instanceof GatewayError && (error.status === 404 || error.status === 400)) return null;
+    throw error;
+  }
+});
+
+/** Một trang sản phẩm của gian hàng. */
+export async function getShopProducts(sellerId: string, { sort, page }: Pick<ListingState, 'sort' | 'page'>, pageSize: number) {
+  const { products, total } = await listProducts({
+    sellerId, sort: sort === 'relevance' ? undefined : sort, limit: pageSize, offset: (page - 1) * pageSize,
+  });
+  return { products: products.map(toCardProduct), total };
+}
+
+/** Mã giảm giá gian hàng đang phát. Không tải được thì bỏ qua, không làm hỏng trang. */
+export async function getShopVouchers(sellerId: string): Promise<VoucherDto[]> {
+  return gateway<{ vouchers: VoucherDto[] }>('/vouchers').then(
+    ({ vouchers }) => vouchers.filter(voucher => voucher.sellerId === sellerId),
+    error => {
+      unstable_rethrow(error);
+      console.warn('Không tải được mã giảm giá của gian hàng:', error);
+      return [];
+    });
 }
 
 // ---------- Trang chủ và danh sách sản phẩm ----------

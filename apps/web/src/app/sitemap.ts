@@ -12,6 +12,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     routes.home(),
     ...productCategorySchema.options.map(category => routes.home({ category })),
     ...products.map(product => routes.product(product.slug)),
+    ...[...new Set(products.map(product => product.sellerId))].flatMap(id => (id ? routes.shop(id) : [])),
     routes.help(),
     ...HELP_TOPICS.map(topic => routes.help(topic)),
   ];

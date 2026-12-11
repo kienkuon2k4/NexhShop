@@ -1,7 +1,9 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { Clock, Eye, MapPin, RotateCcw, Store, Truck, X } from 'lucide-react';
+import { routes } from '@/components/marketplace/routes';
 import { OrderItem } from '@/components/orders/OrderItem';
 import type { BuyerOrder, Product } from '@/types';
 import { formatVND } from '@/utils/format';
@@ -39,7 +41,7 @@ export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview,
       <header className="bg-slate-50 px-4 sm:px-5 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-extrabold text-slate-900 text-sm">{order.orderNumber}</span>
-          {order.shopName && <span className="text-slate-600 font-semibold flex items-center gap-1"><Store className="w-3.5 h-3.5 text-amber-500" /> {order.shopName}</span>}
+          {order.shopName && <span className="text-slate-600 font-semibold flex items-center gap-1"><Store className="w-3.5 h-3.5 text-amber-500" /> {order.sellerId ? <Link href={routes.shop(order.sellerId)} className="hover:underline">{order.shopName}</Link> : order.shopName}</span>}
           <span className="text-slate-500 flex items-center gap-1"><Clock className="w-3.5 h-3.5 text-slate-400" /> {order.createdAt}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">

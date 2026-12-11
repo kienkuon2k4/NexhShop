@@ -124,3 +124,46 @@ describe('hồ sơ mở shop', () => {
     assert.equal(res.json().error.code, 'SHOP_REQUIRED');
   });
 });
+
+describe('trang gian hàng', () => {
+  const profile = { description: 'Đồ gia dụng chính hãng, bảo hành 12 tháng.', openTime: '09:00', closeTime: '21:00' };
+  const addProduct = (id: string, extra: object = {}) => call(seller, 'PUT', `/catalog/products/${id}`, {
+    title: `Sản phẩm ${id}`, slug: id, category: 'giadung', price: 100_000, stockQuantity: 5, ...extra,
+  });
+
+  test('ai cũng xem được, không lộ số điện thoại và địa chỉ kho; số liệu chỉ tính sản phẩm đang bán', async () => {
+    for (const id of ['p-1', 'p-2', 'p-3']) assert.equal((await addProduct(id)).statusCode, 200);
+    await ctx.db.query(`UPDATE catalog.products SET sold_count = 4`);
+    await ctx.db.query(`
+      INSERT INTO reviews.reviews (id, product_id, user_id, user_name, rating, comment) VALUES
+      ('r1', 'p-1', 'u1', 'A', 5, 'Tốt'), ('r2', 'p-1', 'u2', 'B', 4, 'Được'), ('r3', 'p-2', 'u1', 'A', 4, 'Được'), ('r4', 'p-3', 'u1', 'A', 1, 'Tệ')`);
+    await ctx.app.inject({ method: 'DELETE', url: '/catalog/products/p-3', headers: seller.headers });
+    const res = await call(null, 'GET', '/shops/seller');
+    assert.equal(res.statusCode, 200);
+    const { joinedAt, ...shop } = res.json().shop;
+    assert.ok(joinedAt);
+    assert.deepEqual(shop, {
+      sellerId: 'seller', shopName: 'Gia Dụng Việt', description: null, category: 'giadung', openTime: '08:00', closeTime: '22:00',
+      isMall: false, productCount: 2, soldCount: 8, reviewsCount: 3, rating: 4.3,
+    });
+  });
+
+  test('gian hàng chưa có sản phẩm, gian hàng không tồn tại', async () => {
+    const { shop } = (await call(null, 'GET', '/shops/seller')).json();
+    assert.deepEqual([shop.productCount, shop.soldCount, shop.reviewsCount, shop.rating], [0, 0, 0, null]);
+    assert.equal((await call(null, 'GET', '/shops/khong-co')).statusCode, 404);
+  });
+
+  test('người bán sửa giới thiệu và giờ mở cửa của shop mình', async () => {
+    assert.equal((await call(null, 'PUT', '/me/shop', profile)).statusCode, 401);
+    assert.equal((await call(buyer, 'PUT', '/me/shop', profile)).statusCode, 403);
+    assert.equal((await call(seller, 'PUT', '/me/shop', profile)).statusCode, 200);
+    const { shop } = (await call(null, 'GET', '/shops/seller')).json();
+    assert.deepEqual({ description: shop.description, openTime: shop.openTime, closeTime: shop.closeTime }, profile);
+    for (const wrong of [{ description: 'ngắn' }, { description: 'Mô tả có <script>alert(1)</script>' }, { closeTime: '09:00' }, { openTime: '25:00' }]) {
+      assert.equal((await call(seller, 'PUT', '/me/shop', { ...profile, ...wrong })).statusCode, 400, JSON.stringify(wrong));
+    }
+    assert.equal((await call(seller, 'PUT', '/me/shop', { ...profile, description: 'Chuyên bán hàng giả giá rẻ.' })).statusCode, 422);
+    assert.equal((await call(null, 'GET', '/shops/seller')).json().shop.description, profile.description);
+  });
+});

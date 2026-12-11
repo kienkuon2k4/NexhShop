@@ -1,7 +1,7 @@
 import type { ListingState } from '@/utils/catalog-filter';
 
 export const BUYER_TABS = ['orders', 'wishlist', 'addresses', 'profile', 'settings'] as const;
-export const SELLER_TABS = ['overview', 'products', 'add', 'orders', 'marketing'] as const;
+export const SELLER_TABS = ['overview', 'products', 'add', 'orders', 'marketing', 'shop'] as const;
 export const SELLER_SUBTABS = ['boost', 'flashsale', 'vouchers'] as const;
 export const ADMIN_TABS = ['pending', 'active_shops', 'analytics', 'live_chat', 'moderation', 'flash_sales', 'payments'] as const;
 
@@ -39,6 +39,12 @@ export const routes = {
     page: page && page > 1 ? String(page) : undefined,
   }),
   product: (slug: string) => `/san-pham/${encodeURIComponent(slug)}`,
+  /** Trang gian hàng của một người bán. */
+  shop: (sellerId: string, { sort, page }: Partial<Pick<ListingState, 'sort' | 'page'>> = {}) =>
+    withQuery(`/gian-hang/${encodeURIComponent(sellerId)}`, {
+      sort: sort !== 'featured' ? sort : undefined,
+      page: page && page > 1 ? String(page) : undefined,
+    }),
   cart: '/gio-hang',
   checkout: `/gio-hang?${CHECKOUT_STEP.key}=${CHECKOUT_STEP.value}`,
   /** Kết quả của một lần đặt hàng (kèm mã thanh toán nếu là đơn trả trước). */

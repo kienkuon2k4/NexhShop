@@ -77,9 +77,9 @@ export function ProductDetailView({ product: initial, companions, shopProductCou
               </span>
             )}
             <span className="text-slate-600 font-bold">Thương hiệu: {product.brand}</span>
-            <span className="text-amber-900 font-bold flex items-center gap-1 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200 text-[11px]">
+            <ShopLink product={product} className="text-amber-900 font-bold flex items-center gap-1 bg-amber-50 px-2 py-0.5 rounded-md border border-amber-200 text-[11px]">
               <Store className="w-3.5 h-3.5 text-amber-600" /> Shop: {product.shopName || product.brand}
-            </span>
+            </ShopLink>
           </div>
 
           <h1 className="text-base md:text-lg font-bold text-slate-900 leading-snug">{product.title}</h1>
@@ -198,12 +198,18 @@ export function ProductDetailView({ product: initial, companions, shopProductCou
                 {shopProductCount > 0 && <span>{shopProductCount} sản phẩm đang bán</span>}
               </p>
             </div>
+            {product.sellerId && <Link href={routes.shop(product.sellerId)} className="ml-auto px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 font-bold shrink-0">Xem shop</Link>}
           </section>
         </div>
       </div>
     </div>
   );
 }
+
+/** Nhãn mở trang gian hàng của sản phẩm. */
+const ShopLink = ({ product: { sellerId }, className, children }: { product: Product; className: string; children: React.ReactNode }) => (sellerId
+  ? <Link href={routes.shop(sellerId)} className={`${className} hover:underline`}>{children}</Link>
+  : <span className={className}>{children}</span>);
 
 function Price({ price, fromPrice, before, percentOff, inverted = false }: {
   price: number;

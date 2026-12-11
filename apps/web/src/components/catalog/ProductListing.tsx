@@ -3,14 +3,14 @@ import Link from 'next/link';
 import { Package, X } from 'lucide-react';
 import { routes } from '@/components/marketplace/routes';
 import { getListing } from '@/lib/catalog-server';
-import { CATEGORY_LABELS, isLanding, type ListingState } from '@/utils/catalog-filter';
+import { CATEGORY_LABELS, isLanding, sortOptions, type ListingState } from '@/utils/catalog-filter';
 import { Pagination } from './Pagination';
 import { ProductCard } from './ProductCard';
 import { SortSelect } from './SortSelect';
 
 /** 4 hàng x 5 cột trên màn hình rộng. */
-const PAGE_SIZE = 20;
-const CARD_SIZES = '(min-width: 1024px) 260px, (min-width: 768px) 25vw, (min-width: 640px) 33vw, 50vw';
+export const PAGE_SIZE = 20;
+export const CARD_SIZES = '(min-width: 1024px) 260px, (min-width: 768px) 25vw, (min-width: 640px) 33vw, 50vw';
 
 const PILLS = [
   { category: 'all', label: 'Tất Cả Sản Phẩm' },
@@ -56,7 +56,7 @@ export async function ProductListing({ state }: { state: ListingState }) {
                 <span>Xóa tìm kiếm</span>
               </Link>
             )}
-            <SortSelect state={state} />
+            <SortSelect value={state.sort} options={sortOptions(state.q).map(sort => ({ sort, href: routes.home({ ...state, sort, page: 1 }) }))} />
           </div>
         </div>
         <nav aria-label="Lọc theo ngành hàng" className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full custom-scroll">

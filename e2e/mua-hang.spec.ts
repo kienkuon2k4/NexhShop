@@ -137,6 +137,9 @@ async function returnCodOrder(page: Page, browser: Browser) {
 
 test('trả hàng COD: người mua thêm tài khoản ngân hàng, hệ thống tự hoàn tiền', async ({ page, browser }) => {
   const { card, orderNumber } = await returnCodOrder(page, browser);
+  // Khoản hoàn sang service payment qua hàng đợi sự kiện, chậm hơn trạng thái đơn một chút.
+  await expect.poll(async () => (await page.request.get('/api/v1/payments/refund-account')).text()).toContain(orderNumber);
+  await page.reload();
   await page.getByRole('status').filter({ hasText: orderNumber }).getByRole('link', { name: 'Thêm tài khoản' }).click();
   const form = page.getByRole('region', { name: 'Tài khoản nhận tiền hoàn' });
   await form.getByLabel('Ngân hàng').selectOption({ label: 'Vietcombank' });

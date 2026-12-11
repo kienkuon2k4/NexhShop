@@ -39,6 +39,17 @@ export const shopApplicationInputSchema = z.object({
   message: 'Giờ mở cửa và đóng cửa không được trùng nhau.',
   path: ['closeTime'],
 });
+/** Thông tin gian hàng người bán tự sửa được (hiện trên trang gian hàng). */
+export const shopProfileSchema = z.object({
+  description: safeText('Mô tả gian hàng', 10, 500),
+  openTime: time,
+  closeTime: time,
+}).refine(value => value.openTime !== value.closeTime, {
+  message: 'Giờ mở cửa và đóng cửa không được trùng nhau.',
+  path: ['closeTime'],
+});
+export type ShopProfile = z.infer<typeof shopProfileSchema>;
+
 export type ShopApplicationInput = z.input<typeof shopApplicationInputSchema>;
 
 export const rejectShopApplicationSchema = z.object({
@@ -80,4 +91,13 @@ export type ShopDto = {
   joinedAt: string;
   /** Chỉ có trong danh sách của quản trị viên. */
   owner?: { name: string; email: string };
+};
+
+/** Gian hàng như người mua thấy: không có số điện thoại và địa chỉ kho. */
+export type PublicShopDto = Pick<ShopDto, 'sellerId' | 'shopName' | 'description' | 'category' | 'openTime' | 'closeTime' | 'isMall' | 'joinedAt'> & {
+  productCount: number;
+  soldCount: number;
+  reviewsCount: number;
+  /** Điểm trung bình các đánh giá sản phẩm của shop; null: chưa có đánh giá. */
+  rating: number | null;
 };

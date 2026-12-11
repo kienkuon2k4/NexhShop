@@ -70,6 +70,7 @@ Các trang của web (`apps/web/src/app`):
 |---|---|
 | `/` (`?q=` từ khóa, `?cat=` ngành hàng hoặc `flash` cho sản phẩm đang flash sale) | Trang chủ, tìm kiếm |
 | `/san-pham/<slug>` | Chi tiết sản phẩm, đánh giá |
+| `/gian-hang/<mã người bán>` | Gian hàng: giới thiệu, số liệu, mã giảm giá, sản phẩm của shop |
 | `/gio-hang` | Giỏ hàng và đặt hàng |
 | `/tai-khoan` (`?tab=orders\|wishlist\|addresses\|profile`) | Đơn mua, yêu thích, sổ địa chỉ, hồ sơ (cần đăng nhập) |
 | `/dat-hang/[mã]` | Kết quả một lần đặt hàng, mã QR thanh toán |
@@ -453,7 +454,8 @@ Service core:
 | `GET /catalog/products/:id/versions` | Lịch sử phiên bản và kết quả kiểm duyệt AI (người bán: sản phẩm của mình) |
 | `POST /catalog/products/:id/stock`, `PUT /catalog/products/:id/low-stock-threshold` | Nhập kho (theo số chênh lệch), ngưỡng cảnh báo tồn thấp |
 | `GET /vouchers` | Voucher đang dùng được |
-| `GET /me/shop`, `GET /me/shop-applications`, `POST /shop-applications` | Gian hàng của mình, hồ sơ mở shop của người mua |
+| `GET /shops/:id` | Gian hàng công khai kèm số sản phẩm, đã bán, điểm đánh giá |
+| `GET/PUT /me/shop`, `GET /me/shop-applications`, `POST /shop-applications` | Gian hàng của mình (sửa giới thiệu, giờ làm việc), hồ sơ mở shop của người mua |
 | `GET /admin/shop-applications`, `POST /admin/shop-applications/:id/approve`, `POST /admin/shop-applications/:id/reject` | Duyệt hoặc từ chối hồ sơ mở shop |
 | `GET /admin/shops` | Danh sách gian hàng đang hoạt động kèm chủ shop |
 | `GET/POST /seller/vouchers`, `POST /seller/vouchers/:code/status` | Voucher của shop: tạo, tạm dừng, mở lại |

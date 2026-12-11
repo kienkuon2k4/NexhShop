@@ -50,7 +50,7 @@ export function CartStep({ items, problems, blocked, voucher }: {
           {groupByShop(items).map(shop => (
             <div key={shop.sellerId} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
               <h2 className="px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-extrabold text-slate-900 flex items-center gap-1.5"><Store className="w-4 h-4 text-amber-500" /> {shop.shopName}</span>
+                <span className="font-extrabold text-slate-900 flex items-center gap-1.5"><Store className="w-4 h-4 text-amber-500" /> {shop.sellerId ? <Link href={routes.shop(shop.sellerId)} className="hover:underline">{shop.shopName}</Link> : shop.shopName}</span>
                 <span className="text-slate-500">Phí vận chuyển {formatVND(SHIPPING_FEE_PER_SHOP)}</span>
               </h2>
               <ul className="divide-y divide-slate-100">
