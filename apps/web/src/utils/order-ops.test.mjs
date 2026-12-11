@@ -59,6 +59,26 @@ test('dòng thời gian gồm mốc trạng thái và sự kiện đổi trả',
   assert.equal(ops.buildTimeline({ status: 'DELIVERED', createdAt: '12/11/2026 09:30' })[0].at, '12/11/2026 09:30');
 });
 
+test('hành trình giao hàng nằm giữa mốc bàn giao và giao thành công', () => {
+  const shipped = [
+    event('CREATED', { status: 'PENDING' }), event('STATUS_CHANGED', { status: 'PACKING' }),
+    event('STATUS_CHANGED', { status: 'SHIPPED', note: 'GHN · ABC123' }),
+    event('SHIPMENT_UPDATED', { label: 'Đang vận chuyển', note: 'Kho Hà Nội' }),
+    event('SHIPMENT_UPDATED', { label: 'Giao không thành công', note: 'Không gọi được' }),
+  ];
+  const steps = ops.buildTimeline({ status: 'SHIPPED', createdAt: 'x', events: shipped });
+  assert.deepEqual(steps.map(s => [s.label, s.done]), [
+    ['Đặt hàng thành công', true], ['Shop đang đóng gói', true], ['Đã bàn giao đơn vị vận chuyển', true],
+    ['Đang vận chuyển', true], ['Giao không thành công', true], ['Giao hàng thành công', false],
+  ]);
+  assert.equal(steps[2].note, 'GHN · ABC123');
+  assert.equal(steps[4].tone, 'danger');
+  // Hàng về shop, đơn bị hủy: bước hủy ở cuối.
+  const cancelled = ops.buildTimeline({ status: 'CANCELLED', createdAt: 'x', events: [...shipped, event('STATUS_CHANGED', { status: 'CANCELLED' })] });
+  assert.equal(cancelled.at(-1).tone, 'danger');
+  assert.equal(cancelled.filter(s => s.label === 'Đang vận chuyển').length, 1);
+});
+
 test('đơn bị hủy giữ các mốc đã qua và thêm bước hủy', () => {
   const steps = ops.buildTimeline({
     status: 'CANCELLED', createdAt: 'x',

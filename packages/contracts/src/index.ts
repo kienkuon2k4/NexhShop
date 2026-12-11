@@ -12,6 +12,7 @@ export * from './ordering.ts';
 export * from './payments.ts';
 export * from './promotions.ts';
 export * from './reviews.ts';
+export * from './shipping.ts';
 export * from './shopping.ts';
 export * from './shops.ts';
 export * from './support.ts';

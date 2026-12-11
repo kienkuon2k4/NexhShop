@@ -1,10 +1,11 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Eye, Package, Search } from 'lucide-react';
+import { Eye, MapPin, Package, Search } from 'lucide-react';
 import type { OrderDto } from '@nextshop/contracts';
 import { ContentLoading } from '@/components/marketplace/StoreFrame';
 import { OrderDetailModal } from '@/components/orders/OrderDetailModal';
+import { ShipmentInfo } from '@/components/orders/ShipmentInfo';
 import { coreApi, toUiOrder } from '@/lib/core-api';
 import { notify } from '@/lib/notify';
 import { useOrderSearch } from '@/lib/use-order-search';
@@ -12,6 +13,7 @@ import type { BuyerOrder, OrderStatus } from '@/types';
 import { formatVND } from '@/utils/format';
 import { ORDER_STATUS, PAYMENT_LABEL } from '@/utils/order-labels';
 import { ReturnRequestsPanel } from './ReturnRequestsPanel';
+import { ShipmentDialog, ShipmentProgressDialog } from './ShipmentDialogs';
 
 type Filter = 'ALL' | OrderStatus;
 
@@ -43,6 +45,8 @@ export function OrdersTab({ orders, ready, replaceOrder }: {
   // Lưu id (không lưu bản sao) để hộp chi tiết luôn hiện trạng thái mới nhất của đơn.
   const [openId, setOpenId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Hộp thoại vận đơn đang mở: nhập vận đơn (bàn giao, sửa) hoặc cập nhật hành trình.
+  const [shipping, setShipping] = useState<{ kind: 'shipment' | 'progress'; orderId: string } | null>(null);
 
   if (!ready) return <ContentLoading label="Đang tải đơn hàng..." />;
 
@@ -68,14 +72,22 @@ export function OrdersTab({ orders, ready, replaceOrder }: {
     });
     replaceOrder(toUiOrder(order));
   };
-  const nextButton = (order: BuyerOrder) => {
+  const nextButtons = (order: BuyerOrder) => {
     const step = NEXT_STEP[order.status];
-    return step && (
-      <button type="button" onClick={() => void advance(order, step.status)} disabled={busyId === order.id}
+    // Bàn giao thì phải nhập vận đơn trước.
+    const onStep = () => (step?.status === 'SHIPPED' ? setShipping({ kind: 'shipment', orderId: order.id }) : void advance(order, step!.status));
+    return step && (<>
+      {order.status === 'SHIPPED' && (
+        <button type="button" onClick={() => setShipping({ kind: order.shipment ? 'progress' : 'shipment', orderId: order.id })}
+          className="px-3 py-1.5 border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-lg cursor-pointer flex items-center gap-1.5">
+          <MapPin className="w-3.5 h-3.5" /> {order.shipment ? 'Cập nhật hành trình' : 'Nhập vận đơn'}
+        </button>
+      )}
+      <button type="button" onClick={onStep} disabled={busyId === order.id}
         className={`px-3.5 py-1.5 font-bold rounded-lg cursor-pointer disabled:opacity-60 disabled:cursor-wait ${step.className}`}>
         {step.label}
       </button>
-    );
+    </>);
   };
 
   const words = query.trim().toLowerCase();
@@ -85,6 +97,7 @@ export function OrdersTab({ orders, ready, replaceOrder }: {
     || order.shippingAddress.phone.includes(words)
     || order.items.some(item => item.product.title.toLowerCase().includes(words))));
   const open = orders.find(order => order.id === openId);
+  const shippingOrder = orders.find(order => order.id === shipping?.orderId);
 
   return (
     <div className="space-y-4">
@@ -137,18 +150,24 @@ export function OrdersTab({ orders, ready, replaceOrder }: {
               <p className="text-slate-500">
                 {order.shippingAddress.receiverName} · <strong className="text-rose-700">{formatVND(order.finalPrice)}</strong> · {PAYMENT_LABEL[order.paymentMethod]}
               </p>
+              <ShipmentInfo order={order} />
             </div>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button type="button" onClick={() => setOpenId(order.id)} className="px-3 py-1.5 border border-slate-300 hover:bg-slate-100 text-slate-700 font-bold rounded-lg cursor-pointer flex items-center gap-1.5">
                 <Eye className="w-3.5 h-3.5" /> Chi tiết
               </button>
-              {nextButton(order)}
+              {nextButtons(order)}
             </div>
           </li>
         ))}
       </ul>
 
-      {open && <OrderDetailModal order={open} forSeller footer={nextButton(open)} onClose={() => setOpenId(null)} />}
+      {open && <OrderDetailModal order={open} forSeller footer={nextButtons(open)} onClose={() => setOpenId(null)} />}
+      {shippingOrder && shipping?.kind === 'shipment' && <ShipmentDialog order={shippingOrder} onSaved={replaceOrder} onClose={() => setShipping(null)} />}
+      {shippingOrder && shipping?.kind === 'progress' && (
+        <ShipmentProgressDialog order={shippingOrder} onSaved={replaceOrder} onClose={() => setShipping(null)}
+          onEdit={() => setShipping({ kind: 'shipment', orderId: shippingOrder.id })} />
+      )}
     </div>
   );
 }

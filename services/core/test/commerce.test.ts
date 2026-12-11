@@ -447,6 +447,24 @@ describe('giữ hàng cho đơn (saga đặt hàng)', () => {
     assert.deepEqual(await stockOf('p-a'), { on_hand: 5, reserved: 0 });
   });
 
+  test('giao không thành công: hàng đã xuất về lại kho đúng một lần, không tính là đã bán', async () => {
+    const checkoutId = randomUUID();
+    reservedShops(await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 2 }], { checkoutId }));
+    const ref = { orderId: 'ord-a', checkoutId, sellerId: 'shop-a' };
+    const sold = async () => (await ctx.db.query(`SELECT sold_count FROM catalog.products WHERE id = 'p-a'`)).rows[0].sold_count;
+    await ctx.deliver(ORDER_SHIPPED, ref);
+    assert.deepEqual([await stockOf('p-a'), await sold()], [{ on_hand: 3, reserved: 0 }, 2]);
+    await ctx.deliver(ORDER_CANCELLED, { ...ref, reason: 'DELIVERY_FAILED' });
+    await ctx.deliver(ORDER_CANCELLED, { ...ref, reason: 'DELIVERY_FAILED' });
+    assert.deepEqual([await stockOf('p-a'), await sold()], [{ on_hand: 5, reserved: 0 }, 0]);
+    // Sự kiện hủy đến trước sự kiện xuất kho: trả phần đang giữ, xuất kho đến sau không trừ nữa.
+    const late = randomUUID();
+    reservedShops(await ctx.reserve('buyer', [{ productId: 'p-a', quantity: 1 }], { checkoutId: late }));
+    await ctx.deliver(ORDER_CANCELLED, { ...ref, checkoutId: late, reason: 'DELIVERY_FAILED' });
+    await ctx.deliver(ORDER_SHIPPED, { ...ref, checkoutId: late });
+    assert.deepEqual([await stockOf('p-a'), await sold()], [{ on_hand: 5, reserved: 0 }, 0]);
+  });
+
   test('trả hàng được duyệt thì nhập lại kho; sản phẩm đã xóa thì bỏ qua', async () => {
     const restock = await ctx.deliver(ORDER_RETURN_APPROVED, {
       orderId: 'ord-1', returnId: 'rt-1',

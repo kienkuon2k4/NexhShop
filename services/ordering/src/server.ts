@@ -8,7 +8,7 @@ import { migrate } from './data/db.ts';
 import { FlashGate } from './domain/flash-gate.ts';
 import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metrics';
 import { createRedis } from '@nextshop/platform/redis';
-import { sagaHandlers, startPaymentExpiry } from './events/saga.ts';
+import { sagaHandlers, startPaymentExpiry, startShippingSandbox } from './events/saga.ts';
 
 // Metrics Prometheus trên cổng nội bộ riêng (METRICS_PORT), không qua gateway.
 startMetricsServer(metricsPortFromEnv());
@@ -31,6 +31,7 @@ await new EventConsumer({
   db, broker, queue: 'ordering', handlers: sagaHandlers({ paymentTimeoutMs: config.paymentTimeoutMs, gate }), log: app.log,
 }).start();
 const expiry = startPaymentExpiry(db, app.log);
+const shipping = config.shippingSandbox && startShippingSandbox(db, app.log, config.shippingSandbox);
 
 await app.listen({ host: config.host, port: config.port });
 
@@ -41,6 +42,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     closing = true;
     app.log.info(`Nhận ${signal}, đang dừng...`);
     expiry.close();
+    shipping?.close();
     await app.close();
     await relay.close();
     await broker.close();

@@ -50,8 +50,21 @@ export function draftsFor(event: OrderStatusChangedPayload): Draft[] {
           ? [seller(`Người mua hủy đơn ${order}`, `Đơn ${money(event.total)} đã bị hủy.${reason}`)]
           : [buyer(`Đơn ${order} đã bị hủy`, `${event.shopName} đã hủy đơn.${reason}`, true)];
       }
-      return [buyer(`Đơn ${order}: ${event.label}`, `${event.shopName} cập nhật đơn của bạn.`,
+      if (event.status === 'DELIVERED' && event.actor === 'BUYER') {
+        return [seller(`Đơn ${order}: người mua đã nhận hàng`, `Đơn ${money(event.total)} đã hoàn tất.`)];
+      }
+      return [buyer(`Đơn ${order}: ${event.label}`, shipmentText(event) ?? `${event.shopName} cập nhật đơn của bạn.`,
         event.status === 'SHIPPED' || event.status === 'DELIVERED')];
+    case 'SHIPMENT_UPDATED':
+      switch (event.order?.shipment?.stage) {
+        case 'OUT_FOR_DELIVERY':
+          return [buyer(`Đơn ${order} đang được giao tới bạn`, event.note ?? 'Hãy để ý điện thoại để nhận hàng nhé.')];
+        case 'DELIVERY_FAILED':
+          return [buyer(`Đơn ${order} giao không thành công`,
+            `${event.note ? `Lý do: ${event.note}. ` : ''}${event.shopName} sẽ liên hệ để giao lại.`, true)];
+        default:
+          return [];
+      }
     case 'RETURN_REQUESTED':
       return [seller(`Yêu cầu trả hàng ${order}`, event.note ? `Lý do: ${event.note}` : 'Người mua gửi yêu cầu trả hàng.', true)];
     case 'RETURN_APPROVED':
@@ -66,6 +79,13 @@ export function draftsFor(event: OrderStatusChangedPayload): Draft[] {
       // Ghi chú nội bộ (vd. nhập lại kho) không cần báo.
       return [];
   }
+}
+
+/** Câu báo đơn giao bằng đơn vị nào; null: không phải lúc bàn giao, hoặc không có vận đơn. */
+function shipmentText({ status, order }: OrderStatusChangedPayload) {
+  if (status !== 'SHIPPED' || !order?.shipment) return null;
+  const { carrier, trackingCode } = order.shipment;
+  return `Giao bằng ${carrier}${trackingCode ? `, mã vận đơn ${trackingCode}` : ''}.`;
 }
 
 /** Chưa biết chuyển tiền hoàn vào đâu: nhờ người mua thêm tài khoản ngân hàng. */
@@ -94,6 +114,7 @@ function orderHtml(order: OrderSummary, total: number, role: Draft['role']) {
   const info = (label: string, value: string) => `<p style="margin:0 0 4px"><span style="color:#64748b">${label}:</span> ${escape(value)}</p>`;
   const due = order.paymentDueAt && new Date(order.paymentDueAt)
     .toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' });
+  const { shipment } = order;
   return `<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px;margin:0 0 16px">
 ${items.join('\n')}
 ${line('Tiền hàng', money(order.subtotal), 'padding-top:12px')}
@@ -105,6 +126,8 @@ ${line('Tổng cộng', money(total), 'font-weight:bold;font-size:16px')}
 ${info('Thanh toán', PAYMENT_LABELS[order.paymentMethod])}
 ${due ? info('Hạn thanh toán', due) : ''}
 ${role === 'buyer' ? info('Giao tới', order.shipTo) : ''}
+${shipment ? info('Vận chuyển', [shipment.carrier, shipment.trackingCode].filter(Boolean).join(' · ')) : ''}
+${shipment?.trackUrl ? `<p style="margin:0"><a href="${escape(shipment.trackUrl)}" style="color:#0369a1">Tra cứu hành trình</a></p>` : ''}
 </div>`;
 }
 

@@ -1,4 +1,4 @@
-import type { Browser, Page } from '@playwright/test';
+import type { Browser, Locator, Page } from '@playwright/test';
 import { ACCOUNTS, FRYER, addFryer, checkout, expect, fillLogin, signIn, test } from './helpers';
 
 /** Quản trị viên đánh dấu đã hoàn tiền cho đơn. */
@@ -105,19 +105,37 @@ test('giỏ hàng và yêu thích theo tài khoản sang trình duyệt khác', 
   await other.close();
 });
 
-/** Mua COD, shop giao hàng, người mua trả hàng và shop duyệt: đơn đang chờ hoàn tiền. */
-async function returnCodOrder(page: Page, browser: Browser) {
+/** Người mua đặt COD một nồi chiên; trả về trang của shop đang mở danh sách đơn và dòng của đơn đó. */
+async function sellerWithCodOrder(page: Page, browser: Browser) {
   await signIn(page, 'customer');
-  await page.request.delete('/api/v1/payments/refund-account');
   await addFryer(page);
   const orderNumber = await checkout(page, 'COD');
-
-  const sellerContext = await browser.newContext({ baseURL: test.info().project.use.baseURL });
-  const seller = await sellerContext.newPage();
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const seller = await context.newPage();
   await signIn(seller, 'seller');
   await seller.goto('/kenh-nguoi-ban?tab=orders');
   const row = seller.getByTestId('seller-order').filter({ hasText: orderNumber });
-  for (const step of ['Xác nhận & đóng gói', 'Bàn giao vận chuyển', 'Khách đã nhận hàng']) await row.getByRole('button', { name: step }).click();
+  return { context, seller, row, orderNumber };
+}
+
+/** Shop đóng gói rồi bàn giao cho đơn vị vận chuyển. */
+async function ship(seller: Page, row: Locator, carrier: string, trackingCode?: string) {
+  await row.getByRole('button', { name: 'Xác nhận & đóng gói' }).click();
+  await row.getByRole('button', { name: 'Bàn giao vận chuyển' }).click();
+  const dialog = seller.getByRole('dialog', { name: /Bàn giao vận chuyển/ });
+  await dialog.getByLabel('Đơn vị vận chuyển').selectOption({ label: carrier });
+  if (trackingCode) await dialog.getByLabel('Mã vận đơn').fill(trackingCode);
+  await dialog.getByRole('button', { name: 'Bàn giao', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(row).toContainText('Đang giao');
+}
+
+/** Mua COD, shop giao hàng, người mua trả hàng và shop duyệt: đơn đang chờ hoàn tiền. */
+async function returnCodOrder(page: Page, browser: Browser) {
+  const { context: sellerContext, seller, row, orderNumber } = await sellerWithCodOrder(page, browser);
+  await page.request.delete('/api/v1/payments/refund-account');
+  await ship(seller, row, 'Shop tự giao');
+  await row.getByRole('button', { name: 'Khách đã nhận hàng' }).click();
   await expect(row).toContainText('Đã giao');
 
   await page.goto('/tai-khoan');
@@ -156,6 +174,77 @@ test('trả hàng COD: người mua không có tài khoản, quản trị viên 
   const { card, orderNumber } = await returnCodOrder(page, browser);
   await refundAsAdmin(browser, orderNumber);
   await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Đã hoàn');
+});
+
+test('vận đơn: shop nhập mã và cập nhật hành trình, người mua tra cứu rồi xác nhận đã nhận hàng', async ({ page, browser }) => {
+  const { context, seller, row, orderNumber } = await sellerWithCodOrder(page, browser);
+  const code = `E2E${Date.now()}`;
+  await ship(seller, row, 'Giao Hàng Nhanh (GHN)', code.toLowerCase());
+  await expect(row).toContainText(code);
+  await row.getByRole('button', { name: 'Cập nhật hành trình' }).click();
+  const dialog = seller.getByRole('dialog', { name: /Hành trình giao hàng/ });
+  await dialog.getByLabel('Đang vận chuyển').check();
+  await dialog.getByLabel('Ghi chú cho người mua').fill('Kho Cầu Giấy');
+  await dialog.getByRole('button', { name: 'Cập nhật', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await context.close();
+
+  await page.goto('/tai-khoan');
+  const card = page.getByTestId('order-card').filter({ hasText: orderNumber });
+  await expect(card.getByTestId('shipment')).toContainText(code);
+  await expect(card.getByTestId('shipment')).toContainText('Đang vận chuyển');
+  await expect(card.getByRole('link', { name: 'Tra cứu' })).toHaveAttribute('href', `https://donhang.ghn.vn/?order_code=${code}`);
+  await card.getByRole('button', { name: 'Chi tiết' }).click();
+  await expect(page.getByTestId('order-timeline')).toContainText('Kho Cầu Giấy');
+  await page.getByRole('dialog').getByRole('button', { name: 'Đóng' }).click();
+  await card.getByRole('button', { name: 'Đã nhận được hàng' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Đã nhận được hàng' }).click();
+  await expect(card).toContainText('✓ Đã giao hàng');
+  await expect(card.getByRole('button', { name: /Trả hàng/ })).toBeVisible();
+});
+
+test('vận đơn: giao không thành công, hàng về shop thì đơn hủy và tồn kho trở lại như cũ', async ({ page, browser }) => {
+  const stock = async () => {
+    const { products } = await (await page.request.get('/api/v1/catalog/products?ids=shopee-philips-hd9280')).json() as { products: { stockQuantity: number }[] };
+    return products[0].stockQuantity;
+  };
+  const before = await stock();
+  const { context, seller, row, orderNumber } = await sellerWithCodOrder(page, browser);
+  await ship(seller, row, 'Shop tự giao');
+  await expect.poll(stock).toBe(before - 1);
+  await row.getByRole('button', { name: 'Cập nhật hành trình' }).click();
+  const dialog = seller.getByRole('dialog', { name: /Hành trình giao hàng/ });
+  await expect(dialog.getByRole('button', { name: 'Hàng đã về shop' })).toBeHidden();
+  await dialog.getByLabel('Giao không thành công').check();
+  await dialog.getByLabel('Ghi chú cho người mua').fill('Không gọi được người nhận');
+  await dialog.getByRole('button', { name: 'Cập nhật', exact: true }).click();
+  await expect(row).toContainText('Giao không thành công');
+  await row.getByRole('button', { name: 'Cập nhật hành trình' }).click();
+  await dialog.getByRole('button', { name: 'Hàng đã về shop' }).click();
+  await seller.getByRole('button', { name: 'Hàng đã về, hủy đơn' }).click();
+  await expect(row).toContainText('Đã hủy');
+  await expect.poll(stock).toBe(before);
+  await context.close();
+  await page.goto('/tai-khoan');
+  const card = page.getByTestId('order-card').filter({ hasText: orderNumber });
+  await expect(card).toContainText('Đã hủy');
+  await card.getByRole('button', { name: 'Chi tiết' }).click();
+  await expect(page.getByTestId('order-timeline')).toContainText('Không gọi được người nhận');
+});
+
+test('NextShip giả lập: hành trình tự chạy đến khi giao xong', async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const { context, seller, row, orderNumber } = await sellerWithCodOrder(page, browser);
+  await ship(seller, row, 'NextShip (giả lập)');
+  await expect(row.getByTestId('shipment')).toContainText(/NS\d+/);
+  await expect(row).toContainText('✓ Đã giao hàng', { timeout: 90_000 });
+  await context.close();
+  await page.goto('/tai-khoan');
+  const card = page.getByTestId('order-card').filter({ hasText: orderNumber });
+  await card.getByRole('button', { name: 'Chi tiết' }).click();
+  for (const text of ['Đã đến kho trung chuyển', 'Đang giao tới người nhận', 'Giao hàng thành công']) {
+    await expect(page.getByTestId('order-timeline')).toContainText(text);
+  }
 });
 
 test('người bán đặt tồn kho từng phân loại: phân loại hết hàng thì không chọn mua được', async ({ page, browser }) => {

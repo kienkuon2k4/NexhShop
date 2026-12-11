@@ -34,6 +34,7 @@ export async function buildApp({ config, db, keySet, addresses, gate = null }: A
   await app.register(async scope => orderingRoutes(scope, {
     db,
     gate,
+    sandbox: config.shippingSandbox,
     addresses: addresses ?? httpAddressBook(createInternalClient({
       name: 'tài khoản', baseUrl: config.identityUrl, key: config.internalApiKey,
     })),

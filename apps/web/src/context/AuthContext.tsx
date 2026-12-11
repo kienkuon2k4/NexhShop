@@ -45,6 +45,8 @@ interface AuthContextType {
   /** Thanh toán (giả lập) các đơn trả trước của một lần đặt hàng. */
   payCheckout: (checkoutId: string) => Promise<BuyerOrder[]>;
   cancelOrder: (orderId: string) => Promise<void>;
+  /** Người mua báo đã nhận được hàng của đơn đang giao. */
+  confirmReceived: (orderId: string) => Promise<void>;
   requestReturn: (orderId: string, input: {
     items: { productId: string; variant?: string; quantity: number }[];
     reason: string;
@@ -257,6 +259,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     mergeOrders([toUiOrder(order)]);
   };
 
+  const confirmReceived = async (orderId: string) => {
+    const { order } = await coreApi<{ order: OrderDto }>(`/me/orders/${encodeURIComponent(orderId)}/received`, { method: 'POST' });
+    mergeOrders([toUiOrder(order)]);
+  };
+
   const requestReturn: AuthContextType['requestReturn'] = async (orderId, input) => {
     const { order } = await coreApi<{ order: OrderDto }>(`/me/orders/${encodeURIComponent(orderId)}/returns`, {
       method: 'POST', body: input,
@@ -387,6 +394,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       placeOrder,
       payCheckout,
       cancelOrder,
+      confirmReceived,
       requestReturn
     }}>
       {children}

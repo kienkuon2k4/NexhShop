@@ -98,6 +98,26 @@ describe('mẫu thông báo', () => {
     assert.deepEqual(draftsFor(event({ type: 'RESTOCKED' })), []);
   });
 
+  test('vận đơn: báo đơn vị và mã, đang giao, giao thất bại (có email); người mua tự nhận thì báo shop', () => {
+    const order = (stage: string, trackUrl: string | null = null): OrderStatusChangedPayload['order'] => ({
+      items: [{ title: 'Áo', variant: null, quantity: 1, unitPrice: 220_000 }], subtotal: 220_000, shippingFee: 30_000, discount: 0,
+      paymentMethod: 'COD', shipTo: 'An', paymentDueAt: null, shipment: { carrier: 'GHN', trackingCode: 'ABC123', trackUrl, stage },
+    });
+    const update = (stage: string, note: string | null = null) => draftsFor(event({ type: 'SHIPMENT_UPDATED', note, order: order(stage) }));
+    const [handed] = draftsFor(event({ order: order('HANDED_OVER') }));
+    assert.equal(handed.body, 'Giao bằng GHN, mã vận đơn ABC123.');
+    assert.deepEqual(update('IN_TRANSIT'), []);
+    assert.deepEqual(update('OUT_FOR_DELIVERY').map(d => [d.userId, d.email]), [['buyer', false]]);
+    const [failed] = update('DELIVERY_FAILED', 'Không gọi được');
+    assert.deepEqual([failed.userId, failed.email, failed.body], ['buyer', true, 'Lý do: Không gọi được. Shop A sẽ liên hệ để giao lại.']);
+    assert.deepEqual(draftsFor(event({ status: 'DELIVERED', actor: 'BUYER' })).map(d => d.userId), ['shop']);
+    assert.deepEqual(draftsFor(event({ status: 'DELIVERED', actor: 'SYSTEM' })).map(d => d.userId), ['buyer']);
+
+    const payload = event({ order: order('HANDED_OVER', 'https://giao.test/?ma=1&x="2') });
+    const html = emailHtml(handed, 'https://shop.test', payload);
+    assert.ok(html.includes('GHN · ABC123') && html.includes('href="https://giao.test/?ma=1&amp;x=&quot;2"'));
+  });
+
   test('email escape nội dung', () => {
     const html = emailHtml({ title: '<script>x</script>', body: 'a & "b"', link: '/x?a=1&b=2', role: 'buyer' }, 'https://shop.test');
     assert.ok(!html.includes('<script>'));

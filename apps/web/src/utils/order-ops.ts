@@ -1,5 +1,5 @@
 import type { OrderActor, OrderEventDto, ReturnDto } from '@nextshop/contracts';
-import { DEFAULT_LOW_STOCK_THRESHOLD } from '@nextshop/contracts';
+import { DEFAULT_LOW_STOCK_THRESHOLD, SHIPMENT_STAGE_LABELS } from '@nextshop/contracts';
 import type { BuyerOrder, Product } from '@/types';
 
 // Hàm hiển thị cho vận hành đơn hàng & tồn kho. Dữ liệu (nhật ký, yêu cầu trả hàng, ngưỡng tồn kho)
@@ -93,8 +93,8 @@ const STATUS_FLOW: Array<{ status: BuyerOrder['status']; label: string }> = [
 ];
 
 /**
- * Dòng thời gian của đơn: các mốc trạng thái (giờ lấy từ nhật ký), sau đó là các sự kiện
- * phát sinh như hủy đơn, đổi trả, hoàn kho.
+ * Dòng thời gian của đơn: các mốc trạng thái (giờ lấy từ nhật ký), hành trình giao hàng nằm ngay sau mốc bàn giao,
+ * sau cùng là các sự kiện phát sinh như hủy đơn, đổi trả, hoàn kho.
  */
 export function buildTimeline(
   order: Pick<BuyerOrder, 'status' | 'createdAt' | 'placedAt' | 'events'>,
@@ -109,13 +109,18 @@ export function buildTimeline(
       key: s.status,
       label: s.label,
       actor: logged?.actor ?? (index === 0 ? 'BUYER' : index === 3 ? 'SYSTEM' : 'SELLER'),
+      note: (logged?.type === 'STATUS_CHANGED' && logged.note) || undefined,
       at: logged?.at ?? (index === 0 ? order.placedAt ?? order.createdAt : undefined),
       done,
       tone: done && index === 3 ? 'success' : 'default',
     };
   });
+  steps.splice(STATUS_FLOW.findIndex(s => s.status === 'SHIPPED') + 1, 0, ...events.filter(e => e.type === 'SHIPMENT_UPDATED').map((e): TimelineStep => ({
+    key: e.id, label: e.label, actor: e.actor, note: e.note ?? undefined, at: e.at, done: true,
+    tone: e.label === SHIPMENT_STAGE_LABELS.DELIVERY_FAILED ? 'danger' : 'default',
+  })));
   for (const e of events) {
-    if (e.type === 'CREATED' || (e.type === 'STATUS_CHANGED' && e.status !== 'CANCELLED')) continue;
+    if (e.type === 'CREATED' || e.type === 'SHIPMENT_UPDATED' || (e.type === 'STATUS_CHANGED' && e.status !== 'CANCELLED')) continue;
     steps.push({
       key: e.id,
       label: e.label,

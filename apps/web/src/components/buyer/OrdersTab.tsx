@@ -40,7 +40,7 @@ type Dialog =
 
 export function OrdersTab() {
   const router = useRouter();
-  const { buyerOrders, buyerOrdersLoaded, cancelOrder, payCheckout } = useAuth();
+  const { buyerOrders, buyerOrdersLoaded, cancelOrder, confirmReceived, payCheckout } = useAuth();
   const { addToCart } = useMarketplace();
   const [filter, setFilter] = useState<Filter>('ALL');
   const [query, setQuery] = useOrderSearch();
@@ -70,6 +70,13 @@ export function OrdersTab() {
       confirmLabel: 'Hủy đơn', cancelLabel: 'Giữ đơn', danger: true,
     });
     if (ok) await run(order, async () => { await cancelOrder(order.id); notify.success('Đã hủy đơn.'); }, 'Không hủy được đơn. Vui lòng thử lại.');
+  };
+  const received = async (order: BuyerOrder) => {
+    const ok = await confirmDialog({
+      title: `Đã nhận được đơn ${order.orderNumber}?`, message: 'Chỉ xác nhận khi bạn đã nhận và kiểm tra hàng. Sau đó bạn vẫn gửi được yêu cầu trả hàng.',
+      confirmLabel: 'Đã nhận được hàng', cancelLabel: 'Chưa',
+    });
+    if (ok) await run(order, async () => { await confirmReceived(order.id); notify.success('Cảm ơn bạn đã xác nhận nhận hàng.'); }, 'Không xác nhận được. Vui lòng thử lại.');
   };
   const pay = (order: BuyerOrder) => run(order, async () => {
     await payCheckout(order.checkoutId!);
@@ -151,6 +158,7 @@ export function OrdersTab() {
           onReview={product => setDialog({ kind: 'review', product })}
           onPay={() => pay(order)}
           onCancel={() => cancel(order)}
+          onReceived={() => received(order)}
           onReorder={() => reorder(order)}
         />
       ))}

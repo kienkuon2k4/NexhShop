@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { z } from 'zod';
 import {
+  CARRIERS,
   CHECKOUT_REQUESTED,
   DELIVERY_ESTIMATES,
   ORDER_CANCELLED,
@@ -12,9 +13,12 @@ import {
   ORDER_TRANSITIONS,
   PAYMENT_REFUND_REQUIRED,
   PAYMENT_REQUESTED,
+  SHIPMENT_STAGE_LABELS,
   commissionFee,
   returnRefund,
+  trackingUrl,
   type AddressDto,
+  type Carrier,
   type CheckoutDto,
   type CheckoutStatus,
   type OrderActor,
@@ -31,6 +35,9 @@ import {
   type PaymentRequestedPayload,
   type PaymentSucceededPayload,
   type ReturnDto,
+  type ShipmentInput,
+  type ShipmentProgress,
+  type ShipmentStage,
   type ShippingMethod,
   type ShopOrderStatus,
   type StockRejectedPayload,
@@ -70,6 +77,10 @@ type OrderRow = {
   paid_at: Date | null;
   refund_amount: string | null;
   refunded_at: Date | null;
+  carrier: Carrier | null;
+  tracking_code: string | null;
+  shipping_stage: ShipmentStage | null;
+  shipping_next_at: Date | null;
   created_at: Date;
   updated_at: Date;
 };
@@ -169,6 +180,10 @@ async function loadOrders(q: Queryable, where: string, params: unknown[], limit 
     paidAt: row.paid_at?.toISOString() ?? null,
     refund: row.refund_amount === null ? null
       : { amount: Number(row.refund_amount), refundedAt: row.refunded_at?.toISOString() ?? null },
+    shipment: row.carrier && row.shipping_stage && {
+      carrier: row.carrier, trackingCode: row.tracking_code, stage: row.shipping_stage,
+      automatic: row.status === 'SHIPPED' && row.shipping_next_at !== null,
+    },
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     items: (itemsByOrder.get(row.id) ?? []).map((item): OrderItemDto => ({
@@ -271,6 +286,10 @@ async function addEvent(client: Queryable, orderId: string, event: {
       shipTo: [address.receiverName, address.phone, address.addressLine, address.ward, address.district, address.city]
         .filter(Boolean).join(', '),
       paymentDueAt: order.status === 'AWAITING_PAYMENT' ? order.payment_due_at?.toISOString() ?? null : null,
+      shipment: order.carrier && order.shipping_stage && {
+        carrier: CARRIERS[order.carrier].label, trackingCode: order.tracking_code,
+        trackUrl: trackingUrl(order.carrier, order.tracking_code), stage: order.shipping_stage,
+      },
     },
   };
   await enqueueEvent(client, { producer: PRODUCER, type: ORDER_STATUS_CHANGED, correlationId: order.checkout_id, payload });
@@ -498,18 +517,22 @@ export async function recordRefund(client: Queryable, { orderId, returnId, refun
 }
 
 /**
- * Đổi trạng thái đơn. Người bán xử lý đơn của shop mình; người mua chỉ hủy được đơn chưa được shop xác nhận.
- * Hủy và bàn giao vận chuyển báo kho (trả lại hàng đã giữ / trừ hàng khỏi kho); giao thành công báo core để mở đánh giá.
+ * Đổi trạng thái đơn. Người bán xử lý đơn của shop mình; người mua chỉ hủy được đơn chưa được shop xác nhận và báo đã
+ * nhận đơn đang giao. Hủy và bàn giao vận chuyển báo kho (trả lại hàng đã giữ / trừ hàng khỏi kho); giao thành công báo
+ * core để mở đánh giá. Đơn đang giao chỉ hủy được khi giao không thành công và hàng đã về shop.
  */
 export async function changeStatus(db: Db, actor: UserDto, orderId: string, next: ShopOrderStatus, options: {
-  asBuyer?: boolean; note?: string;
+  asBuyer?: boolean; note?: string; shipment?: ShipmentInput; sandbox?: ShippingSandbox | null;
 } = {}) {
   await withTransaction(db, async client => {
     const order = await lockOrder(client, orderId);
     const owns = options.asBuyer ? order?.buyer_id === actor.id : actor.role === 'ADMIN' || order?.seller_id === actor.id;
     if (!order || !owns) throw notFound('đơn hàng');
     if (order.status === next) return;
-    if (options.asBuyer && (next !== 'CANCELLED' || !['PENDING', 'AWAITING_PAYMENT'].includes(order.status))) {
+    if (options.asBuyer && next === 'DELIVERED' && order.status !== 'SHIPPED') {
+      throw new AppError(409, 'INVALID_TRANSITION', 'Chỉ xác nhận đã nhận hàng được với đơn đang giao.');
+    }
+    if (options.asBuyer && next !== 'DELIVERED' && (next !== 'CANCELLED' || !['PENDING', 'AWAITING_PAYMENT'].includes(order.status))) {
       throw new AppError(409, 'INVALID_TRANSITION', 'Chỉ hủy được đơn chưa được shop xác nhận.');
     }
     // Chuyển từ chờ thanh toán sang chờ xác nhận chỉ do thanh toán (payCheckout).
@@ -521,36 +544,140 @@ export async function changeStatus(db: Db, actor: UserDto, orderId: string, next
         `Không thể chuyển đơn từ "${STATUS_LABELS[order.status]}" sang "${STATUS_LABELS[next]}".`);
     }
     const actorKind: OrderActor = options.asBuyer ? 'BUYER' : actorOf(actor);
-    if (next === 'CANCELLED') {
+    const by = { actor: actorKind, actorId: actor.id, note: options.note };
+    if (next === 'CANCELLED' && order.status === 'SHIPPED') {
+      if (order.shipping_stage !== 'DELIVERY_FAILED') {
+        throw new AppError(409, 'INVALID_TRANSITION', 'Đơn đang giao chỉ hủy được sau khi giao không thành công và hàng đã về shop.');
+      }
       await cancelLocked(client, order, {
-        reason: options.asBuyer ? 'BUYER' : 'SELLER', actor: actorKind, actorId: actor.id, note: options.note,
+        ...by, reason: 'DELIVERY_FAILED', note: ['Giao không thành công, hàng đã về shop.', options.note].filter(Boolean).join(' '),
       });
       return;
     }
-    await client.query(`UPDATE ordering.orders SET status = $2, updated_at = now() WHERE id = $1`, [orderId, next]);
-    await addEvent(client, orderId, {
-      type: 'STATUS_CHANGED', label: STATUS_EVENT_LABELS[next], actor: actorKind, actorId: actor.id, status: next, note: options.note,
-    });
-    const ref = { orderId, checkoutId: order.checkout_id, sellerId: order.seller_id };
+    if (next === 'CANCELLED') {
+      await cancelLocked(client, order, { ...by, reason: options.asBuyer ? 'BUYER' : 'SELLER' });
+      return;
+    }
     if (next === 'SHIPPED') {
-      await enqueueEvent(client, { producer: PRODUCER, type: ORDER_SHIPPED, payload: ref, correlationId: order.checkout_id });
+      if (!options.shipment) throw new AppError(400, 'SHIPMENT_REQUIRED', 'Hãy chọn đơn vị vận chuyển.');
+      const shipment = await saveShipment(client, order, options.shipment, options.sandbox ?? null);
+      by.note = [shipment, options.note].filter(Boolean).join(' · ');
     }
-    if (next === 'DELIVERED') {
-      const productIds = [...new Set((await purchasedLines(client, orderId)).map(line => line.product_id))];
-      await enqueueEvent(client, {
-        producer: PRODUCER, type: ORDER_DELIVERED, correlationId: order.checkout_id,
-        payload: {
-          orderId, buyerId: order.buyer_id, productIds,
-          settlement: {
-            sellerId: order.seller_id, shopName: order.shop_name, orderNumber: order.order_number, total: Number(order.total),
-            subtotal: Number(order.subtotal), commissionRate: Number(order.commission_rate),
-            paymentMethod: order.payment_method, deliveredAt: new Date().toISOString(),
-          },
-        },
-      });
-    }
+    await moveLocked(client, order, next, by);
   });
   return loadOrder(db, orderId);
+}
+
+/** Chuyển một đơn đã khóa sang trạng thái kế (không phải hủy) và báo các service liên quan. */
+async function moveLocked(client: Queryable, order: OrderRow, next: ShopOrderStatus, by: {
+  actor: OrderActor; actorId: string | null; note?: string;
+}) {
+  const orderId = order.id;
+  await client.query(`UPDATE ordering.orders SET status = $2, updated_at = now() WHERE id = $1`, [orderId, next]);
+  await addEvent(client, orderId, { type: 'STATUS_CHANGED', label: STATUS_EVENT_LABELS[next], status: next, ...by });
+  if (next === 'SHIPPED') {
+    await enqueueEvent(client, {
+      producer: PRODUCER, type: ORDER_SHIPPED, correlationId: order.checkout_id,
+      payload: { orderId, checkoutId: order.checkout_id, sellerId: order.seller_id },
+    });
+  }
+  if (next === 'DELIVERED') {
+    const productIds = [...new Set((await purchasedLines(client, orderId)).map(line => line.product_id))];
+    await enqueueEvent(client, {
+      producer: PRODUCER, type: ORDER_DELIVERED, correlationId: order.checkout_id,
+      payload: {
+        orderId, buyerId: order.buyer_id, productIds,
+        settlement: {
+          sellerId: order.seller_id, shopName: order.shop_name, orderNumber: order.order_number, total: Number(order.total),
+          subtotal: Number(order.subtotal), commissionRate: Number(order.commission_rate),
+          paymentMethod: order.payment_method, deliveredAt: new Date().toISOString(),
+        },
+      },
+    });
+  }
+}
+
+// ---------- Vận đơn ----------
+
+/** NextShip giả lập đang bật: mỗi chặng kéo dài `stepMs`. */
+export type ShippingSandbox = { stepMs: number };
+
+/** Ghi vận đơn cho đơn đã khóa; trả về mô tả để ghi vào nhật ký đơn. */
+async function saveShipment(client: Queryable, order: OrderRow, input: ShipmentInput, sandbox: ShippingSandbox | null) {
+  const { label, tracking } = CARRIERS[input.carrier];
+  if (tracking === 'AUTO' && !sandbox) throw new AppError(400, 'CARRIER_UNAVAILABLE', `${label} đang tắt. Hãy chọn đơn vị khác.`);
+  // Mã NextShip suy từ mã đơn nên không trùng: NX-2026-000123 → NS2026000123.
+  const code = tracking === 'AUTO' ? order.order_number.replace(/^NX/, 'NS').replaceAll('-', '') : input.trackingCode;
+  await client.query(`
+    UPDATE ordering.orders SET carrier = $2, tracking_code = $3, shipping_stage = COALESCE(shipping_stage, 'HANDED_OVER'),
+      shipping_next_at = $4, updated_at = now() WHERE id = $1`,
+  [order.id, input.carrier, code, tracking === 'AUTO' ? new Date(Date.now() + sandbox!.stepMs) : null]);
+  return code ? `${label} · ${code}` : label;
+}
+
+/** Khóa đơn đang giao của shop để cập nhật vận đơn. */
+async function lockShippedOrder(client: Queryable, actor: UserDto, orderId: string) {
+  const order = await lockOrder(client, orderId);
+  if (!order || (actor.role !== 'ADMIN' && order.seller_id !== actor.id)) throw notFound('đơn hàng');
+  if (order.status !== 'SHIPPED') throw new AppError(409, 'NOT_SHIPPED', 'Chỉ cập nhật được vận đơn của đơn đang giao.');
+  return order;
+}
+
+/** Shop sửa đơn vị vận chuyển hoặc mã vận đơn (nhập nhầm, đổi đơn vị). */
+export async function updateShipment(db: Db, actor: UserDto, orderId: string, input: ShipmentInput, sandbox: ShippingSandbox | null) {
+  await withTransaction(db, async client => {
+    const order = await lockShippedOrder(client, actor, orderId);
+    if (order.carrier === input.carrier && (input.carrier === 'NEXTSHIP' || order.tracking_code === input.trackingCode)) return;
+    const note = await saveShipment(client, order, input, sandbox);
+    await addEvent(client, orderId, {
+      type: 'SHIPMENT_UPDATED', label: 'Cập nhật vận đơn', actor: actorOf(actor), actorId: actor.id, note,
+    });
+  });
+  return loadOrder(db, orderId);
+}
+
+/** Shop báo chặng mới của đơn đang giao. Đơn NextShip giả lập được cập nhật tay thì thôi tự chạy. */
+export async function progressShipment(db: Db, actor: UserDto, orderId: string, { stage, note }: ShipmentProgress) {
+  await withTransaction(db, async client => {
+    const order = await lockShippedOrder(client, actor, orderId);
+    if (!order.carrier) throw new AppError(409, 'SHIPMENT_REQUIRED', 'Hãy nhập vận đơn trước khi cập nhật hành trình.');
+    // Cùng chặng mà không ghi gì thêm: bấm trùng, không ghi lại.
+    if (order.shipping_stage === stage && !note) return;
+    await moveShipment(client, order, stage, { actor: actorOf(actor), actorId: actor.id, note }, null);
+  });
+  return loadOrder(db, orderId);
+}
+
+async function moveShipment(client: Queryable, order: OrderRow, stage: ShipmentStage, by: {
+  actor: OrderActor; actorId: string | null; note?: string;
+}, nextAt: Date | null) {
+  await client.query(`UPDATE ordering.orders SET shipping_stage = $2, shipping_next_at = $3, updated_at = now() WHERE id = $1`,
+    [order.id, stage, nextAt]);
+  await addEvent(client, order.id, { type: 'SHIPMENT_UPDATED', label: SHIPMENT_STAGE_LABELS[stage], ...by });
+}
+
+/**
+ * NextShip giả lập: đưa các đơn đến hạn sang chặng kế (bàn giao → đang vận chuyển → đang giao → giao thành công).
+ * Nhiều bản service chạy cùng lúc không làm trùng nhờ SKIP LOCKED. Trả về số đơn đã chuyển.
+ */
+export async function advanceSandboxShipments(db: Db, { stepMs }: ShippingSandbox, now = new Date(), batchSize = 50) {
+  return withTransaction(db, async client => {
+    const { rows } = await client.query<OrderRow>(`
+      SELECT * FROM ordering.orders WHERE status = 'SHIPPED' AND shipping_next_at <= $1
+      ORDER BY shipping_next_at LIMIT ${batchSize} FOR UPDATE SKIP LOCKED`, [now]);
+    const by = { actor: 'SYSTEM' as const, actorId: null };
+    const nextAt = new Date(now.getTime() + stepMs);
+    for (const order of rows) {
+      if (order.shipping_stage === 'HANDED_OVER') {
+        await moveShipment(client, order, 'IN_TRANSIT', { ...by, note: `Đã đến kho trung chuyển ${order.shipping_address.city}` }, nextAt);
+      } else if (order.shipping_stage === 'IN_TRANSIT') {
+        await moveShipment(client, order, 'OUT_FOR_DELIVERY', by, nextAt);
+      } else {
+        await moveLocked(client, order, 'DELIVERED', by);
+      }
+    }
+    return rows.length;
+  });
 }
 
 /**

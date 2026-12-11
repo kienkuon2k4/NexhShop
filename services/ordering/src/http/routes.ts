@@ -1,9 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
+  CARRIERS,
+  carrierSchema,
   checkoutRequestSchema,
   createReturnRequestSchema,
   resolveReturnRequestSchema,
+  shipmentInputSchema,
+  shipmentProgressSchema,
   updateOrderStatusRequestSchema,
 } from '@nextshop/contracts';
 import { requireRole, requireUser } from '@nextshop/platform/auth';
@@ -17,8 +21,8 @@ const params = z.object({ id: z.string().min(1).max(100) });
 const checkoutParams = z.object({ id: z.uuid() });
 const cancelSchema = z.object({ note: z.string().trim().max(500).optional() }).default({});
 
-export async function orderingRoutes(app: FastifyInstance, { db, addresses, gate }: {
-  db: Db; addresses: AddressBook; gate: FlashGate | null;
+export async function orderingRoutes(app: FastifyInstance, { db, addresses, gate, sandbox }: {
+  db: Db; addresses: AddressBook; gate: FlashGate | null; sandbox: repo.ShippingSandbox | null;
 }) {
   // ---- Người mua ----
   // Nhận yêu cầu ngay (202); kho giữ hàng bất đồng bộ. Client hỏi lại GET /me/checkouts/:id để biết kết quả.
@@ -53,6 +57,11 @@ export async function orderingRoutes(app: FastifyInstance, { db, addresses, gate
     return { order: await repo.changeStatus(db, requireUser(request), id, 'CANCELLED', { asBuyer: true, note }) };
   });
 
+  app.post('/me/orders/:id/received', async request => {
+    const { id } = params.parse(request.params);
+    return { order: await repo.changeStatus(db, requireUser(request), id, 'DELIVERED', { asBuyer: true }) };
+  });
+
   app.post('/me/orders/:id/returns', async (request, reply) => {
     const { id } = params.parse(request.params);
     const input = createReturnRequestSchema.parse(request.body);
@@ -68,8 +77,23 @@ export async function orderingRoutes(app: FastifyInstance, { db, addresses, gate
 
   app.post('/seller/orders/:id/status', seller, async request => {
     const { id } = params.parse(request.params);
-    const { status, note } = updateOrderStatusRequestSchema.parse(request.body);
-    return { order: await repo.changeStatus(db, requireUser(request), id, status, { note }) };
+    const { status, note, shipment } = updateOrderStatusRequestSchema.parse(request.body);
+    return { order: await repo.changeStatus(db, requireUser(request), id, status, { note, shipment, sandbox }) };
+  });
+
+  // Các đơn vị vận chuyển shop chọn được (NextShip giả lập chỉ khi bật SHIPPING_SANDBOX).
+  app.get('/seller/orders/carriers', seller, async () => ({
+    carriers: carrierSchema.options.filter(id => sandbox || CARRIERS[id].tracking !== 'AUTO'),
+  }));
+
+  app.put('/seller/orders/:id/shipment', seller, async request => {
+    const { id } = params.parse(request.params);
+    return { order: await repo.updateShipment(db, requireUser(request), id, shipmentInputSchema.parse(request.body), sandbox) };
+  });
+
+  app.post('/seller/orders/:id/shipment/progress', seller, async request => {
+    const { id } = params.parse(request.params);
+    return { order: await repo.progressShipment(db, requireUser(request), id, shipmentProgressSchema.parse(request.body)) };
   });
 
   app.post('/seller/returns/:id/resolve', seller, async request => {

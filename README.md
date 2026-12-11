@@ -225,7 +225,8 @@ core     ── product.changed ────────────────
      `order.cancelled` → kho trả lại hàng.
   5. Về sau: hủy → `order.cancelled` (trả hàng), bàn giao vận chuyển → `order.shipped` (trừ kho), giao xong →
      `order.delivered` (core ghi nhận đã mua để mở đánh giá), duyệt trả hàng → `order.return_approved` → kho nhập
-     lại → `stock.restocked` (ghi nhật ký đơn). Trạng thái của `catalog.reservations` chặn trả lại hoặc trừ kho hai lần.
+     lại → `stock.restocked` (ghi nhật ký đơn), giao không thành công → `order.cancelled` lý do `DELIVERY_FAILED` (nhập
+     lại hàng đã xuất). Trạng thái của `catalog.reservations` chặn trả lại hoặc trừ kho hai lần.
 
   Core tắt: đơn vẫn được nhận và nằm ở `PROCESSING`, core chạy lại thì xử lý tiếp. Ordering tắt: trang chủ, danh mục,
   giỏ hàng vẫn chạy, chỉ đặt hàng và xem đơn báo 503; sự kiện của kho chờ trong hàng đợi `ordering` đến khi chạy lại.
@@ -479,6 +480,14 @@ chia giảm giá cho các shop theo tỉ lệ tiền hàng, voucher của shop c
 `packages/contracts`, giỏ hàng dùng cùng hàm để xem trước). Hàng được giữ khi đặt, trừ khỏi kho khi bàn giao vận chuyển,
 trả lại khi hủy (hoặc quá hạn thanh toán) và nhập lại khi shop duyệt trả hàng (xem [saga đặt hàng](#kiến-trúc-service)).
 Gửi lại cùng `checkoutId` không tạo đơn trùng.
+
+Vận đơn: bàn giao phải chọn đơn vị vận chuyển và mã vận đơn (hoặc "Shop tự giao"); danh sách đơn vị và link tra cứu nằm ở
+`packages/contracts/src/shipping.ts`. Shop cập nhật hành trình (đang vận chuyển, đang giao, giao không thành công kèm lý
+do) qua `POST /seller/orders/:id/shipment/progress`, sửa vận đơn qua `PUT /seller/orders/:id/shipment`; mỗi lần ghi vào
+nhật ký đơn. Người mua bấm "Đã nhận được hàng" (`POST /me/orders/:id/received`) hoặc shop báo khách đã nhận. Đơn đang
+giao chỉ hủy được sau khi giao không thành công ("Hàng đã về shop"): kho nhập lại hàng, đơn đã trả trước được hoàn tiền.
+**NextShip (giả lập)** (`SHIPPING_SANDBOX=true`, bật sẵn khi dev và trong stack Docker, tắt ở production) tự sinh mã và
+tự chạy hành trình, mỗi chặng `SHIPPING_SANDBOX_STEP_SECONDS` giây. Chưa nối API của đơn vị vận chuyển thật.
 
 Gian hàng: người mua nộp hồ sơ mở shop (mỗi người một hồ sơ chờ duyệt, tên shop không trùng). Quản trị viên duyệt thì
 core tạo gian hàng và phát sự kiện `shop.approved`; identity nhận sự kiện và nâng tài khoản lên SELLER, vai trò mới

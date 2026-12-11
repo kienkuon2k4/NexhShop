@@ -63,6 +63,7 @@ services:
     replicas: 2
     env:
       PAYMENT_TIMEOUT_MINUTES: "15"
+      SHIPPING_SANDBOX: "false"
     secretEnv: [ORDERING_DATABASE_URL, REDIS_URL, RABBITMQ_URL]
     migrate: true
   search:

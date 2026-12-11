@@ -15,6 +15,9 @@ const configSchema = z.object({
   INTERNAL_API_KEY: z.string().trim().optional(),
   // Đơn trả trước (VietQR, thẻ) không thanh toán trong thời gian này thì tự hủy và trả hàng về kho.
   PAYMENT_TIMEOUT_MINUTES: z.coerce.number().positive().default(15),
+  // NextShip giả lập: đơn vị vận chuyển cho demo, hành trình tự chạy. Mặc định bật, trừ production.
+  SHIPPING_SANDBOX: z.enum(['true', 'false']).optional(),
+  SHIPPING_SANDBOX_STEP_SECONDS: z.coerce.number().positive().default(20),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 });
 
@@ -28,6 +31,8 @@ export type Config = {
   identityUrl: string;
   internalApiKey: string;
   paymentTimeoutMs: number;
+  /** NextShip giả lập; null: tắt. */
+  shippingSandbox: { stepMs: number } | null;
   logLevel: string;
 };
 
@@ -52,6 +57,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     identityUrl: c.IDENTITY_URL.replace(/\/+$/, ''),
     internalApiKey: c.INTERNAL_API_KEY || DEV_INTERNAL_API_KEY,
     paymentTimeoutMs: Math.round(c.PAYMENT_TIMEOUT_MINUTES * 60_000),
+    shippingSandbox: (c.SHIPPING_SANDBOX ?? (c.NODE_ENV === 'production' ? 'false' : 'true')) === 'true'
+      ? { stepMs: Math.round(c.SHIPPING_SANDBOX_STEP_SECONDS * 1_000) } : null,
     logLevel: c.LOG_LEVEL,
   };
 }

@@ -186,6 +186,16 @@ async function settleReservation(client: Queryable, ref: { checkoutId: string; s
     [ref.checkoutId, ref.sellerId, to]);
 }
 
+/** Giao không thành công, hàng đã về shop: nhập lại hàng đã xuất (hoặc chỉ trả phần đang giữ nếu chưa kịp xuất). */
+async function returnUndelivered(client: Queryable, ref: { checkoutId: string; sellerId: string }) {
+  const reservation = await lockReservation(client, ref.checkoutId, ref.sellerId);
+  if (reservation?.status !== 'SHIPPED') return settleReservation(client, ref, 'RELEASED');
+  await catalog.lockProducts(client, reservation.items.map(line => line.productId));
+  for (const line of reservation.items) await catalog.unshipStock(client, line);
+  await client.query(`UPDATE catalog.reservations SET status = 'RELEASED', updated_at = now() WHERE checkout_id = $1 AND seller_id = $2`,
+    [ref.checkoutId, ref.sellerId]);
+}
+
 /** Sự kiện core (kho) nhận từ service ordering. */
 export const inventoryEventHandlers: Record<string, EventHandler> = {
   [CHECKOUT_REQUESTED]: async (event, client) => {
@@ -210,7 +220,9 @@ export const inventoryEventHandlers: Record<string, EventHandler> = {
   },
 
   [ORDER_CANCELLED]: async (event, client) => {
-    await settleReservation(client, orderCancelledPayloadSchema.parse(event.payload), 'RELEASED');
+    const { reason, ...ref } = orderCancelledPayloadSchema.parse(event.payload);
+    if (reason === 'DELIVERY_FAILED') await returnUndelivered(client, ref);
+    else await settleReservation(client, ref, 'RELEASED');
   },
 
   [ORDER_SHIPPED]: async (event, client) => {

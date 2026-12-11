@@ -9,6 +9,7 @@ import { ADDRESS_LABEL, ORDER_STATUS, PAYMENT_LABEL, formatAddress } from '@/uti
 import { formatEventTime, refundOf } from '@/utils/order-ops';
 import { OrderItem } from './OrderItem';
 import { OrderTimeline } from './OrderTimeline';
+import { ShipmentInfo } from './ShipmentInfo';
 
 /** Chi tiết một đơn. `forSeller`: thêm phí sàn và số tiền shop nhận; `footer`: các nút thao tác. */
 export function OrderDetailModal({ order, forSeller = false, footer, onClose }: {
@@ -35,6 +36,7 @@ export function OrderDetailModal({ order, forSeller = false, footer, onClose }: 
           <p className="font-extrabold text-slate-900">{address.receiverName} · {address.phone}</p>
           <p className="text-slate-600">{formatAddress(address)}</p>
           <p className="text-emerald-700 font-semibold flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> {order.deliveryEstimate}</p>
+          <ShipmentInfo order={order} />
           {order.note && <p className="text-slate-600 flex items-start gap-1"><StickyNote className="w-3.5 h-3.5 shrink-0" /> {order.note}</p>}
         </section>
 

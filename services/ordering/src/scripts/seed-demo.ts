@@ -44,9 +44,9 @@ async function seedDeliveredOrder() {
     await client.query(`
       INSERT INTO ordering.orders (id, order_number, checkout_id, buyer_id, seller_id, shop_name, status, payment_method,
         shipping_method, shipping_address, subtotal, shipping_fee, shipping_discount, total, delivery_estimate,
-        created_at, updated_at)
+        carrier, tracking_code, shipping_stage, created_at, updated_at)
       VALUES ($1, 'NX-2026-7842', $2, 'usr-cust-01', $3, $4, 'DELIVERED', 'COD', 'EXPRESS_2H', $5, $6, 30000, 30000, $6,
-        'Đã giao thành công lúc 11:25 ngày 12/11/2026', $7, '2026-11-12T11:25:00+07:00')`,
+        'Đã giao thành công lúc 11:25 ngày 12/11/2026', 'NEXTSHIP', 'NS20267842', 'OUT_FOR_DELIVERY', $7, '2026-11-12T11:25:00+07:00')`,
     [orderId, checkoutId, product.sellerId, product.shopName, DEMO_DELIVERY_ADDRESS, product.price, placedAt]);
     await client.query(`
       INSERT INTO ordering.order_items (order_id, line_no, product_id, title, image, variant, unit_price, quantity, product)

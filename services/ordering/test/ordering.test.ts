@@ -15,8 +15,9 @@ import {
   type CheckoutDto,
   type CheckoutRequestedPayload,
   type OrderDto,
+  type OrderStatusChangedPayload,
 } from '@nextshop/contracts';
-import { expireUnpaidOrders } from '../src/data/repository.ts';
+import { advanceSandboxShipments, expireUnpaidOrders } from '../src/data/repository.ts';
 import { createTestContext, type Session, type TestContext } from './helpers.ts';
 
 let ctx: TestContext;
@@ -26,7 +27,7 @@ after(async () => { await ctx.close(); });
 let admin: Session, shopA: Session, shopB: Session, buyer: Session, otherBuyer: Session;
 let addressId: string;
 
-const call = (who: Session | null, method: 'GET' | 'POST', url: string, payload?: object) =>
+const call = (who: Session | null, method: 'GET' | 'POST' | 'PUT', url: string, payload?: object) =>
   ctx.app.inject({ method, url, payload, headers: who?.headers });
 
 const request = (items: object[], extra: object = {}) => ({
@@ -44,7 +45,9 @@ async function placeOrder(items: object[] = [{ productId: 'p-a', quantity: 2 }],
   return (await call(buyer, 'GET', `/me/checkouts/${res.json().checkout.id}`)).json().checkout;
 }
 
-const setStatus = (who: Session, id: string, status: string) => call(who, 'POST', `/seller/orders/${id}/status`, { status });
+const SHIPMENT = { carrier: 'GHN', trackingCode: 'GHN123456' };
+const setStatus = (who: Session, id: string, status: string, shipment: object | undefined = SHIPMENT) =>
+  call(who, 'POST', `/seller/orders/${id}/status`, { status, ...(status === 'SHIPPED' ? { shipment } : {}) });
 
 beforeEach(async () => {
   await ctx.reset();
@@ -348,7 +351,7 @@ describe('xử lý đơn và đổi trả', () => {
     const { shipTo, ...order } = created.payload.order as Record<string, unknown>;
     assert.deepEqual(order, {
       items: [{ title: 'Nồi chiên', variant: null, quantity: 2, unitPrice: 100_000 }],
-      subtotal: 200_000, shippingFee: 30_000, discount: 0, paymentMethod: 'COD', paymentDueAt: null,
+      subtotal: 200_000, shippingFee: 30_000, discount: 0, paymentMethod: 'COD', paymentDueAt: null, shipment: null,
     });
     assert.match(String(shipTo), /^[^,]+, \d+, /);
   });
@@ -422,5 +425,169 @@ describe('xử lý đơn và đổi trả', () => {
     assert.equal((await call(otherBuyer, 'GET', '/me/orders')).json().orders.length, 0);
     assert.equal((await call(buyer, 'GET', '/admin/orders')).statusCode, 403);
     assert.equal((await call(admin, 'GET', '/admin/orders')).json().orders.length, 1);
+  });
+});
+
+describe('vận đơn', () => {
+  /** Đơn đã đóng gói của người mua, sẵn sàng bàn giao. */
+  const packed = async (extra: object = {}) => {
+    const [{ id }] = (await placeOrder([{ productId: 'p-a', quantity: 2 }], extra)).orders;
+    await setStatus(shopA, id, 'PACKING');
+    await ctx.takeEvents({ all: true });
+    return id;
+  };
+  const shipped = async (shipment?: object, extra?: object) => {
+    const id = await packed(extra);
+    const res = await setStatus(shopA, id, 'SHIPPED', shipment);
+    assert.equal(res.statusCode, 200, res.body);
+    await ctx.takeEvents({ all: true });
+    return id;
+  };
+  const progress = (who: Session, id: string, body: object) => call(who, 'POST', `/seller/orders/${id}/shipment/progress`, body);
+  const received = (who: Session, id: string) => call(who, 'POST', `/me/orders/${id}/received`);
+  const orderNow = async (id: string) => ((await call(buyer, 'GET', '/me/orders')).json().orders as OrderDto[]).find(order => order.id === id)!;
+
+  test('bàn giao phải có vận đơn hợp lệ; đơn và thông báo mang vận đơn', async () => {
+    const id = await packed();
+    assert.equal((await call(shopA, 'POST', `/seller/orders/${id}/status`, { status: 'SHIPPED' })).statusCode, 400);
+    for (const bad of [{ carrier: 'GHN' }, { carrier: 'GHN', trackingCode: 'abc' }, { carrier: 'GHN', trackingCode: 'mã <b>' }, { carrier: 'KHAC', trackingCode: 'ABC12345' }]) {
+      assert.equal((await setStatus(shopA, id, 'SHIPPED', bad)).statusCode, 400, JSON.stringify(bad));
+    }
+    assert.equal((await orderNow(id)).status, 'PACKING');
+    assert.equal((await orderNow(id)).shipment, null);
+
+    const res = await setStatus(shopA, id, 'SHIPPED', { carrier: 'GHN', trackingCode: ' ghn-12345 ' });
+    const order = res.json().order as OrderDto;
+    assert.deepEqual(order.shipment, { carrier: 'GHN', trackingCode: 'GHN-12345', stage: 'HANDED_OVER', automatic: false });
+    assert.equal(order.events.at(-1)!.note, 'Giao Hàng Nhanh (GHN) · GHN-12345');
+    const notice = (await ctx.takeEvents({ all: true })).find(event => event.type === ORDER_STATUS_CHANGED)!
+      .payload as unknown as OrderStatusChangedPayload;
+    assert.deepEqual(notice.order!.shipment, {
+      carrier: 'Giao Hàng Nhanh (GHN)', trackingCode: 'GHN-12345', stage: 'HANDED_OVER',
+      trackUrl: 'https://donhang.ghn.vn/?order_code=GHN-12345',
+    });
+  });
+
+  test('shop tự giao không cần mã; sửa vận đơn khi đang giao, chỉ shop của đơn', async () => {
+    const id = await shipped({ carrier: 'SELF', trackingCode: 'bo-qua-ma-nay' });
+    assert.deepEqual((await orderNow(id)).shipment, { carrier: 'SELF', trackingCode: null, stage: 'HANDED_OVER', automatic: false });
+    const edit = (who: Session, body: object) => call(who, 'PUT', `/seller/orders/${id}/shipment`, body);
+    assert.equal((await edit(shopB, SHIPMENT)).statusCode, 404);
+    assert.equal((await edit(buyer, SHIPMENT)).statusCode, 403);
+    assert.equal((await edit(shopA, { carrier: 'GHTK' })).statusCode, 400);
+    const edited = (await edit(shopA, SHIPMENT)).json().order as OrderDto;
+    assert.equal(edited.shipment!.trackingCode, 'GHN123456');
+    assert.equal(edited.events.at(-1)!.type, 'SHIPMENT_UPDATED');
+    // Gửi lại y hệt không ghi thêm nhật ký.
+    assert.equal(((await edit(shopA, SHIPMENT)).json().order as OrderDto).events.length, edited.events.length);
+    assert.equal((await edit(shopA, { carrier: 'NEXTSHIP' })).statusCode, 200);
+    await setStatus(shopA, id, 'DELIVERED');
+    assert.equal((await edit(shopA, SHIPMENT)).json().error.code, 'NOT_SHIPPED');
+  });
+
+  test('hành trình: cập nhật chặng ghi vào nhật ký và báo người mua; giao thất bại phải có lý do', async () => {
+    const id = await packed();
+    assert.equal((await progress(shopA, id, { stage: 'IN_TRANSIT' })).json().error.code, 'NOT_SHIPPED');
+    await setStatus(shopA, id, 'SHIPPED');
+    await ctx.takeEvents({ all: true });
+    assert.equal((await progress(shopB, id, { stage: 'IN_TRANSIT' })).statusCode, 404);
+    assert.equal((await progress(shopA, id, { stage: 'HANDED_OVER' })).statusCode, 400);
+    assert.equal((await progress(shopA, id, { stage: 'DELIVERY_FAILED', note: '  ' })).statusCode, 400);
+    await progress(shopA, id, { stage: 'IN_TRANSIT', note: 'Kho Hà Nội' });
+    await progress(shopA, id, { stage: 'IN_TRANSIT' }); // bấm trùng
+    await progress(shopA, id, { stage: 'OUT_FOR_DELIVERY' });
+    await progress(shopA, id, { stage: 'DELIVERY_FAILED', note: 'Không gọi được' });
+    const order = await orderNow(id);
+    assert.equal(order.status, 'SHIPPED');
+    assert.equal(order.shipment!.stage, 'DELIVERY_FAILED');
+    assert.deepEqual(order.events.filter(event => event.type === 'SHIPMENT_UPDATED').map(event => [event.label, event.note]), [
+      ['Đang vận chuyển', 'Kho Hà Nội'], ['Đang giao tới người nhận', null], ['Giao không thành công', 'Không gọi được'],
+    ]);
+    const stages = (await ctx.takeEvents({ all: true }))
+      .map(event => (event.payload as unknown as OrderStatusChangedPayload).order!.shipment!.stage);
+    assert.deepEqual(stages, ['IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERY_FAILED']);
+  });
+
+  test('người mua xác nhận đã nhận hàng: chỉ đơn của mình, đang giao; tính doanh thu cho shop một lần', async () => {
+    const id = await packed();
+    assert.equal((await received(buyer, id)).statusCode, 409);
+    await setStatus(shopA, id, 'SHIPPED');
+    assert.equal((await received(otherBuyer, id)).statusCode, 404);
+    await ctx.takeEvents({ all: true });
+    const order = (await received(buyer, id)).json().order as OrderDto;
+    assert.equal(order.status, 'DELIVERED');
+    assert.equal(order.events.at(-1)!.actor, 'BUYER');
+    assert.equal((await received(buyer, id)).statusCode, 200);
+    assert.deepEqual((await ctx.takeEvents()).map(event => event.type), [ORDER_DELIVERED]);
+  });
+
+  test('đơn đang giao chỉ hủy được khi giao không thành công; hàng về kho, đơn trả trước được hoàn tiền', async () => {
+    const id = await shipped();
+    const early = await setStatus(shopA, id, 'CANCELLED');
+    assert.equal(early.json().error.code, 'INVALID_TRANSITION');
+    assert.equal((await call(buyer, 'POST', `/me/orders/${id}/cancel`)).statusCode, 409);
+    await ctx.db.query(`UPDATE ordering.orders SET paid_at = now() WHERE id = $1`, [id]);
+    await progress(shopA, id, { stage: 'DELIVERY_FAILED', note: 'Khách hẹn lại nhiều lần' });
+    await ctx.takeEvents({ all: true });
+    const order = (await setStatus(shopA, id, 'CANCELLED')).json().order as OrderDto;
+    assert.equal(order.status, 'CANCELLED');
+    assert.equal(order.refund!.amount, 230_000);
+    const events = await ctx.takeEvents();
+    assert.deepEqual(events.map(event => event.type), [ORDER_CANCELLED, ORDER_REFUND_REQUIRED]);
+    assert.equal(events[0].payload.reason, 'DELIVERY_FAILED');
+    // COD chưa thu tiền thì không có gì để hoàn.
+    const cod = await shipped();
+    await progress(shopA, cod, { stage: 'DELIVERY_FAILED', note: 'Từ chối nhận' });
+    await ctx.takeEvents({ all: true });
+    assert.equal(((await setStatus(shopA, cod, 'CANCELLED')).json().order as OrderDto).refund, null);
+    assert.deepEqual((await ctx.takeEvents()).map(event => event.type), [ORDER_CANCELLED]);
+  });
+
+  test('NextShip giả lập: tự sinh mã, hành trình tự chạy tới khi giao xong', async () => {
+    const id = await shipped({ carrier: 'NEXTSHIP' });
+    const step = { stepMs: 60_000 };
+    const start = await orderNow(id);
+    assert.deepEqual(start.shipment, {
+      carrier: 'NEXTSHIP', trackingCode: start.orderNumber.replace('NX', 'NS').replaceAll('-', ''), stage: 'HANDED_OVER', automatic: true,
+    });
+    assert.equal(await advanceSandboxShipments(ctx.db, step), 0); // chưa đến hạn
+    const at = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+    assert.equal(await advanceSandboxShipments(ctx.db, step, at(5)), 1);
+    assert.equal((await orderNow(id)).shipment!.stage, 'IN_TRANSIT');
+    assert.equal(await advanceSandboxShipments(ctx.db, step, at(5.5)), 0);
+    assert.equal(await advanceSandboxShipments(ctx.db, step, at(10)), 1);
+    assert.equal((await orderNow(id)).shipment!.stage, 'OUT_FOR_DELIVERY');
+    // Hai bản service quét cùng lúc vẫn chỉ giao một lần.
+    const counts = await Promise.all([0, 1].map(() => advanceSandboxShipments(ctx.db, step, at(20))));
+    assert.deepEqual(counts.sort(), [0, 1]);
+    const done = await orderNow(id);
+    assert.equal(done.status, 'DELIVERED');
+    assert.equal(done.shipment!.automatic, false);
+    assert.equal(await advanceSandboxShipments(ctx.db, step, at(30)), 0);
+    assert.deepEqual((await ctx.takeEvents()).map(event => event.type), [ORDER_DELIVERED]);
+  });
+
+  test('NextShip: shop cập nhật tay thì thôi tự chạy; tắt giả lập thì không chọn được', async () => {
+    const id = await shipped({ carrier: 'NEXTSHIP' });
+    await progress(shopA, id, { stage: 'DELIVERY_FAILED', note: 'Thử giao thất bại' });
+    assert.equal((await orderNow(id)).shipment!.automatic, false);
+    assert.equal(await advanceSandboxShipments(ctx.db, { stepMs: 1 }, new Date(Date.now() + 3_600_000)), 0);
+
+    assert.ok((await call(shopA, 'GET', '/seller/orders/carriers')).json().carriers.includes('NEXTSHIP'));
+    assert.equal((await call(buyer, 'GET', '/seller/orders/carriers')).statusCode, 403);
+    const real = await createTestContext({ config: { shippingSandbox: null } });
+    try {
+      const seller = await real.signIn('shop-a', 'SELLER');
+      const { carriers } = (await real.app.inject({ url: '/seller/orders/carriers', headers: seller.headers })).json();
+      assert.deepEqual(carriers, ['GHN', 'GHTK', 'VIETTEL_POST', 'JT', 'SPX', 'SELF']);
+      const other = await packed();
+      const res = await real.app.inject({
+        method: 'POST', url: `/seller/orders/${other}/status`, headers: seller.headers, payload: { status: 'SHIPPED', shipment: { carrier: 'NEXTSHIP' } },
+      });
+      assert.equal(res.json().error.code, 'CARRIER_UNAVAILABLE');
+      assert.equal((await orderNow(other)).status, 'PACKING');
+    } finally {
+      await real.close();
+    }
   });
 });

@@ -1,4 +1,4 @@
-import type { OrderEventDto, ProductVariants, ReturnDto } from '@nextshop/contracts';
+import type { OrderEventDto, ProductVariants, ReturnDto, ShipmentDto } from '@nextshop/contracts';
 
 export type UserRole = 'CUSTOMER' | 'SELLER' | 'ADMIN';
 
@@ -50,6 +50,8 @@ export interface BuyerOrder {
   paidAt?: string;
   /** Tiền hoàn khi đơn đã trả trước bị hủy; `refundedAt` null: đang chờ sàn hoàn. */
   refund?: { amount: number; refundedAt: string | null };
+  /** Vận đơn; không có: chưa bàn giao vận chuyển (hoặc đơn cũ). */
+  shipment?: ShipmentDto;
   note?: string;
   events?: OrderEventDto[];
   returns?: ReturnDto[];

@@ -137,9 +137,9 @@ export type StockRejectedPayload = z.infer<typeof stockRejectedPayloadSchema>;
 
 const orderRef = z.object({ orderId: z.string().min(1), checkoutId: z.uuid(), sellerId: z.string().min(1) });
 
-/** Đơn bị hủy (người mua, shop, hoặc quá hạn thanh toán): kho trả lại phần đã giữ. */
+/** Đơn bị hủy: kho trả lại phần đã giữ; DELIVERY_FAILED (giao không được, hàng về shop) thì nhập lại hàng đã xuất. */
 export const ORDER_CANCELLED = 'order.cancelled';
-export const orderCancelledPayloadSchema = orderRef.extend({ reason: z.enum(['BUYER', 'SELLER', 'PAYMENT_EXPIRED']) });
+export const orderCancelledPayloadSchema = orderRef.extend({ reason: z.enum(['BUYER', 'SELLER', 'PAYMENT_EXPIRED', 'DELIVERY_FAILED']) });
 export type OrderCancelledPayload = z.infer<typeof orderCancelledPayloadSchema>;
 
 /**
@@ -164,6 +164,13 @@ export const orderSummarySchema = z.object({
   shipTo: z.string(),
   /** Hạn thanh toán của đơn đang chờ thanh toán. */
   paymentDueAt: z.iso.datetime({ offset: true }).nullable(),
+  /** Vận đơn của đơn đã bàn giao vận chuyển (sự kiện cũ không có). */
+  shipment: z.object({
+    carrier: z.string(),
+    trackingCode: z.string().nullable(),
+    trackUrl: z.string().nullable(),
+    stage: z.string(),
+  }).nullish(),
 });
 export type OrderSummary = z.infer<typeof orderSummarySchema>;
 export const orderStatusChangedPayloadSchema = z.object({

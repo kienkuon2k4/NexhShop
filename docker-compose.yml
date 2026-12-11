@@ -166,6 +166,9 @@ services:
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key}
       # Đơn VietQR/thẻ chưa thanh toán sau chừng này phút thì tự hủy và trả hàng về kho.
       PAYMENT_TIMEOUT_MINUTES: ${PAYMENT_TIMEOUT_MINUTES:-15}
+      # NextShip giả lập: đơn vị vận chuyển cho demo, mỗi chặng kéo dài chừng này giây.
+      SHIPPING_SANDBOX: ${SHIPPING_SANDBOX:-true}
+      SHIPPING_SANDBOX_STEP_SECONDS: ${SHIPPING_SANDBOX_STEP_SECONDS:-10}
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4200/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]

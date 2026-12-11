@@ -65,18 +65,18 @@ export function sagaHandlers(options: { paymentTimeoutMs: number; gate?: FlashGa
   };
 }
 
-/** Định kỳ hủy đơn trả trước quá hạn thanh toán (bước bù trừ: kho trả lại hàng đã giữ). */
-export function startPaymentExpiry(db: Db, log: { info: (msg: string) => void; error: (obj: object, msg: string) => void },
-  intervalMs = 15_000) {
+type Log = { info: (msg: string) => void; error: (obj: object, msg: string) => void };
+
+/** Chạy `task` định kỳ, không chạy chồng lên lần trước. */
+function every(intervalMs: number, log: Log, problem: string, task: () => Promise<void>) {
   let running = false;
   const timer = setInterval(async () => {
     if (running) return;
     running = true;
     try {
-      const expired = await repo.expireUnpaidOrders(db);
-      if (expired) log.info(`Đã hủy ${expired} đơn quá hạn thanh toán`);
+      await task();
     } catch (error) {
-      log.error({ err: error }, 'Không hủy được đơn quá hạn thanh toán');
+      log.error({ err: error }, problem);
     } finally {
       running = false;
     }
@@ -84,3 +84,16 @@ export function startPaymentExpiry(db: Db, log: { info: (msg: string) => void; e
   timer.unref();
   return { close: () => clearInterval(timer) };
 }
+
+/** Định kỳ hủy đơn trả trước quá hạn thanh toán (bước bù trừ: kho trả lại hàng đã giữ). */
+export const startPaymentExpiry = (db: Db, log: Log, intervalMs = 15_000) =>
+  every(intervalMs, log, 'Không hủy được đơn quá hạn thanh toán', async () => {
+    const expired = await repo.expireUnpaidOrders(db);
+    if (expired) log.info(`Đã hủy ${expired} đơn quá hạn thanh toán`);
+  });
+
+/** Định kỳ chạy hành trình của các đơn giao bằng NextShip giả lập. */
+export const startShippingSandbox = (db: Db, log: Log, sandbox: repo.ShippingSandbox, intervalMs = 3_000) =>
+  every(intervalMs, log, 'Không cập nhật được hành trình NextShip', async () => {
+    await repo.advanceSandboxShipments(db, sandbox);
+  });

@@ -415,6 +415,12 @@ export async function restockReturned(client: Queryable, { productId, variant, q
   return true;
 }
 
+/** Hàng đã xuất nhưng giao không thành công, quay về shop: nhập lại kho và không tính là đã bán nữa. */
+export async function unshipStock(client: Queryable, line: StockLine) {
+  await restockReturned(client, line);
+  await client.query(`UPDATE catalog.products SET sold_count = GREATEST(sold_count - $2, 0) WHERE id = $1`, [line.productId, line.quantity]);
+}
+
 // ---- Khuyến mãi (module promotions gọi, trong transaction của nơi gọi) ----
 
 // Thời điểm lấy bằng clock_timestamp() sau khi đã khóa dòng sản phẩm (nơi gọi khóa trước): các lần bật/tắt của cùng

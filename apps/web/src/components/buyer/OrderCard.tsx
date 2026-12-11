@@ -2,9 +2,10 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Clock, Eye, MapPin, RotateCcw, Store, Truck, X } from 'lucide-react';
+import { Clock, Eye, PackageCheck, MapPin, RotateCcw, Store, Truck, X } from 'lucide-react';
 import { routes } from '@/components/marketplace/routes';
 import { OrderItem } from '@/components/orders/OrderItem';
+import { ShipmentInfo } from '@/components/orders/ShipmentInfo';
 import type { BuyerOrder, Product } from '@/types';
 import { formatVND } from '@/utils/format';
 import { canRequestReturn, latestReturnFor, refundOf, type ReturnStatus } from '@/utils/order-ops';
@@ -19,7 +20,7 @@ const RETURN_STATUS: Record<ReturnStatus, { label: string; className: string }> 
 const buttonClass = 'px-3 py-1.5 font-bold rounded-lg cursor-pointer flex items-center gap-1 disabled:opacity-60 disabled:cursor-wait';
 const outlineButton = `${buttonClass} border border-slate-300 hover:bg-slate-50 text-slate-700`;
 
-export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview, onPay, onCancel, onReorder }: {
+export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview, onPay, onCancel, onReceived, onReorder }: {
   order: BuyerOrder;
   /** Đang chạy một thao tác trên đơn này. */
   busy: boolean;
@@ -29,6 +30,7 @@ export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview,
   onReview: (product: Product) => void;
   onPay: () => void;
   onCancel: () => void;
+  onReceived: () => void;
   onReorder: () => void;
 }) {
   const status = ORDER_STATUS[order.status];
@@ -70,10 +72,12 @@ export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview,
 
         <div className="text-slate-600 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
           <span className="flex items-start gap-1.5 min-w-0"><MapPin className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" /> {order.shippingAddress.receiverName}, {formatAddress(order.shippingAddress)}</span>
-          {order.status !== 'CANCELLED' && order.status !== 'DELIVERED' && (
+          {order.status !== 'CANCELLED' && order.status !== 'DELIVERED' && order.shipment?.stage !== 'DELIVERY_FAILED' && (
             <span className="text-emerald-700 font-semibold flex items-center gap-1"><Truck className="w-3.5 h-3.5" /> {order.deliveryEstimate}</span>
           )}
         </div>
+
+        <ShipmentInfo order={order} />
 
         <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-slate-500">
@@ -94,6 +98,9 @@ export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview,
             )}
             {(order.status === 'PENDING' || order.status === 'AWAITING_PAYMENT') && (
               <button type="button" onClick={onCancel} disabled={busy} className={outlineButton}><X className="w-3 h-3" /> Hủy đơn</button>
+            )}
+            {order.status === 'SHIPPED' && (
+              <button type="button" onClick={onReceived} disabled={busy} className={`${buttonClass} bg-emerald-600 hover:bg-emerald-500 text-white`}><PackageCheck className="w-3.5 h-3.5" /> Đã nhận được hàng</button>
             )}
             {canRequestReturn(order) && (
               <button type="button" onClick={onReturn} className={`${buttonClass} border border-rose-300 hover:bg-rose-50 text-rose-700`}><RotateCcw className="w-3 h-3" /> Trả hàng</button>

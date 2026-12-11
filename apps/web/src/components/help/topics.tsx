@@ -41,7 +41,9 @@ export const HELP_ARTICLES: Record<HelpTopic, HelpArticle> = {
         <><strong>Tiêu chuẩn:</strong> dự kiến 2-4 ngày.</>,
       ) },
       { heading: 'Phí giao', body: <p>30.000₫ cho mỗi gian hàng trong giỏ. Mã miễn phí vận chuyển của gian hàng được trừ vào phí giao của đúng gian hàng đó.</p> },
-      { heading: 'Theo dõi đơn', body: <p>Khi gian hàng xác nhận, giao hàng và hoàn tất, trạng thái được cập nhật trong {link(routes.buyer('orders'), 'đơn hàng của tôi')} và gửi vào mục thông báo.</p> },
+      { heading: 'Theo dõi đơn', body: <p>Khi gian hàng xác nhận, giao hàng và hoàn tất, trạng thái được cập nhật trong {link(routes.buyer('orders'), 'đơn hàng của tôi')} và gửi vào mục thông báo. Đơn đã bàn giao có đơn vị vận chuyển, mã vận đơn để tra cứu và hành trình trong phần chi tiết.</p> },
+      { heading: 'Nhận hàng', body: <p>Nhận và kiểm tra hàng xong, bấm “Đã nhận được hàng” trên đơn. Sau đó bạn vẫn gửi được yêu cầu trả hàng.</p> },
+      { heading: 'Giao không thành công', body: <p>Gian hàng ghi lý do và liên hệ để giao lại. Không giao lại được thì hàng về gian hàng, đơn bị hủy; đơn đã thanh toán được hoàn toàn bộ số tiền.</p> },
     ],
   },
   'doi-tra': {
@@ -70,6 +72,11 @@ export const HELP_ARTICLES: Record<HelpTopic, HelpArticle> = {
         'Ban quản trị duyệt hồ sơ. Được duyệt thì tài khoản của bạn thành tài khoản người bán.',
       ) },
       { heading: 'Đăng sản phẩm', body: <p>Sản phẩm được kiểm tra từ khóa ngay khi đăng: không có vấn đề thì lên kệ luôn, bị gắn cờ thì chờ ban quản trị duyệt.</p> },
+      { heading: 'Giao hàng', body: list(
+        'Đóng gói xong, bấm “Bàn giao vận chuyển” rồi chọn đơn vị và nhập mã vận đơn, hoặc chọn shop tự giao.',
+        'Khi hàng đang trên đường, bấm “Cập nhật hành trình” để người mua theo dõi.',
+        'Giao không thành công và hàng đã về, bấm “Hàng đã về shop”: hàng được cộng lại vào kho, đơn bị hủy.',
+      ) },
       { heading: 'Quảng bá', body: list(
         <><strong>Mã giảm giá:</strong> do gian hàng tự tạo và tự chịu phần giảm.</>,
         <><strong>Flash sale:</strong> đăng ký mức giảm 5-90% và số suất; chạy từ khi được duyệt đến khi hết suất hoặc bị dừng.</>,

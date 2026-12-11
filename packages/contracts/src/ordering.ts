@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ProductVariants } from './catalog.ts';
 import type { AddressDto } from './identity.ts';
+import { shipmentInputSchema, type ShipmentDto } from './shipping.ts';
 
 // ---------- Đơn hàng của sàn (mỗi đơn thuộc một shop) ----------
 
@@ -8,12 +9,12 @@ import type { AddressDto } from './identity.ts';
 export const shopOrderStatusSchema = z.enum(['AWAITING_PAYMENT', 'PENDING', 'PACKING', 'SHIPPED', 'DELIVERED', 'CANCELLED']);
 export type ShopOrderStatus = z.infer<typeof shopOrderStatusSchema>;
 
-/** Các bước chuyển trạng thái hợp lệ. Hủy chỉ được trước khi giao cho đơn vị vận chuyển. */
+/** Các bước chuyển trạng thái hợp lệ. Đã giao cho vận chuyển thì chỉ hủy được khi giao không thành công (hàng về shop). */
 export const ORDER_TRANSITIONS: Record<ShopOrderStatus, readonly ShopOrderStatus[]> = {
   AWAITING_PAYMENT: ['PENDING', 'CANCELLED'],
   PENDING: ['PACKING', 'CANCELLED'],
   PACKING: ['SHIPPED', 'CANCELLED'],
-  SHIPPED: ['DELIVERED'],
+  SHIPPED: ['DELIVERED', 'CANCELLED'],
   DELIVERED: [],
   CANCELLED: [],
 };
@@ -45,6 +46,10 @@ export type CheckoutRequest = z.input<typeof checkoutRequestSchema>;
 export const updateOrderStatusRequestSchema = z.object({
   status: z.enum(['PACKING', 'SHIPPED', 'DELIVERED', 'CANCELLED']),
   note: z.string().trim().max(500).optional(),
+  /** Bắt buộc khi bàn giao vận chuyển. */
+  shipment: shipmentInputSchema.optional(),
+}).refine(({ status, shipment }) => status !== 'SHIPPED' || !!shipment, {
+  path: ['shipment'], message: 'Hãy chọn đơn vị vận chuyển.',
 });
 
 export const createReturnRequestSchema = z.object({
@@ -67,6 +72,7 @@ export type OrderActor = 'BUYER' | 'SELLER' | 'SYSTEM';
 export type OrderEventType =
   | 'CREATED'
   | 'STATUS_CHANGED'
+  | 'SHIPMENT_UPDATED'
   | 'RETURN_REQUESTED'
   | 'RETURN_APPROVED'
   | 'RETURN_REJECTED'
@@ -154,6 +160,8 @@ export type OrderDto = {
   paidAt: string | null;
   /** Tiền hoàn cho người mua vì đơn đã trả trước bị hủy; `refundedAt` null: đang chờ sàn hoàn. */
   refund: { amount: number; refundedAt: string | null } | null;
+  /** null: chưa bàn giao vận chuyển (hoặc đơn cũ không ghi vận đơn). */
+  shipment: ShipmentDto | null;
   createdAt: string;
   updatedAt: string;
   items: OrderItemDto[];
