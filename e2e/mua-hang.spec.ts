@@ -1,4 +1,4 @@
-import type { Browser } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import { ACCOUNTS, FRYER, addFryer, checkout, expect, fillLogin, signIn, test } from './helpers';
 
 /** Quản trị viên đánh dấu đã hoàn tiền cho đơn. */
@@ -70,7 +70,7 @@ test('thanh toán VietQR: hiện mã QR, tiền về thì đơn tự cập nhậ
   await expect(page.getByText('✓ Đã thanh toán')).toBeVisible();
 });
 
-test('thẻ giả lập: thanh toán, hủy đơn, quản trị viên hoàn tiền', async ({ page, browser }) => {
+test('thẻ giả lập: thanh toán, hủy đơn, hệ thống tự hoàn tiền', async ({ page }) => {
   await signIn(page, 'customer');
   await addFryer(page);
   const orderNumber = await checkout(page, 'thẻ');
@@ -82,9 +82,7 @@ test('thẻ giả lập: thanh toán, hủy đơn, quản trị viên hoàn ti�
   await card.getByRole('button', { name: 'Hủy đơn' }).click();
   await expect(page.getByRole('dialog')).toContainText('sẽ hoàn');
   await page.getByRole('dialog').getByRole('button', { name: 'Hủy đơn' }).click();
-  await expect(card).toContainText('Chờ hoàn');
-
-  await refundAsAdmin(browser, orderNumber);
+  await expect(card).toContainText(/Chờ hoàn|Đã hoàn/);
   await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Đã hoàn');
 });
 
@@ -107,8 +105,10 @@ test('giỏ hàng và yêu thích theo tài khoản sang trình duyệt khác', 
   await other.close();
 });
 
-test('người bán giao hàng, người mua trả hàng, quản trị viên hoàn tiền', async ({ page, browser }) => {
+/** Mua COD, shop giao hàng, người mua trả hàng và shop duyệt: đơn đang chờ hoàn tiền. */
+async function returnCodOrder(page: Page, browser: Browser) {
   await signIn(page, 'customer');
+  await page.request.delete('/api/v1/payments/refund-account');
   await addFryer(page);
   const orderNumber = await checkout(page, 'COD');
 
@@ -132,6 +132,25 @@ test('người bán giao hàng, người mua trả hàng, quản trị viên ho�
   await seller.getByRole('article').filter({ hasText: orderNumber }).getByRole('button', { name: 'Duyệt trả hàng' }).click();
   await sellerContext.close();
   await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Chờ hoàn');
+  return { card, orderNumber };
+}
+
+test('trả hàng COD: người mua thêm tài khoản ngân hàng, hệ thống tự hoàn tiền', async ({ page, browser }) => {
+  const { card, orderNumber } = await returnCodOrder(page, browser);
+  await page.getByRole('status').filter({ hasText: orderNumber }).getByRole('link', { name: 'Thêm tài khoản' }).click();
+  const form = page.getByRole('region', { name: 'Tài khoản nhận tiền hoàn' });
+  await form.getByLabel('Ngân hàng').selectOption({ label: 'Vietcombank' });
+  await form.getByLabel('Số tài khoản').fill('0123 456 789');
+  await form.getByLabel('Chủ tài khoản').fill('Nguyễn Văn Khách');
+  await form.getByRole('button', { name: 'Lưu tài khoản' }).click();
+  await expect(form).toContainText('Vietcombank •••• 6789');
+  await page.goto('/tai-khoan');
+  await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Đã hoàn');
+  await page.request.delete('/api/v1/payments/refund-account');
+});
+
+test('trả hàng COD: người mua không có tài khoản, quản trị viên hoàn tay', async ({ page, browser }) => {
+  const { card, orderNumber } = await returnCodOrder(page, browser);
   await refundAsAdmin(browser, orderNumber);
   await expect.poll(async () => { await page.reload(); await card.waitFor(); return card.innerText(); }).toContain('Đã hoàn');
 });

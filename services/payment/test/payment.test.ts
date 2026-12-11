@@ -3,7 +3,8 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
 import {
-  ORDER_REFUNDED, ORDER_REFUND_REQUIRED, PAYMENT_REFUND_REQUIRED, PAYMENT_REQUESTED, PAYMENT_SUCCEEDED, type UserDto, type UserRole,
+  ORDER_REFUNDED, ORDER_REFUND_REQUIRED, PAYMENT_REFUND_REQUIRED, PAYMENT_REQUESTED, PAYMENT_SUCCEEDED, REFUND_ACCOUNT_NEEDED, type UserDto,
+  type UserRole,
 } from '@nextshop/contracts';
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } from '@nextshop/platform/auth';
 import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
@@ -12,7 +13,9 @@ import { loadConfig, type Config } from '../src/config.ts';
 import { migrate } from '../src/data/db.ts';
 import { paymentHandlers, reconcileOnce } from '../src/events/handlers.ts';
 import { createLinkSignature, dataSignature } from '../src/clients/payos.ts';
-import { createProvider, type Provider } from '../src/clients/provider.ts';
+import { createProvider, type Provider, type RefundRequest, type RefundResult } from '../src/clients/provider.ts';
+import { claimDueRefunds } from '../src/data/refunds.ts';
+import { sendDueRefunds } from '../src/domain/refunds.ts';
 import { crc16, buildVietQr } from '../src/domain/vietqr.ts';
 import { handleWebhook, signedWebhook, vietnamTime } from '../src/http/webhook.ts';
 
@@ -37,7 +40,7 @@ async function as(id: string, role: UserRole = 'CUSTOMER') {
 }
 
 const deliver = (provider: Provider, type: string, payload: object) => withTransaction(db, client =>
-  paymentHandlers(provider)[type]({ id: randomUUID(), type, version: 1, occurredAt: new Date().toISOString(), producer: 'ordering', payload }, client));
+  paymentHandlers(provider, config.autoRefundMax)[type]({ id: randomUUID(), type, version: 1, occurredAt: new Date().toISOString(), producer: 'ordering', payload }, client));
 
 /** Ordering báo lần đặt hàng VietQR cần thu `amount`, hạn sau `dueInMs`. */
 async function request(provider: Provider = sandbox, amount = 230_000, dueInMs = 15 * 60_000) {
@@ -67,7 +70,7 @@ const issues = async () => (await app.inject({ method: 'GET', url: '/admin/payme
 let buyer: Record<string, string>;
 before(async () => { buyer = await as('buyer'); });
 beforeEach(async () => {
-  await db.query(`TRUNCATE payment.transactions, payment.intents, payment.refunds, messaging.outbox, messaging.inbox CASCADE`);
+  await db.query(`TRUNCATE payment.transactions, payment.intents, payment.refunds, payment.refund_accounts, messaging.outbox, messaging.inbox CASCADE`);
 });
 after(async () => {
   await app.close();
@@ -100,45 +103,222 @@ describe('VietQR và chữ ký', () => {
   });
 });
 
-describe('hoàn tiền đơn bị hủy', () => {
-  test('ghi một khoản cho mỗi đơn; quản trị viên xử lý xong thì báo ordering một lần', async () => {
-    const orderId = `ord-${randomUUID()}`;
-    const refund = {
-      orderId, checkoutId: randomUUID(), orderNumber: 'NX-2026-000009', buyerId: 'buyer', paymentMethod: 'CARD', amount: 130_000,
-      reason: 'Người mua hủy đơn đã thanh toán.',
-    };
-    await deliver(sandbox, ORDER_REFUND_REQUIRED, refund);
-    await deliver(sandbox, ORDER_REFUND_REQUIRED, refund);
+describe('hoàn tiền', () => {
+  const ACCOUNT = { bankBin: '970436', accountNumber: '0123 456 789', accountName: 'Nguyễn Văn Đức' };
+  /** Cổng không tự hoàn được (vd. payOS chưa cấu hình chi hộ). */
+  const manualOnly: Provider = { ...sandbox, refundsTo: [] };
+  const refund = (extra: object = {}) => ({
+    orderId: `ord-${randomUUID()}`, checkoutId: randomUUID(), orderNumber: 'NX-2026-000009', buyerId: 'buyer', paymentMethod: 'COD',
+    amount: 130_000, reason: 'Trả hàng đã được duyệt.', ...extra,
+  });
+  const send = (provider: Provider = sandbox) => sendDueRefunds({ db, provider, log: silent });
+  const row = async () => (await db.query(`SELECT * FROM payment.refunds`)).rows[0];
+  /** Đến giờ thử lại ngay. */
+  const due = () => db.query(`UPDATE payment.refunds SET next_attempt_at = now()`);
+  const account = async (method: 'GET' | 'PUT' | 'DELETE', payload?: object, headers = buyer) =>
+    app.inject({ method, url: '/payments/refund-account', headers, ...(payload ? { payload } : {}) });
+  const resolve = async (ref: string, headers?: Record<string, string>) => app.inject({
+    method: 'POST', url: `/admin/payments/issues/${encodeURIComponent(`refund:${ref}`)}/resolve`, headers: headers ?? await as('admin', 'ADMIN'),
+  });
+
+  test('hoàn tay: một khoản cho mỗi đơn; quản trị viên xử lý xong thì báo ordering một lần', async () => {
+    const card = refund({ paymentMethod: 'CARD' });
+    await deliver(manualOnly, ORDER_REFUND_REQUIRED, card);
+    await deliver(manualOnly, ORDER_REFUND_REQUIRED, card);
     const [issue, ...rest] = await issues();
     assert.deepEqual(rest, []);
-    assert.deepEqual([issue.id, issue.kind, issue.amount], [`refund:${orderId}`, 'REFUND_REQUIRED', 130_000]);
-
-    const url = `/admin/payments/issues/${encodeURIComponent(issue.id)}/resolve`;
-    assert.equal((await app.inject({ method: 'POST', url, headers: buyer })).statusCode, 403);
-    const headers = await as('admin', 'ADMIN');
-    assert.deepEqual((await app.inject({ method: 'POST', url, headers })).json().issues, []);
-    assert.equal((await app.inject({ method: 'POST', url, headers })).statusCode, 404);
-    const events = await takeEvents();
-    assert.deepEqual(events.map(event => [event.type, event.payload.orderId]), [[ORDER_REFUNDED, orderId]]);
+    assert.deepEqual([issue.id, issue.kind, issue.amount, issue.refund], [`refund:${card.orderId}`, 'REFUND_REQUIRED', 130_000,
+      { state: 'MANUAL', account: null, error: null }]);
+    assert.equal(await send(), 0);
+    assert.equal((await resolve(card.orderId, buyer)).statusCode, 403);
+    assert.deepEqual((await resolve(card.orderId)).json().issues, []);
+    assert.equal((await resolve(card.orderId)).statusCode, 404);
+    assert.deepEqual((await takeEvents()).map(event => [event.type, event.payload.orderId]), [[ORDER_REFUNDED, card.orderId]]);
+    const { refunded } = (await app.inject({ method: 'GET', url: '/admin/payments/issues', headers: await as('admin', 'ADMIN') })).json();
+    assert.deepEqual(refunded.map((item: { automatic: boolean; amount: number }) => [item.automatic, item.amount]), [[false, 130_000]]);
   });
-});
 
-test('hoàn tiền trả hàng: khoản riêng theo yêu cầu trả hàng, báo ordering kèm mã yêu cầu', async () => {
-  const refund = {
-    orderId: `ord-${randomUUID()}`, checkoutId: randomUUID(), orderNumber: 'NX-2026-000010', buyerId: 'buyer', paymentMethod: 'COD',
-    amount: 100_000, reason: 'Trả hàng đã được duyệt.',
-  };
-  const returnId = `rt-${randomUUID()}`;
-  await deliver(sandbox, ORDER_REFUND_REQUIRED, refund);
-  await deliver(sandbox, ORDER_REFUND_REQUIRED, { ...refund, returnId });
-  await deliver(sandbox, ORDER_REFUND_REQUIRED, { ...refund, returnId });
-  assert.deepEqual((await issues()).map((issue: { id: string }) => issue.id).sort(), [`refund:${refund.orderId}`, `refund:${returnId}`].sort());
-  const resolved = await app.inject({
-    method: 'POST', url: `/admin/payments/issues/${encodeURIComponent(`refund:${returnId}`)}/resolve`, headers: await as('admin', 'ADMIN'),
+  test('trả hàng: khoản riêng theo yêu cầu trả hàng, báo ordering kèm mã yêu cầu', async () => {
+    const order = refund();
+    const returnId = `rt-${randomUUID()}`;
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, order);
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, { ...order, returnId });
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, { ...order, returnId });
+    assert.deepEqual((await issues()).map((issue: { id: string }) => issue.id).sort(), [`refund:${order.orderId}`, `refund:${returnId}`].sort());
+    await takeEvents();
+    assert.deepEqual((await resolve(returnId)).json().issues.map((issue: { id: string }) => issue.id), [`refund:${order.orderId}`]);
+    const [event] = await takeEvents();
+    assert.deepEqual([event.type, event.payload.orderId, event.payload.returnId], [ORDER_REFUNDED, order.orderId, returnId]);
   });
-  assert.deepEqual(resolved.json().issues.map((issue: { id: string }) => issue.id), [`refund:${refund.orderId}`]);
-  const [event] = await takeEvents();
-  assert.deepEqual([event.type, event.payload.orderId, event.payload.returnId], [ORDER_REFUNDED, refund.orderId, returnId]);
+
+  test('thẻ: tự hoàn, báo ordering đúng một lần', async () => {
+    const card = refund({ paymentMethod: 'CARD' });
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, card);
+    assert.equal(await send(), 1);
+    assert.equal(await send(), 0);
+    assert.deepEqual((await takeEvents()).map(event => [event.type, event.payload.orderId]), [[ORDER_REFUNDED, card.orderId]]);
+    assert.deepEqual(await issues(), []);
+    const done = await row();
+    assert.deepEqual([done.state, done.resolved_by], ['DONE', 'system']);
+    assert.match(done.provider_ref, /^SBX-/);
+  });
+
+  test('hai bản service chạy cùng lúc chỉ hoàn mỗi khoản một lần', async () => {
+    const sent: string[] = [];
+    const provider: Provider = { ...sandbox, async refund(request) { sent.push(request.id); return sandbox.refund(request); } };
+    for (let i = 0; i < 5; i += 1) await deliver(sandbox, ORDER_REFUND_REQUIRED, refund({ paymentMethod: 'CARD' }));
+    await Promise.all([send(provider), send(provider)]);
+    assert.equal(sent.length, 5);
+    assert.equal(new Set(sent).size, 5);
+    assert.equal((await takeEvents()).length, 5);
+  });
+
+  test('VietQR: hoàn về đúng tài khoản đã chuyển khoản, dù người mua đã lưu tài khoản khác', async () => {
+    await account('PUT', ACCOUNT);
+    const { checkoutId, orderCode } = await request();
+    await bank(orderCode, 230_000);
+    await takeEvents();
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, refund({ checkoutId, paymentMethod: 'VIETQR', amount: 230_000 }));
+    let sent: RefundRequest | undefined;
+    await send({ ...sandbox, async refund(input) { sent = input; return { state: 'DONE', reference: 'FT1' }; } });
+    assert.deepEqual(sent!.account, { bankBin: '970422', accountNumber: '0912345678', accountName: 'NGUOI MUA' });
+    assert.deepEqual([sent!.amount, sent!.description], [230_000, 'Hoan tien NX2026000009']);
+    assert.equal((await row()).provider_ref, 'FT1');
+  });
+
+  test('COD: chờ người mua thêm tài khoản, thêm xong thì tự hoàn', async () => {
+    const order = refund();
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, order);
+    assert.deepEqual((await takeEvents()).map(event => [event.type, event.payload]), [[REFUND_ACCOUNT_NEEDED,
+      { orderId: order.orderId, orderNumber: order.orderNumber, buyerId: 'buyer', amount: 130_000 }]]);
+    assert.equal(await send(), 0);
+    assert.deepEqual((await account('GET')).json(), { account: null, waiting: [{ orderNumber: order.orderNumber, amount: 130_000 }] });
+
+    assert.deepEqual((await account('PUT', ACCOUNT)).json(),
+      { account: { bankName: 'Vietcombank', accountNumber: '•••• 6789', accountName: 'NGUYEN VAN DUC' }, waiting: [] });
+    let sent: RefundRequest | undefined;
+    await send({ ...sandbox, async refund(input) { sent = input; return sandbox.refund(input); } });
+    assert.deepEqual(sent!.account, { bankBin: '970436', accountNumber: '0123456789', accountName: 'NGUYEN VAN DUC' });
+    assert.deepEqual((await takeEvents()).map(event => event.type), [ORDER_REFUNDED]);
+
+    // Đã có tài khoản: lần sau hoàn luôn, không hỏi lại.
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, refund());
+    assert.equal((await takeEvents()).length, 0);
+    assert.equal(await send(), 1);
+  });
+
+  test('tài khoản nhận hoàn: kiểm dữ liệu, mỗi người một tài khoản, xóa được', async () => {
+    for (const wrong of [{ bankBin: '999999' }, { accountNumber: '12' }, { accountNumber: "1' OR 1=1" }, { accountName: '123' }]) {
+      assert.equal((await account('PUT', { ...ACCOUNT, ...wrong })).statusCode, 400, JSON.stringify(wrong));
+    }
+    assert.equal((await account('GET', undefined, {})).statusCode, 401);
+    await account('PUT', ACCOUNT);
+    await account('PUT', { ...ACCOUNT, bankBin: '970422' });
+    assert.equal((await account('GET')).json().account.bankName, 'MB Bank');
+    assert.equal((await account('GET', undefined, await as('other'))).json().account, null);
+    assert.equal((await account('DELETE')).json().account, null);
+  });
+
+  test('khoản lớn hơn mức tự hoàn: quản trị viên hoàn tay, thấy tài khoản người mua', async () => {
+    const big = refund({ amount: config.autoRefundMax + 1 });
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, big);
+    await account('PUT', ACCOUNT);
+    assert.equal(await send(), 0);
+    const [issue] = await issues();
+    assert.deepEqual(issue.refund, {
+      state: 'MANUAL', error: null, account: { bankName: 'Vietcombank', accountNumber: '0123456789', accountName: 'NGUYEN VAN DUC' },
+    });
+    assert.equal((await resolve(big.orderId)).statusCode, 200);
+  });
+
+  test('cổng lỗi: thử lại cùng mã; đang hoàn thì không cho hoàn tay; hết lượt thì chuyển quản trị viên', async () => {
+    const card = refund({ paymentMethod: 'CARD' });
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, card);
+    assert.equal((await resolve(card.orderId)).statusCode, 409);
+    const ids = new Set<string>();
+    const down: Provider = { ...sandbox, async refund({ id }) { ids.add(id); throw new Error('mất kết nối'); } };
+    await send(down);
+    assert.equal(await send(down), 0, 'chưa đến giờ thử lại');
+    assert.equal((await resolve(card.orderId)).statusCode, 409);
+    for (let i = 0; i < 7; i += 1) {
+      await due();
+      await send(down);
+    }
+    assert.equal(ids.size, 1);
+    const [issue] = await issues();
+    assert.equal(issue.refund.state, 'MANUAL');
+    assert.match(issue.refund.error, /kiểm tra ở cổng.*mất kết nối/);
+    await due();
+    assert.equal(await send(down), 0);
+    assert.equal((await resolve(card.orderId)).statusCode, 200);
+    assert.equal((await takeEvents()).length, 1);
+  });
+
+  test('cổng đang xử lý thì hỏi lại; cổng từ chối thì chuyển quản trị viên ngay', async () => {
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, refund({ paymentMethod: 'CARD' }));
+    const answers: RefundResult[] = [{ state: 'PENDING' }, { state: 'FAILED', error: 'Sai số tài khoản.' }];
+    const provider: Provider = { ...sandbox, refund: async () => answers.shift()! };
+    await send(provider);
+    assert.equal((await row()).state, 'SENDING');
+    await due();
+    await send(provider);
+    const [issue] = await issues();
+    assert.deepEqual([issue.refund.state, issue.refund.error], ['MANUAL', 'Sai số tài khoản.']);
+    assert.equal((await takeEvents()).length, 0);
+  });
+
+  test('tiến trình chết sau khi gửi lệnh: bản khác làm tiếp khi hết thời gian giữ chỗ', async () => {
+    await deliver(sandbox, ORDER_REFUND_REQUIRED, refund({ paymentMethod: 'CARD' }));
+    await claimDueRefunds(db, 10, 60_000);
+    assert.equal(await send(), 0);
+    await due();
+    assert.equal(await send(), 1);
+    assert.equal((await row()).state, 'DONE');
+  });
+
+  test('payOS chi hộ: ký lệnh, hỏi lại theo mã trước khi tạo, không tạo lệnh thứ hai', async () => {
+    const payouts: { id: string; approvalState: string; transactions: object[] }[] = [];
+    const posts: { body: Record<string, unknown>; headers: Record<string, string> }[] = [];
+    const fetchImpl: typeof fetch = async (url, init) => {
+      assert.match(String(url), /^https:\/\/payos\.test\/v1\/payouts/);
+      if (init?.method !== 'POST') return Response.json({ code: '00', desc: 'ok', data: { payouts } });
+      posts.push({ body: JSON.parse(String(init.body)), headers: init.headers as Record<string, string> });
+      const payout = { id: 'po-1', approvalState: 'PROCESSING', transactions: [{ state: 'PROCESSING', reference: null, errorMessage: null }] };
+      payouts.push(payout);
+      return Response.json({ code: '00', desc: 'ok', data: payout });
+    };
+    const payout = { clientId: 'pc', apiKey: 'pk', checksumKey: 'ps', apiUrl: 'https://payos.test' };
+    const payos = createProvider({ ...config, provider: 'payos', payout }, fetchImpl);
+    assert.deepEqual(payos.refundsTo, ['BANK']);
+    assert.deepEqual(createProvider({ ...config, provider: 'payos' }).refundsTo, []);
+
+    await account('PUT', ACCOUNT);
+    await deliver(payos, ORDER_REFUND_REQUIRED, refund());
+    await send(payos);
+    const [{ body, headers }] = posts;
+    const { id } = await row();
+    assert.deepEqual(body, {
+      referenceId: id, amount: 130_000, description: 'Hoan tien NX2026000009', toBin: '970436', toAccountNumber: '0123456789',
+    });
+    assert.equal(headers['x-client-id'], 'pc');
+    assert.equal(headers['x-idempotency-key'], id);
+    assert.equal(headers['x-signature'], createHmac('sha256', 'ps').update(
+      `amount=130000&description=Hoan%20tien%20NX2026000009&referenceId=${id}&toAccountNumber=0123456789&toBin=970436`).digest('hex'));
+
+    await due();
+    await send(payos);
+    payouts[0]!.transactions = [{ state: 'SUCCEEDED', reference: 'FT99', errorMessage: null }];
+    await due();
+    await send(payos);
+    assert.equal(posts.length, 1);
+    const done = await row();
+    assert.deepEqual([done.state, done.provider_ref], ['DONE', 'FT99']);
+  });
+
+  test('cấu hình chi hộ phải đủ ba khóa', () => {
+    assert.throws(() => loadConfig({ PAYOS_PAYOUT_CLIENT_ID: 'a' }), /PAYOS_PAYOUT_API_KEY/);
+    assert.equal(loadConfig({}).payout, null);
+  });
 });
 
 describe('thu tiền chuyển khoản', () => {

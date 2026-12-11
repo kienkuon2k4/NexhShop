@@ -58,7 +58,7 @@ export function signedWebhook(checksumKey: string, data: {
 }) {
   const full = {
     ...data, accountNumber: '0988888888', currency: 'VND', paymentLinkId: 'sandbox', code: '00', desc: 'success',
-    counterAccountBankId: '', counterAccountBankName: '', counterAccountName: 'NGUOI MUA', counterAccountNumber: '',
+    counterAccountBankId: '970422', counterAccountBankName: 'MB Bank', counterAccountName: 'NGUOI MUA', counterAccountNumber: '0912345678',
     virtualAccountName: '', virtualAccountNumber: '',
   };
   return { code: '00', desc: 'success', success: true, data: full, signature: dataSignature(full, checksumKey) };

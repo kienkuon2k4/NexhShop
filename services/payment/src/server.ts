@@ -6,7 +6,7 @@ import { metricsPortFromEnv, startMetricsServer } from '@nextshop/platform/metri
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { migrate } from './data/db.ts';
-import { paymentHandlers, startReconciler } from './events/handlers.ts';
+import { paymentHandlers, startReconciler, startRefunder } from './events/handlers.ts';
 import { settlementHandlers } from './domain/settlement.ts';
 import { createProvider } from './clients/provider.ts';
 
@@ -24,11 +24,11 @@ const app = await buildApp({ config, db, provider });
 
 const broker = new Broker(config.rabbitmqUrl, app.log).start();
 const relay = new OutboxRelay(db, broker, { log: app.log }).start();
-await new EventConsumer({ db, broker, queue: 'payment', handlers: { ...paymentHandlers(provider), ...settlementHandlers(config.settlementHoldDays) }, log: app.log }).start();
-const reconciler = startReconciler(db, provider, app.log);
+await new EventConsumer({ db, broker, queue: 'payment', handlers: { ...paymentHandlers(provider, config.autoRefundMax), ...settlementHandlers(config.settlementHoldDays) }, log: app.log }).start();
+const loops = [startReconciler(db, provider, app.log), startRefunder(db, provider, app.log)];
 
 await app.listen({ host: config.host, port: config.port });
-app.log.info(`Cổng thanh toán: ${provider.name}`);
+app.log.info(`Cổng thanh toán: ${provider.name}; tự hoàn tiền: ${config.autoRefundMax && provider.refundsTo.join(', ') || 'tắt'}`);
 
 let closing = false;
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
@@ -36,8 +36,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     if (closing) return;
     closing = true;
     app.log.info(`Nhận ${signal}, đang dừng...`);
-    reconciler.close();
-    await app.close();
+    await Promise.all([app.close(), ...loops.map(loop => loop.close())]);
     await relay.close();
     await broker.close();
     await db.end().catch(() => {});

@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { createPayoutSchema, markPayoutPaidSchema } from '@nextshop/contracts';
+import { createPayoutSchema, markPayoutPaidSchema, refundAccountSchema } from '@nextshop/contracts';
 import { registerJwtAuthentication, remoteKeySet, requireRole, requireUser, type KeySet } from '@nextshop/platform/auth';
 import type { Db } from '@nextshop/platform/db';
 import { AppError } from '@nextshop/platform/http';
 import { createServiceApp } from '@nextshop/platform/service';
 import type { Config } from './config.ts';
 import type { Provider } from './clients/provider.ts';
+import * as refunds from './data/refunds.ts';
 import * as repo from './data/repository.ts';
 import * as settlement from './domain/settlement.ts';
 import { handleWebhook, signedWebhook, vietnamTime } from './http/webhook.ts';
@@ -71,9 +72,22 @@ export async function buildApp({ config, db, provider, keySet }: AppDeps) {
     });
   }
 
+  // Tài khoản ngân hàng người mua nhận tiền hoàn.
+  app.get('/payments/refund-account', async request => refunds.refundAccountOf(db, requireUser(request).id));
+  app.put('/payments/refund-account', async request => {
+    const { id } = requireUser(request);
+    await refunds.saveRefundAccount(db, id, refundAccountSchema.parse(request.body), { refundsTo: provider.refundsTo, max: config.autoRefundMax });
+    return refunds.refundAccountOf(db, id);
+  });
+  app.delete('/payments/refund-account', async request => {
+    const { id } = requireUser(request);
+    await refunds.deleteRefundAccount(db, id);
+    return refunds.refundAccountOf(db, id);
+  });
+
   // Đối soát cho quản trị viên.
   const admin = { preHandler: requireRole('ADMIN') };
-  app.get('/admin/payments/issues', admin, async () => ({ issues: await repo.listIssues(db) }));
+  app.get('/admin/payments/issues', admin, async () => ({ issues: await repo.listIssues(db), refunded: await refunds.recentRefunds(db) }));
   app.post('/admin/payments/issues/:id/resolve', admin, async request => {
     const { id } = z.object({ id: z.string().min(1).max(100) }).parse(request.params);
     await repo.resolveIssue(db, requireUser(request), id);

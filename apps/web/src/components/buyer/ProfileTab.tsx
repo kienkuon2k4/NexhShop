@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 import { notify } from '@/lib/notify';
 import type { User } from '@/types';
 import { validateFullName, validatePhone } from '@/utils/validators';
+import { RefundAccountForm } from './RefundAccountForm';
 
 const inputClass = 'w-full px-3 py-2 border border-slate-300 rounded-xl bg-white text-slate-900 font-medium outline-none focus:border-amber-400 focus:ring-2 focus:ring-amber-400/20';
 
@@ -58,6 +59,7 @@ export function ProfileTab({ user }: { user: User }) {
           {saving ? 'Đang lưu...' : 'Lưu thay đổi'}
         </button>
       </form>
+      <RefundAccountForm />
       <ChangeEmailForm email={user.email} />
       <ChangePasswordForm />
     </div>

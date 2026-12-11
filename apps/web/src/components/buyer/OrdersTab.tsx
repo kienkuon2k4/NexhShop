@@ -16,6 +16,7 @@ import { useAuth } from '@/context/AuthContext';
 import { confirmDialog, notify } from '@/lib/notify';
 import { useOrderSearch } from '@/lib/use-order-search';
 import { fetchProducts } from '@/lib/use-products';
+import { useRefundAccount } from '@/lib/use-refund-account';
 import type { BuyerOrder, OrderStatus, Product } from '@/types';
 import { formatVND, shorten } from '@/utils/format';
 import { OrderCard } from './OrderCard';
@@ -43,6 +44,7 @@ export function OrdersTab() {
   const { addToCart } = useMarketplace();
   const [filter, setFilter] = useState<Filter>('ALL');
   const [query, setQuery] = useOrderSearch();
+  const { waiting: waitingRefunds } = useRefundAccount().data;
   const [dialog, setDialog] = useState<Dialog | null>(null);
   // Đơn đang chạy một thao tác (hủy, thanh toán, mua lại): khóa nút để không bấm hai lần.
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -94,6 +96,14 @@ export function OrdersTab() {
 
   return (
     <section aria-label="Đơn mua" className="space-y-4">
+      {waitingRefunds.length > 0 && (
+        <p role="status" className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 flex flex-wrap items-center justify-between gap-3">
+          <span>
+            <strong>{formatVND(waitingRefunds.reduce((sum, item) => sum + item.amount, 0))}</strong> chờ hoàn cho đơn {waitingRefunds.map(item => item.orderNumber).join(', ')}. NextShop cần tài khoản ngân hàng để chuyển cho bạn.
+          </span>
+          <Link href={routes.buyer('profile')} className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 font-bold">Thêm tài khoản</Link>
+        </p>
+      )}
       <div className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-2 overflow-x-auto">
           {FILTERS.map(item => (

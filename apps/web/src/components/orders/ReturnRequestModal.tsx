@@ -96,6 +96,7 @@ export function ReturnRequestModal({ order, onClose }: { order: BuyerOrder; onCl
           <span className="text-slate-700">Số tiền dự kiến hoàn{refund < goods && ' (đã trừ phần mã giảm giá)'}</span>
           <span className="text-rose-700 text-sm">{formatVND(refund)}</span>
         </p>
+        {order.paymentMethod === 'COD' && <p className="text-slate-600">Đơn trả tiền mặt nên tiền hoàn được chuyển vào tài khoản ngân hàng trong Hồ sơ của bạn.</p>}
         {error && <p className="text-rose-700 font-semibold" role="alert">{error}</p>}
 
         <div className="flex justify-end gap-2">

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, beforeEach, describe, test } from 'node:test';
 import { SignJWT, exportJWK, generateKeyPair } from 'jose';
-import { ORDER_STATUS_CHANGED, type OrderStatusChangedPayload, type UserDto } from '@nextshop/contracts';
+import { ORDER_STATUS_CHANGED, REFUND_ACCOUNT_NEEDED, type OrderStatusChangedPayload, type UserDto } from '@nextshop/contracts';
 import { JWT_ALGORITHM, JWT_AUDIENCE, JWT_ISSUER, claimsFromUser, localKeySet } from '@nextshop/platform/auth';
 import { createDb, ensureDatabase, withTransaction } from '@nextshop/platform/db';
 import { AppError } from '@nextshop/platform/http';
@@ -160,6 +160,18 @@ describe('hộp thông báo', () => {
     const { rows } = await db.query(`SELECT user_id, status FROM notification.emails ORDER BY user_id`);
     assert.deepEqual(rows.map(row => [row.user_id, row.status]), [['buyer', 'PENDING'], ['buyer', 'PENDING'], ['shop', 'PENDING']]);
   });
+});
+
+test('khoản hoàn cần tài khoản: nhắc người mua thêm, email mở đúng trang hồ sơ', async () => {
+  const payload = { orderId: 'o1', orderNumber: 'NX1001', buyerId: 'buyer', amount: 130_000 };
+  await withTransaction(db, client => handlers[REFUND_ACCOUNT_NEEDED]!({
+    id: randomUUID(), type: REFUND_ACCOUNT_NEEDED, version: 1, occurredAt: new Date().toISOString(), producer: 'payment', payload,
+  }, client));
+  const { rows: [email] } = await db.query(`SELECT * FROM notification.emails`);
+  assert.equal(email.user_id, 'buyer');
+  assert.match(email.subject, /NX1001/);
+  assert.match(email.html, /130\.000₫/);
+  assert.match(email.html, /\/tai-khoan\?tab=profile/);
 });
 
 describe('luồng SSE', () => {

@@ -57,7 +57,8 @@ export const HELP_ARTICLES: Record<HelpTopic, HelpArticle> = {
         'Bấm yêu cầu trả hàng, chọn sản phẩm, số lượng và lý do.',
         'Gian hàng xem xét và chấp nhận hoặc từ chối; kết quả hiện ngay trong đơn.',
       ) },
-      { heading: 'Số tiền hoàn', body: <p>Bằng đơn giá lúc mua nhân với số lượng trả; đơn dùng mã giảm giá thì trừ phần giảm theo tỉ lệ tiền từng món. Phí giao hàng không nằm trong số tiền hoàn. Gian hàng duyệt xong thì sàn hoàn tiền cho bạn; trạng thái hiện ngay trên đơn.</p> },
+      { heading: 'Số tiền hoàn', body: <p>Bằng đơn giá lúc mua nhân với số lượng trả; đơn dùng mã giảm giá thì trừ phần giảm theo tỉ lệ tiền từng món. Phí giao hàng không nằm trong số tiền hoàn. Trạng thái hoàn tiền hiện ngay trên đơn.</p> },
+      { heading: 'Nhận tiền hoàn', body: <p>Gian hàng duyệt trả hàng, hoặc đơn đã thanh toán bị hủy, thì NextShop tự hoàn tiền. Đơn VietQR và thẻ hoàn về nơi bạn đã thanh toán. Đơn trả tiền mặt hoàn vào tài khoản ngân hàng bạn thêm ở {link(routes.buyer('profile'), 'hồ sơ')}.</p> },
     ],
   },
   'ban-hang': {

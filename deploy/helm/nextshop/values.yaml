@@ -89,7 +89,7 @@ services:
       PAYMENT_SETTLEMENT_HOLD_DAYS: "7"
       PAYMENT_RETURN_URL: "https://{{ .Values.ingress.host }}/tai-khoan"
     secretEnv: [PAYMENT_DATABASE_URL, RABBITMQ_URL]
-    optionalSecretEnv: [PAYOS_CLIENT_ID, PAYOS_API_KEY, PAYOS_CHECKSUM_KEY]
+    optionalSecretEnv: [PAYOS_CLIENT_ID, PAYOS_API_KEY, PAYOS_CHECKSUM_KEY, PAYOS_PAYOUT_CLIENT_ID, PAYOS_PAYOUT_API_KEY, PAYOS_PAYOUT_CHECKSUM_KEY]
     migrate: true
   notification:
     port: 4600

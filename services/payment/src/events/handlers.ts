@@ -5,12 +5,15 @@ import {
 import type { Db } from '@nextshop/platform/db';
 import type { EventHandler } from '@nextshop/platform/messaging';
 import type { Provider } from '../clients/provider.ts';
+import * as refunds from '../data/refunds.ts';
 import * as repo from '../data/repository.ts';
+import { sendDueRefunds } from '../domain/refunds.ts';
 
 type Log = { info: (obj: object, msg: string) => void; warn: (obj: object, msg: string) => void };
 
 /** Sự kiện từ ordering. Cổng tạm lỗi khi tạo link thì handler ném 503: consumer thử lại. */
-export function paymentHandlers(provider: Provider): Record<string, EventHandler> {
+export function paymentHandlers(provider: Provider, autoRefundMax: number): Record<string, EventHandler> {
+  const policy = { refundsTo: provider.refundsTo, max: autoRefundMax };
   return {
     [PAYMENT_REQUESTED]: async (event, client) => {
       await repo.createIntent(client, paymentRequestedPayloadSchema.parse(event.payload), provider);
@@ -20,7 +23,7 @@ export function paymentHandlers(provider: Provider): Record<string, EventHandler
       await repo.markRefundRequired(client, checkoutId, reason);
     },
     [ORDER_REFUND_REQUIRED]: async (event, client) => {
-      await repo.addRefund(client, orderRefundRequiredPayloadSchema.parse(event.payload));
+      await refunds.addRefund(client, orderRefundRequiredPayloadSchema.parse(event.payload), policy);
     },
   };
 }
@@ -48,20 +51,25 @@ export async function reconcileOnce(db: Db, provider: Provider, log: Log, now = 
   return { paid, expired: expired.length };
 }
 
-export function startReconciler(db: Db, provider: Provider, log: Log & { error: (obj: object, msg: string) => void },
-  intervalMs = 30_000) {
-  let running = false;
-  const timer = setInterval(async () => {
-    if (running) return;
-    running = true;
-    try {
-      await reconcileOnce(db, provider, log);
-    } catch (error) {
-      log.error({ err: error }, 'Đối soát thanh toán lỗi');
-    } finally {
-      running = false;
-    }
+/** Chạy `task` đều đặn, không chồng lượt. close() chờ lượt đang chạy xong. */
+function every(intervalMs: number, task: () => Promise<unknown>, onError: (error: unknown) => void) {
+  let running: Promise<void> | null = null;
+  const timer = setInterval(() => {
+    running ??= task().then(() => {}, onError).finally(() => { running = null; });
   }, intervalMs);
   timer.unref();
-  return { close: () => clearInterval(timer) };
+  return {
+    async close() {
+      clearInterval(timer);
+      await running;
+    },
+  };
 }
+
+type LoopLog = Log & { error: (obj: object, msg: string) => void };
+
+export const startReconciler = (db: Db, provider: Provider, log: LoopLog, intervalMs = 30_000) =>
+  every(intervalMs, () => reconcileOnce(db, provider, log), error => log.error({ err: error }, 'Đối soát thanh toán lỗi'));
+
+export const startRefunder = (db: Db, provider: Provider, log: LoopLog, intervalMs = 3000) =>
+  every(intervalMs, () => sendDueRefunds({ db, provider, log }), error => log.error({ err: error }, 'Lượt tự hoàn tiền lỗi'));

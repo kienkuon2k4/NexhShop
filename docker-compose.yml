@@ -241,6 +241,11 @@ services:
       PAYOS_CLIENT_ID: ${PAYOS_CLIENT_ID:-}
       PAYOS_API_KEY: ${PAYOS_API_KEY:-}
       PAYOS_CHECKSUM_KEY: ${PAYOS_CHECKSUM_KEY:-}
+      # Chi hộ payOS để tự hoàn tiền (không bắt buộc) và mức tự hoàn tối đa.
+      PAYOS_PAYOUT_CLIENT_ID: ${PAYOS_PAYOUT_CLIENT_ID:-}
+      PAYOS_PAYOUT_API_KEY: ${PAYOS_PAYOUT_API_KEY:-}
+      PAYOS_PAYOUT_CHECKSUM_KEY: ${PAYOS_PAYOUT_CHECKSUM_KEY:-}
+      PAYMENT_AUTO_REFUND_MAX: ${PAYMENT_AUTO_REFUND_MAX:-10000000}
       PAYMENT_RETURN_URL: ${PAYMENT_RETURN_URL:-http://localhost:3000/tai-khoan}
     healthcheck:
       <<: *healthcheck

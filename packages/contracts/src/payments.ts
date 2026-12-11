@@ -51,7 +51,7 @@ export const orderRefundRequiredPayloadSchema = z.object({
 });
 export type OrderRefundRequiredPayload = z.infer<typeof orderRefundRequiredPayloadSchema>;
 
-/** Quản trị viên đã hoàn tiền cho đơn bị hủy, hoặc cho yêu cầu trả hàng `returnId`. */
+/** Đã hoàn tiền (tự động, hoặc quản trị viên hoàn tay) cho đơn bị hủy, hoặc cho yêu cầu trả hàng `returnId`. */
 export const ORDER_REFUNDED = 'payment.order_refunded';
 export const orderRefundedPayloadSchema = z.object({
   orderId: z.string().min(1),
@@ -59,6 +59,80 @@ export const orderRefundedPayloadSchema = z.object({
   refundedAt: z.iso.datetime({ offset: true }),
 });
 export type OrderRefundedPayload = z.infer<typeof orderRefundedPayloadSchema>;
+
+/** Chưa hoàn được tiền vì chưa biết tài khoản ngân hàng của người mua (vd. đơn trả tiền mặt). */
+export const REFUND_ACCOUNT_NEEDED = 'payment.refund_account_needed';
+export const refundAccountNeededPayloadSchema = z.object({
+  orderId: z.string().min(1),
+  orderNumber: z.string().min(1),
+  buyerId: z.string().min(1),
+  amount: z.number().int().positive(),
+});
+export type RefundAccountNeededPayload = z.infer<typeof refundAccountNeededPayloadSchema>;
+
+// ---------- Tài khoản ngân hàng nhận tiền hoàn ----------
+
+/** Ngân hàng nhận chuyển khoản nhanh 24/7, theo mã BIN của NAPAS. */
+export const BANKS: readonly { bin: string; name: string }[] = [
+  { bin: '970436', name: 'Vietcombank' },
+  { bin: '970415', name: 'VietinBank' },
+  { bin: '970418', name: 'BIDV' },
+  { bin: '970405', name: 'Agribank' },
+  { bin: '970422', name: 'MB Bank' },
+  { bin: '970407', name: 'Techcombank' },
+  { bin: '970416', name: 'ACB' },
+  { bin: '970432', name: 'VPBank' },
+  { bin: '970423', name: 'TPBank' },
+  { bin: '970403', name: 'Sacombank' },
+  { bin: '970437', name: 'HDBank' },
+  { bin: '970441', name: 'VIB' },
+  { bin: '970443', name: 'SHB' },
+  { bin: '970431', name: 'Eximbank' },
+  { bin: '970426', name: 'MSB' },
+  { bin: '970448', name: 'OCB' },
+  { bin: '970440', name: 'SeABank' },
+  { bin: '970449', name: 'LPBank' },
+  { bin: '970428', name: 'Nam A Bank' },
+  { bin: '970425', name: 'ABBANK' },
+  { bin: '970419', name: 'NCB' },
+  { bin: '970412', name: 'PVcomBank' },
+  { bin: '970409', name: 'Bac A Bank' },
+  { bin: '970452', name: 'KienlongBank' },
+];
+export const bankName = (bin: string) => BANKS.find(bank => bank.bin === bin)?.name ?? `Ngân hàng ${bin}`;
+
+/** Tên chủ tài khoản như ngân hàng ghi: in hoa, không dấu. */
+export const bankAccountName = (name: string) => name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'D')
+  .toUpperCase().replace(/\s+/g, ' ').trim();
+
+export const refundAccountSchema = z.object({
+  bankBin: z.string().refine(bin => BANKS.some(bank => bank.bin === bin), 'Hãy chọn ngân hàng.'),
+  accountNumber: z.string().transform(value => value.replace(/[\s.-]/g, '').toUpperCase())
+    .pipe(z.string().regex(/^[0-9A-Z]{6,19}$/, 'Số tài khoản gồm 6 đến 19 chữ số.')),
+  accountName: z.string().max(100).transform(bankAccountName)
+    .pipe(z.string().regex(/^[A-Z][A-Z ]{1,49}$/, 'Nhập tên chủ tài khoản như trên thẻ ngân hàng.')),
+});
+export type RefundAccount = z.infer<typeof refundAccountSchema>;
+
+/** Tài khoản nhận hoàn của người mua (số tài khoản chỉ hiện 4 số cuối) và các khoản đang chờ tài khoản này. */
+export type RefundAccountDto = {
+  account: { bankName: string; accountNumber: string; accountName: string } | null;
+  waiting: { orderNumber: string; amount: number }[];
+};
+
+export type RefundState = 'QUEUED' | 'SENDING' | 'NEEDS_ACCOUNT' | 'MANUAL' | 'DONE';
+
+/** Khoản đã hoàn cho người mua (quản trị viên xem lại). */
+export type RefundDto = {
+  id: string;
+  orderNumber: string;
+  amount: number;
+  /** Hệ thống tự hoàn; false: quản trị viên hoàn tay. */
+  automatic: boolean;
+  /** Mã giao dịch ở cổng thanh toán (tự hoàn). */
+  reference: string | null;
+  refundedAt: string;
+};
 
 export type PaymentStatus = 'PENDING' | 'PAID' | 'EXPIRED' | 'REFUND_REQUIRED';
 
@@ -92,6 +166,12 @@ export type PaymentIssueDto = {
   reference: string | null;
   description: string;
   occurredAt: string;
+  /** Có khi đây là khoản hoàn cho một đơn hoặc một yêu cầu trả hàng. */
+  refund?: {
+    state: RefundState;
+    account: { bankName: string; accountNumber: string; accountName: string } | null;
+    error: string | null;
+  };
 };
 
 // ---------- Quyết toán cho shop (sổ cái trong service payment) ----------

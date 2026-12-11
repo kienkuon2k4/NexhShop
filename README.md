@@ -175,9 +175,16 @@ core     ── product.changed ────────────────
   hết hạn yêu cầu quá hạn (thêm 2 phút chờ ngân hàng báo chậm) và hủy link. Tiền về không khớp, thiếu, thừa, sau hạn,
   hoặc khi đơn đã hủy (ordering phát `payment.refund_required`) hiện ở **Quản trị → Đối soát thanh toán**.
   Yêu cầu trả hàng được duyệt (mọi cách thanh toán), đơn đã thanh toán (VietQR, thẻ) bị hủy, hoặc đơn bị hủy trước khi mã QR của cả lần đặt hàng được trả: ordering phát
-  `order.refund_required` → payment ghi khoản cần hoàn; quản trị viên hoàn tiền ngoài hệ thống rồi bấm "Đã xử lý" →
-  `payment.order_refunded` → ordering ghi vào đơn, người mua nhận thông báo.
+  `order.refund_required` → payment ghi khoản cần hoàn và tự hoàn → `payment.order_refunded` → ordering ghi vào đơn,
+  người mua nhận thông báo.
   Sandbox (mặc định khi dev và trong stack Docker demo; production bị chặn trừ khi `PAYMENT_ALLOW_SANDBOX=true`) có nút "Giả lập chuyển khoản" đi đúng đường webhook có chữ ký.
+- **Tự hoàn tiền** (service payment, quét mỗi 3 giây): VietQR hoàn về tài khoản đã chuyển khoản (lấy từ webhook);
+  không rõ tài khoản đó, hoặc đơn COD, thì hoàn về tài khoản người mua lưu ở Hồ sơ, chưa lưu thì phát
+  `payment.refund_account_needed` để nhắc người mua. payOS chuyển tiền qua kênh chi hộ (ba khóa `PAYOS_PAYOUT_*`,
+  khác khóa thu tiền); sandbox giả lập, gồm cả thẻ. Mỗi khoản có một mã cố định dùng làm mã lệnh và khóa idempotency
+  nên thử lại không chi hai lần. Cổng lỗi thì thử lại tối đa 8 lần, giãn dần; trong lúc đó quản trị viên không hoàn
+  tay được (409). Cổng từ chối, hết lượt, vượt `PAYMENT_AUTO_REFUND_MAX` (mặc định 10 triệu) hoặc chưa cấu hình chi hộ
+  thì khoản đó vào **Quản trị → Thanh toán** để hoàn tay rồi bấm "Đã xử lý". Tiền về muộn hoặc chuyển thừa vẫn xử lý tay.
 - **Quyết toán cho shop** (sổ cái trong service payment): `order.delivered` mang số tiền của đơn → ghi + tiền người
   mua trả cho đơn và − phí sàn (tỉ lệ chốt lúc đặt, tính trên tiền hàng); `order.return_approved` → − tiền hoàn và
   + phí sàn của hàng trả (ngay lập tức). Mỗi khoản ghi một lần theo (loại, mã đơn/mã trả hàng). Doanh thu rút được
@@ -296,6 +303,7 @@ External Secrets hoặc Sealed Secrets, với các khóa:
 | `EMAIL_FROM` | notification | không |
 | `OPENAI_API_KEY` | core | không |
 | `PAYOS_CLIENT_ID`, `PAYOS_API_KEY`, `PAYOS_CHECKSUM_KEY` | payment | có khi `PAYMENT_PROVIDER=payos` (mặc định của chart) |
+| `PAYOS_PAYOUT_CLIENT_ID`, `PAYOS_PAYOUT_API_KEY`, `PAYOS_PAYOUT_CHECKSUM_KEY` | payment | không (thiếu thì hoàn tiền bằng tay) |
 
 Ở Kubernetes nên đặt `JWT_PRIVATE_KEY` (PKCS#8 PEM, EC P-256) để mọi bản identity ký cùng một khóa.
 
@@ -432,6 +440,7 @@ Service core:
 | `GET /payments/checkouts/:id`, `.../qr.svg` | Thông tin chuyển khoản VietQR của lần đặt hàng (người mua), ảnh mã QR |
 | `POST /payments/webhook/payos` | Webhook payOS (công khai, xác thực bằng chữ ký) |
 | `POST /payments/sandbox/checkouts/:id/pay` | Giả lập chuyển khoản (chỉ khi `PAYMENT_PROVIDER=sandbox`) |
+| `GET/PUT/DELETE /payments/refund-account` | Tài khoản ngân hàng nhận tiền hoàn của người mua |
 | `GET /admin/payments/issues`, `POST /admin/payments/issues/:id/resolve` | Đối soát: khoản cần xử lý, đánh dấu đã xử lý |
 | `GET /seller/payouts` | Shop: số dư (chờ, rút được, đang chi, đã chi), các khoản gần đây, lệnh chi |
 | `GET /admin/payouts`, `POST /admin/payouts`, `POST /admin/payouts/:id/paid`, `.../cancel` | Số dư các shop, lập lệnh chi, ghi đã chuyển khoản, hủy lệnh |

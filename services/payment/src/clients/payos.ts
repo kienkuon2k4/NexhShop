@@ -42,6 +42,18 @@ export function createLinkSignature(input: CreateLinkInput, checksumKey: string)
     + `&orderCode=${input.orderCode}&returnUrl=${input.returnUrl}`);
 }
 
+/** Chữ ký lệnh chi hộ (header x-signature): mọi key sắp xếp, key và giá trị được mã hóa URL. */
+export function payoutSignature(data: Record<string, unknown>, checksumKey: string) {
+  return hmac(checksumKey, Object.keys(data).sort()
+    .map(key => `${encodeURIComponent(key)}=${encodeURIComponent(serialize(data[key]))}`).join('&'));
+}
+
+export type PayosPayout = {
+  id: string;
+  approvalState: string;
+  transactions: { state: string; reference: string | null; errorMessage: string | null }[];
+};
+
 export type PayosLink = {
   bin: string; accountNumber: string; accountName: string; qrCode: string; checkoutUrl: string; paymentLinkId: string;
 };
@@ -68,14 +80,15 @@ export class PayosClient {
     this.fetchImpl = fetchImpl;
   }
 
-  private async call<T>(method: 'GET' | 'POST', path: string, body?: object): Promise<T> {
+  private async call<T>(method: 'GET' | 'POST', path: string, body?: object,
+    headers: Record<string, string> = {}): Promise<T> {
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.options.apiUrl}${path}`, {
         method,
         headers: {
           'x-client-id': this.options.clientId, 'x-api-key': this.options.apiKey,
-          ...(body ? { 'content-type': 'application/json' } : {}),
+          ...(body ? { 'content-type': 'application/json' } : {}), ...headers,
         },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(10_000),
@@ -103,5 +116,18 @@ export class PayosClient {
 
   async cancelLink(orderCode: number, reason: string) {
     await this.call('POST', `/v2/payment-requests/${orderCode}/cancel`, { cancellationReason: reason });
+  }
+
+  /** Lệnh chi đã tạo với mã này (null: chưa có). */
+  async findPayout(referenceId: string) {
+    const { payouts } = await this.call<{ payouts: PayosPayout[] }>('GET', `/v1/payouts?referenceId=${encodeURIComponent(referenceId)}`);
+    return payouts[0] ?? null;
+  }
+
+  /** Chi hộ: chuyển tiền tới tài khoản ngân hàng. Gửi lại cùng `referenceId` thì payOS không chi lần hai. */
+  createPayout(input: { referenceId: string; amount: number; description: string; toBin: string; toAccountNumber: string }) {
+    return this.call<PayosPayout>('POST', '/v1/payouts', input, {
+      'x-idempotency-key': input.referenceId, 'x-signature': payoutSignature(input, this.options.checksumKey),
+    });
   }
 }

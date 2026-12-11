@@ -1,4 +1,4 @@
-import type { OrderStatusChangedPayload, OrderSummary } from '@nextshop/contracts';
+import type { OrderStatusChangedPayload, OrderSummary, RefundAccountNeededPayload } from '@nextshop/contracts';
 
 export type Draft = {
   userId: string;
@@ -68,6 +68,13 @@ export function draftsFor(event: OrderStatusChangedPayload): Draft[] {
   }
 }
 
+/** Chưa biết chuyển tiền hoàn vào đâu: nhờ người mua thêm tài khoản ngân hàng. */
+export const refundAccountDraft = ({ buyerId, orderNumber, amount }: RefundAccountNeededPayload): Draft => ({
+  userId: buyerId, kind: 'refund.account_needed', title: `Thêm tài khoản nhận tiền hoàn đơn #${orderNumber}`,
+  body: `Bạn được hoàn ${money(amount)}. Thêm tài khoản ngân hàng để NextShop chuyển tiền cho bạn.`,
+  link: '/tai-khoan?tab=profile', role: 'buyer', email: true,
+});
+
 export const escape = (value: string) => value.replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 
@@ -115,7 +122,7 @@ export function emailHtml(draft: Pick<Draft, 'title' | 'body' | 'link' | 'role'>
 <h2 style="margin:0 0 8px;font-size:20px">${escape(draft.title)}</h2>
 <p style="margin:0 0 20px;line-height:1.5">${escape(draft.body)}</p>
 ${event?.order ? orderHtml(event.order, event.total, draft.role) : ''}
-<a href="${escape(`${webUrl}${draft.link}`)}" style="display:inline-block;background:#fbbf24;color:#0f172a;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold">Xem đơn hàng</a>
+<a href="${escape(`${webUrl}${draft.link}`)}" style="display:inline-block;background:#fbbf24;color:#0f172a;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold">${event ? 'Xem đơn hàng' : 'Mở trang của tôi'}</a>
 </td></tr>
 <tr><td style="padding:16px 24px;border-top:1px solid #e2e8f0;color:#64748b;font-size:12px">Email tự động từ NextShop, vui lòng không trả lời. Cần hỗ trợ, hãy nhắn cho NextShop ngay trên web.</td></tr>
 </table></body></html>`;
