@@ -198,6 +198,18 @@ describe('danh mục', () => {
     [{ sellerId: 'shop-a', shopName: 'Shop A' }, { sellerId: 'shop-b', shopName: 'Shop B' }]);
     assert.deepEqual((await lookup([])).json(), { shops: [] });
   });
+
+  test('API nội bộ tra sản phẩm đang bán (cho service chat): sản phẩm đã xóa không trả về', async () => {
+    const lookup = async (key = ctx.config.internalApiKey) => ctx.app.inject({
+      method: 'POST', url: '/internal/catalog/products/lookup', payload: { ids: ['p-a', 'p-b', 'khong-co'] }, headers: { 'x-internal-key': key },
+    });
+    assert.equal((await lookup('sai')).statusCode, 404);
+    const cards = (await lookup()).json().products as { id: string; sellerId: string; title: string }[];
+    assert.deepEqual(cards.map(card => card.id).sort(), ['p-a', 'p-b']);
+    assert.equal(cards.find(card => card.id === 'p-a')!.sellerId, 'shop-a');
+    await ctx.db.query(`UPDATE catalog.products SET deleted_at = now() WHERE id = 'p-a'`);
+    assert.deepEqual((await lookup()).json().products.map((card: { id: string }) => card.id), ['p-b']);
+  });
 });
 
 describe('giữ hàng cho đơn (saga đặt hàng)', () => {

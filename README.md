@@ -16,7 +16,7 @@ Monorepo dùng npm workspaces.
 | `services/ordering` | Đặt hàng (saga với kho của core), xử lý đơn, trả hàng, cổng suất flash sale (Redis); database `nextshop_ordering` riêng |
 | `services/payment` | Thu tiền chuyển khoản VietQR (payOS hoặc sandbox), webhook ngân hàng có chữ ký, đối soát; database `nextshop_payment` riêng |
 | `services/notification` | Thông báo trong ứng dụng (chuông, thời gian thực qua SSE) và email qua Resend cho các mốc của đơn; database `nextshop_notification` riêng |
-| `services/chat` | Chat hỗ trợ giữa người dùng và ban quản trị (tách từ core), tin mới đến thời gian thực qua SSE; database `nextshop_chat` riêng |
+| `services/chat` | Chat hỗ trợ giữa người dùng và ban quản trị (tách từ core), chat giữa người mua và shop, tin mới đến thời gian thực qua SSE; database `nextshop_chat` riêng |
 | `services/search` | Tìm kiếm sản phẩm bằng Meilisearch (có dấu/không dấu, sai chính tả nhẹ, lọc, sắp xếp); index cập nhật theo sự kiện của core |
 | `services/media` | Ảnh sản phẩm: presigned URL để trình duyệt tải thẳng lên kho S3, kiểm tra ảnh thật, tạo bản hiển thị và thumbnail WebP |
 | `services/core` | Backend modular monolith (Fastify + PostgreSQL + Redis): danh mục và tồn kho, voucher, shop, marketing, đánh giá, kiểm duyệt |
@@ -214,6 +214,14 @@ core     ── product.changed ────────────────
   cũng dùng). Tên shop của người bán lấy từ core qua `POST /internal/shops/lookup` (core tắt: chỉ thiếu tên shop).
   Nâng cấp từ bản cũ: `CORE_DATABASE_URL=... npm run import:core -w @nextshop/chat` chuyển hội thoại cũ trong core
   sang (giữ id tin nhắn, chạy lại không tạo trùng).
+- **Chat người mua - shop** (service chat, schema `shop_chat`): mỗi cặp người mua - người bán một cuộc trò chuyện. Người
+  mua mở đầu (kèm được sản phẩm đang xem), shop chỉ trả lời chứ không tự nhắn trước để tránh tin rác; người ngoài, kể cả
+  quản trị viên, không đọc được (404). Mỗi bên lưu "đã đọc tới tin nào": số chưa đọc và dấu "Đã xem" tính từ đó. Tín hiệu
+  tin mới đi chung luồng `GET /support/stream` (sự kiện `chats`) để web chỉ giữ một kết nối SSE cho chat. Tên shop, sản
+  phẩm hỏi qua API nội bộ của core; core tắt thì cuộc đã có vẫn nhắn tiếp, chỉ không mở được cuộc mới.
+- **Địa chỉ** theo hành chính 2 cấp (34 tỉnh thành, 3.321 phường/xã/đặc khu, không còn quận/huyện). Danh mục lấy từ Cục
+  Thống kê, lưu sẵn trong `apps/web/public/dia-gioi`; có nghị quyết sắp xếp mới thì chạy lại
+  `node apps/web/scripts/dia-gioi.mjs`. Địa chỉ cũ còn quận/huyện vẫn dùng được, mở ra sửa thì form nhắc chọn lại.
 - **Saga đặt hàng** (choreography, không có điều phối viên trung tâm):
   1. `POST /orders/checkout`: ordering lưu lần đặt hàng (`PROCESSING`), phát `checkout.requested`, trả 202 ngay.
   2. Core (kho) trong một transaction: khóa sản phẩm, tính giá, kiểm tra voucher và flash sale, giữ hàng theo từng
@@ -469,6 +477,8 @@ Service core:
 | `GET /admin/moderation`, `POST /admin/moderation/:id/approve`, `.../reject`, `GET /seller/moderation` | Hàng đợi kiểm duyệt nội dung |
 | `GET /support/conversation`, `POST /support/messages` | Chat hỗ trợ của người dùng (chỉ hội thoại của mình) — service chat |
 | `GET /support/stream` | Tín hiệu thời gian thực (SSE) khi hội thoại đổi: của mình, hoặc mọi hội thoại với quản trị viên |
+| `GET /chats`, `GET /chats/:id/messages?before=`, `POST /chats/:id/messages`, `POST /chats/:id/read` | Chat người mua - shop của người đang đăng nhập: danh sách, tin nhắn, trả lời, đánh dấu đã đọc — service chat |
+| `POST /chats/shops/:sellerId/messages` | Người mua nhắn cho shop (kèm `productId` nếu hỏi về một sản phẩm) |
 | `GET /admin/support/conversations`, `POST .../:userId/messages`, `POST .../:userId/read` | Quản trị viên trả lời chat hỗ trợ |
 | `GET /health` | Gateway: trạng thái identity, ordering và core (mỗi service còn có `/health` riêng) |
 

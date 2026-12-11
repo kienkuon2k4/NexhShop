@@ -1,9 +1,11 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import type { SupportConversationDto } from '@nextshop/contracts';
+import type { ShopChatDto, SupportConversationDto } from '@nextshop/contracts';
+import { playChime } from '@/lib/chime';
 import { coreApi } from '@/lib/core-api';
 import { notify } from '@/lib/notify';
+import { useShopChats } from '@/lib/use-shop-chats';
 import { useAuth } from './AuthContext';
 
 export interface ChatMessage {
@@ -26,6 +28,16 @@ export interface ChatConversation {
   messages: ChatMessage[];
 }
 
+/** Khung chat với một shop, mở từ trang sản phẩm, gian hàng hoặc đơn mua. */
+export interface ShopChatTarget {
+  sellerId: string;
+  shopName: string;
+  /** Sản phẩm đang xem: đính kèm vào tin nhắn. */
+  product?: { id: string; title: string };
+  /** Chữ điền sẵn vào ô nhắn. */
+  draft?: string;
+}
+
 interface ChatContextType {
   /** Mọi hội thoại (chỉ quản trị viên). */
   conversations: ChatConversation[];
@@ -36,6 +48,14 @@ interface ChatContextType {
   /** Quản trị viên trả lời một hội thoại; false: không gửi được (đã báo lỗi). */
   replyAsAdmin: (conversationId: string, text: string) => Promise<boolean>;
   markReadByAdmin: (conversationId: string) => Promise<void>;
+  /** Các cuộc trò chuyện người mua - shop của người đang đăng nhập. */
+  shopChats: ShopChatDto[];
+  shopChatsReady: boolean;
+  reloadShopChats: () => Promise<void>;
+  /** Khung chat với shop đang mở ở góc màn hình. */
+  shopPopup: ShopChatTarget | null;
+  openShopChat: (target: ShopChatTarget) => void;
+  closeShopChat: () => void;
 }
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
@@ -66,33 +86,11 @@ function toUiConversation(dto: SupportConversationDto): ChatConversation {
   };
 }
 
-// Âm thanh thông báo tin nhắn Web Audio API nhẹ nhàng, không phụ thuộc file ngoài
-function playNotificationChime() {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
-    osc.frequency.setValueAtTime(880, ctx.currentTime + 0.08); // A5
-    gain.gain.setValueAtTime(0.12, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.3);
-  } catch {
-    // Không chặn nếu trình duyệt chặn autoplay
-  }
-}
-
 const countMessages = (list: ChatConversation[]) => list.reduce((sum, c) => sum + c.messages.length, 0);
 
 /**
  * Hội thoại hỗ trợ lưu ở service chat: người dùng chỉ đọc/ghi hội thoại của mình (theo phiên đăng nhập),
- * quản trị viên đọc và trả lời mọi hội thoại. Tin mới đến thời gian thực qua SSE.
+ * quản trị viên đọc và trả lời mọi hội thoại. Chat người mua - shop dùng chung một kết nối SSE với hội thoại hỗ trợ.
  */
 export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { currentUser } = useAuth();
@@ -102,6 +100,9 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [state, setState] = useState<{ userId: string | null; mine: ChatConversation | null; all: ChatConversation[] }>(
     { userId: null, mine: null, all: [] });
   const messageCount = useRef(0);
+  const { chats: shopChats, ready: shopChatsReady, reload: reloadShopChats } = useShopChats(userId);
+  // Kèm id người mở: đổi tài khoản thì khung chat của người trước tự đóng.
+  const [popup, setPopup] = useState<{ userId: string | null; target: ShopChatTarget } | null>(null);
 
   const owner = useRef<string | null>(null);
   const allRef = useRef<ChatConversation[]>([]);
@@ -115,7 +116,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (all) allRef.current = all;
     const total = (mine?.messages.length ?? 0) + countMessages(allRef.current);
     // Chuông khi có tin mới (không kêu ở lần tải đầu).
-    if (messageCount.current > 0 && total > messageCount.current) playNotificationChime();
+    if (messageCount.current > 0 && total > messageCount.current) playChime();
     messageCount.current = total;
     setState({ userId: forUser, mine, all: allRef.current });
   }, []);
@@ -138,10 +139,15 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let debounce: ReturnType<typeof setTimeout> | null = null;
     let retry: ReturnType<typeof setTimeout> | null = null;
     let fallback: ReturnType<typeof setInterval> | null = null;
-    const tick = () => load().catch(error => { if (active) console.warn('Không tải được hội thoại hỗ trợ:', error); });
+    const tickSupport = () => load().catch(error => { if (active) console.warn('Không tải được hội thoại hỗ trợ:', error); });
+    const tickChats = () => reloadShopChats().catch(error => { if (active) console.warn('Không tải được tin nhắn với shop:', error); });
+    const tick = () => {
+      void tickSupport();
+      void tickChats();
+    };
     const schedule = () => {
       if (debounce) clearTimeout(debounce);
-      debounce = setTimeout(tick, 150);
+      debounce = setTimeout(tickSupport, 150);
     };
     const connect = () => {
       if (!active) return;
@@ -152,6 +158,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         tick();
       };
       source.addEventListener('changed', schedule);
+      source.addEventListener('chats', tickChats);
       source.onerror = () => {
         if (source?.readyState !== EventSource.CLOSED) return;
         source.close();
@@ -168,7 +175,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (retry) clearTimeout(retry);
       if (fallback) clearInterval(fallback);
     };
-  }, [userId, load]);
+  }, [userId, load, reloadShopChats]);
 
   const mine = state.userId === userId ? state.mine : null;
   const conversations = state.userId === userId && isAdmin ? state.all : [];
@@ -204,7 +211,13 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [load]);
 
   return (
-    <ChatContext.Provider value={{ conversations, myMessages: mine?.messages ?? NO_MESSAGES, sendMessage, replyAsAdmin, markReadByAdmin }}>
+    <ChatContext.Provider value={{
+      conversations, myMessages: mine?.messages ?? NO_MESSAGES, sendMessage, replyAsAdmin, markReadByAdmin,
+      shopChats, shopChatsReady, reloadShopChats,
+      shopPopup: userId && popup?.userId === userId ? popup.target : null,
+      openShopChat: target => setPopup({ userId, target }),
+      closeShopChat: () => setPopup(null),
+    }}>
       {children}
     </ChatContext.Provider>
   );

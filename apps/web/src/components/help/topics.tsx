@@ -22,6 +22,7 @@ export const HELP_ARTICLES: Record<HelpTopic, HelpArticle> = {
         'Đăng nhập, chọn địa chỉ nhận hàng, cách giao và hình thức thanh toán rồi bấm đặt hàng.',
         'Giỏ có hàng của nhiều gian hàng thì hệ thống tách thành mỗi gian hàng một đơn.',
       ) },
+      { heading: 'Hỏi gian hàng', body: <p>Bấm “Nhắn shop” ở trang sản phẩm, trang gian hàng hoặc trên đơn mua. Câu trả lời hiện ngay trong khung chat và trong {link(routes.buyer('chats'), 'tin nhắn của tôi')}.</p> },
       { heading: 'Hình thức thanh toán', body: list(
         <><strong>Thanh toán khi nhận hàng (COD):</strong> đơn được chuyển cho gian hàng xác nhận ngay.</>,
         <><strong>VietQR:</strong> quét mã bằng ứng dụng ngân hàng; đơn tự cập nhật khi tiền về.</>,
@@ -103,7 +104,7 @@ export const HELP_ARTICLES: Record<HelpTopic, HelpArticle> = {
       { heading: 'Sàn', body: list(
         'Kiểm duyệt sản phẩm và đánh giá bằng bộ lọc từ khóa kết hợp AI, quyết định cuối cùng thuộc ban quản trị.',
         'Giữ doanh thu 7 ngày trước khi chi trả để xử lý các yêu cầu trả hàng.',
-        'Hỗ trợ qua khung chat ở góc màn hình.',
+        'Hỗ trợ qua khung chat ở góc màn hình. Nội dung chat giữa người mua và gian hàng chỉ hai bên xem được.',
       ) },
       { heading: 'Dữ liệu cá nhân', body: <p>Tên, số điện thoại và địa chỉ trên đơn được chia sẻ với gian hàng bán đơn đó để giao hàng. Mật khẩu được lưu dạng băm, sàn không đọc được.</p> },
     ],

@@ -84,9 +84,9 @@ test('kênh người bán và cổng quản trị chặn người không có quy
 });
 
 for (const [account, base, tabs] of [
-  ['seller', '/kenh-nguoi-ban', ['overview', 'products', 'add', 'orders', 'reviews', 'marketing', 'shop']],
+  ['seller', '/kenh-nguoi-ban', ['overview', 'products', 'add', 'orders', 'chats', 'reviews', 'marketing', 'shop']],
   ['admin', '/quan-tri', ['pending', 'active_shops', 'analytics', 'live_chat', 'moderation', 'flash_sales', 'payments']],
-  ['customer', '/tai-khoan', ['orders', 'wishlist', 'addresses', 'profile']],
+  ['customer', '/tai-khoan', ['orders', 'chats', 'wishlist', 'addresses', 'profile']],
 ] as const) {
   test(`mọi mục của ${account} mở được, không tràn ngang trên điện thoại`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
@@ -100,3 +100,97 @@ for (const [account, base, tabs] of [
   });
 }
 
+
+test('địa chỉ: chọn tỉnh rồi phường/xã theo danh mục 34 tỉnh thành', async ({ page }) => {
+  await signIn(page, 'customer');
+  await page.goto('/tai-khoan?tab=addresses');
+  await page.getByRole('button', { name: 'Thêm địa chỉ', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const city = dialog.getByLabel(/Tỉnh \/ Thành phố/);
+  const ward = dialog.getByLabel(/Phường \/ Xã/);
+  await expect(dialog.getByText('Quận / Huyện')).toHaveCount(0);
+  const options = (input: typeof city) => input.evaluate(element => [...(element as HTMLInputElement).list!.options].map(option => option.value));
+  expect(await options(city)).toHaveLength(34);
+
+  const receiver = `Người Nhận ${'ABCDEFGH'[Date.now() % 8]}`;
+  await dialog.getByLabel(/Họ và tên người nhận/).fill(receiver);
+  await dialog.getByLabel(/Số điện thoại/).fill('0988123456');
+  await dialog.getByLabel(/Số nhà/).fill('Số 1 đường Thử Nghiệm');
+  // Tỉnh đã sáp nhập không còn chọn được.
+  await city.fill('Bình Dương');
+  await ward.fill('Phường Bất Kỳ');
+  await dialog.getByRole('button', { name: 'Lưu địa chỉ' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Tỉnh/Thành phố');
+
+  await city.fill('Đồng Nai');
+  await expect(ward).toHaveValue('');
+  await expect.poll(() => options(ward)).toContain('Phường Long Thành');
+  await ward.fill('Phường Cầu Giấy');
+  await dialog.getByRole('button', { name: 'Lưu địa chỉ' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Đồng Nai');
+  // Gõ tắt, không dấu: lưu đúng tên trong danh mục.
+  await ward.fill('long thanh');
+  await dialog.getByRole('button', { name: 'Lưu địa chỉ' }).click();
+  await expect(dialog).toBeHidden();
+  const item = page.getByRole('listitem').filter({ hasText: receiver });
+  await expect(item).toContainText('Số 1 đường Thử Nghiệm, Phường Long Thành, Đồng Nai');
+
+  await item.getByRole('button', { name: /^Xóa địa chỉ/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Xóa', exact: true }).click();
+  await expect(item).toHaveCount(0);
+});
+
+test('chat: khách hỏi shop từ trang sản phẩm, shop trả lời, hai bên thấy ngay', async ({ page, browser }) => {
+  // Khách chưa đăng nhập thì được mời đăng nhập.
+  await page.goto(FRYER.path);
+  await page.getByRole('button', { name: 'Nhắn shop' }).click();
+  await expect(page.getByRole('dialog', { name: 'Đăng nhập' })).toBeVisible();
+
+  await signIn(page, 'customer');
+  await page.goto(FRYER.path);
+  await page.getByRole('button', { name: 'Nhắn shop' }).click();
+  const popup = page.getByRole('region', { name: /^Trò chuyện với/ });
+  await expect(popup.getByText(/^Hỏi về:/)).toContainText('Philips');
+  const stamp = Date.now();
+  const question = `Còn hàng không shop? (${stamp})`;
+  await popup.getByLabel('Nội dung tin nhắn').fill(question);
+  await popup.getByRole('button', { name: 'Gửi' }).click();
+  const sent = popup.getByTestId('chat-message').filter({ hasText: question });
+  await expect(sent).toBeVisible();
+  // Sản phẩm đang xem đi kèm tin nhắn, chỉ kèm một lần.
+  await expect(sent.getByRole('link')).toHaveAttribute('href', FRYER.path);
+  await expect(popup.getByText(/^Hỏi về:/)).toHaveCount(0);
+
+  const sellerContext = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const seller = await sellerContext.newPage();
+  await signIn(seller, 'seller');
+  await seller.goto('/kenh-nguoi-ban?tab=chats');
+  await expect(seller.getByRole('button', { name: /^Tin nhắn \(\d+\)/ })).toBeVisible();
+  await seller.getByRole('list', { name: 'Cuộc trò chuyện' }).getByRole('button', { name: new RegExp(`${stamp}`) }).click();
+  const thread = seller.getByRole('region', { name: /^Trò chuyện với/ });
+  await expect(thread.getByTestId('chat-message').filter({ hasText: question })).toBeVisible();
+  // Shop đang xem thì tin thành đã đọc, người mua thấy "Đã xem".
+  await expect(seller.getByRole('button', { name: 'Tin nhắn', exact: true })).toBeVisible();
+  await expect(sent).toContainText('Đã xem');
+
+  const answer = `Còn bạn nhé (${stamp})`;
+  await thread.getByLabel('Nội dung tin nhắn').fill(answer);
+  await thread.getByRole('button', { name: 'Gửi' }).click();
+  // Không tải lại trang: tin đến qua luồng thời gian thực.
+  await expect(popup.getByTestId('chat-message').filter({ hasText: answer })).toBeVisible();
+
+  // Người mua đóng khung chat, shop nhắn tiếp: số chưa đọc hiện trên đầu trang và trong hộp tin nhắn.
+  await popup.getByRole('button', { name: 'Đóng khung chat' }).click();
+  await thread.getByLabel('Nội dung tin nhắn').fill(`Bạn lấy bản nào? (${stamp})`);
+  await thread.getByRole('button', { name: 'Gửi' }).click();
+  await page.getByRole('link', { name: /^Tin nhắn, \d+ chưa đọc$/ }).click();
+  await page.getByRole('list', { name: 'Cuộc trò chuyện' }).getByRole('button', { name: new RegExp(`${stamp}`) }).click();
+  await expect(page.getByTestId('chat-message').filter({ hasText: `Bạn lấy bản nào? (${stamp})` })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Tin nhắn', exact: true })).toBeVisible();
+
+  // Chủ shop không thấy nút nhắn ở gian hàng của mình.
+  await seller.goto(FRYER.path);
+  await expect(seller.getByRole('link', { name: 'Xem shop' })).toBeVisible();
+  await expect(seller.getByRole('button', { name: 'Nhắn shop' })).toHaveCount(0);
+  await sellerContext.close();
+});

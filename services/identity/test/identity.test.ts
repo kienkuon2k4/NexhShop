@@ -137,6 +137,17 @@ describe('hồ sơ và sổ địa chỉ', () => {
     assert.equal(res.json().user.phone, '0901 234 567');
   });
 
+  test('địa chỉ theo danh mục mới không có quận/huyện', async () => {
+    const cookies = await signedIn();
+    const { district: _, ...modern } = { ...address, ward: 'Phường Cầu Giấy' };
+    const added = await ctx.app.inject({ method: 'POST', url: '/me/addresses', cookies, payload: modern });
+    assert.equal(added.statusCode, 201, added.body);
+    const [saved] = added.json().addresses;
+    assert.deepEqual([saved.ward, saved.district, saved.city], ['Phường Cầu Giấy', '', 'Hà Nội']);
+    const noWard = await ctx.app.inject({ method: 'POST', url: '/me/addresses', cookies, payload: { ...modern, ward: '' } });
+    assert.equal(noWard.statusCode, 400);
+  });
+
   test('địa chỉ đầu tiên tự thành mặc định, luôn chỉ có một mặc định', async () => {
     const cookies = await signedIn();
     const first = await ctx.app.inject({ method: 'POST', url: '/me/addresses', cookies, payload: address });

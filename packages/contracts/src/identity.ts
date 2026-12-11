@@ -84,7 +84,8 @@ export const addressInputSchema = z.object({
   phone,
   addressLine: z.string().trim().min(3).max(200),
   ward: z.string().trim().min(1).max(100),
-  district: z.string().trim().min(1).max(100),
+  /** Quận/huyện của địa chỉ theo danh mục cũ; địa chỉ mới (2 cấp, từ 01/07/2025) để trống. */
+  district: z.string().trim().max(100).default(''),
   city: z.string().trim().min(1).max(100),
   label: addressLabelSchema,
   isDefault: z.boolean().default(false),

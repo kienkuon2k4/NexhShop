@@ -14,5 +14,6 @@ export * from './promotions.ts';
 export * from './reviews.ts';
 export * from './shipping.ts';
 export * from './shopping.ts';
+export * from './shop-chat.ts';
 export * from './shops.ts';
 export * from './support.ts';

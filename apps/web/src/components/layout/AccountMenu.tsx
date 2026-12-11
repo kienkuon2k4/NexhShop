@@ -2,10 +2,12 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, Heart, LogIn, LogOut, Package, Settings, ShieldAlert, Store, User as UserIcon } from 'lucide-react';
+import { ChevronDown, Heart, LogIn, LogOut, MessageCircle, Package, Settings, ShieldAlert, Store, User as UserIcon } from 'lucide-react';
 import { useMarketplace } from '@/components/marketplace/MarketplaceContext';
 import { routes } from '@/components/marketplace/routes';
 import { useAuth } from '@/context/AuthContext';
+import { useChat } from '@/context/ChatContext';
+import { unreadLabel, unreadOf } from '@/utils/shop-chat';
 
 const ROLE_LABELS = { ADMIN: 'Quản trị viên', SELLER: 'Người bán', CUSTOMER: 'Tài khoản' };
 const rowClass = 'w-full text-left px-3 py-2 rounded-xl font-bold hover:bg-slate-100 flex items-center justify-between gap-2 cursor-pointer transition';
@@ -70,6 +72,9 @@ export function AccountMenu({ variant }: { variant: 'desktop' | 'mobile' }) {
 function Menu({ onClose }: { onClose: () => void }) {
   const { currentUser, logout, addresses, buyerOrders } = useAuth();
   const shop = useMarketplace();
+  const { shopChats } = useChat();
+  const unreadChats = unreadOf(shopChats, 'BUYER');
+  const unreadShopChats = unreadOf(shopChats, 'SELLER');
   const run = (action: () => void) => () => {
     onClose();
     action();
@@ -108,6 +113,10 @@ function Menu({ onClose }: { onClose: () => void }) {
               <span className="flex items-center gap-2"><Package className="w-4 h-4 text-amber-500" /> Đơn mua của tôi</span>
               <span className="text-[10px] font-black bg-amber-100 text-amber-900 px-2 py-0.5 rounded-full">{buyerOrders.length} đơn</span>
             </Link>
+            <Link href={routes.buyer('chats')} onClick={onClose} className={`${rowClass} text-slate-800`}>
+              <span className="flex items-center gap-2"><MessageCircle className="w-4 h-4 text-sky-600" /> Tin nhắn với shop</span>
+              {unreadChats > 0 && <span className="text-[10px] font-black bg-rose-600 text-white px-2 py-0.5 rounded-full">{unreadLabel(unreadChats)} mới</span>}
+            </Link>
             <Link href={routes.buyer('wishlist')} onClick={onClose} className={`${rowClass} text-slate-800`}>
               <span className="flex items-center gap-2"><Heart className="w-4 h-4 text-rose-500" /> Sản phẩm yêu thích</span>
               <span className="text-[10px] font-black bg-rose-100 text-rose-800 px-2 py-0.5 rounded-full">{shop.wishlist.count}</span>
@@ -124,6 +133,7 @@ function Menu({ onClose }: { onClose: () => void }) {
             {currentUser.role === 'SELLER' && (
               <Link href={routes.seller()} onClick={onClose} className={`${rowClass} text-amber-800`}>
                 <span className="flex items-center gap-2"><Store className="w-4 h-4" /> Vào Kênh Người Bán</span>
+                {unreadShopChats > 0 && <span className="text-[10px] font-black bg-rose-600 text-white px-2 py-0.5 rounded-full">{unreadLabel(unreadShopChats)} tin mới</span>}
               </Link>
             )}
             {currentUser.role === 'CUSTOMER' && (

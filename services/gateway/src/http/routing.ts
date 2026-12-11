@@ -9,7 +9,7 @@ export const SERVICE_LABELS: Record<ServiceName, string> = {
   media: 'ảnh',
   payment: 'thanh toán',
   notification: 'thông báo',
-  chat: 'chat hỗ trợ',
+  chat: 'chat',
   core: 'cửa hàng',
 };
 
@@ -40,6 +40,7 @@ const ROUTES: Rule[] = [
   { service: 'payment', prefix: '/admin/payouts' },
   { service: 'notification', prefix: '/notifications' },
   { service: 'notification', prefix: '/newsletter' },
+  { service: 'chat', prefix: '/chats' },
   { service: 'chat', prefix: '/support' },
   { service: 'chat', prefix: '/admin/support' },
 ];

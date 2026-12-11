@@ -107,6 +107,20 @@ export const internalApi = {
     request: z.object({ sellerIds: z.array(id).max(500) }),
     response: z.object({ shops: z.array(z.object({ sellerId: z.string(), shopName: z.string() })) }),
   }),
+  /** Tên, ảnh, người bán của các sản phẩm đang bán (chat đính kèm sản phẩm đang hỏi). */
+  productsLookup: endpoint({
+    provider: 'core',
+    consumers: ['chat'],
+    method: 'POST',
+    route: '/internal/catalog/products/lookup',
+    path: () => '/internal/catalog/products/lookup',
+    request: z.object({ ids: z.array(id).max(100) }),
+    response: z.object({
+      products: z.array(z.object({
+        id: z.string(), sellerId: z.string(), title: z.string(), slug: z.string().nullable(), image: z.string().nullable(),
+      })),
+    }),
+  }),
 } as const;
 
 export type InternalApi = typeof internalApi;

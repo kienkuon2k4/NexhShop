@@ -3,6 +3,7 @@
 import React from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Clock, ShieldAlert } from 'lucide-react';
+import { ShopChatPopup } from '@/components/chat/ShopChatPopup';
 import { Footer } from '@/components/layout/Footer';
 import { Header } from '@/components/layout/Header';
 import { SupportPopup } from '@/components/support/SupportPopup';
@@ -75,6 +76,7 @@ export function StoreFrame({ children, bare = false }: { children: React.ReactNo
       )}
       <Footer />
       <SupportPopup />
+      <ShopChatPopup />
     </div>
   );
 }

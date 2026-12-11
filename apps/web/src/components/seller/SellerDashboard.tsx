@@ -3,12 +3,15 @@
 import React, { Activity, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ArrowLeft, LayoutDashboard, Megaphone, Package, PlusCircle, ShoppingBag, Star, Store } from 'lucide-react';
+import { ArrowLeft, LayoutDashboard, Megaphone, MessageCircle, Package, PlusCircle, ShoppingBag, Star, Store } from 'lucide-react';
+import { ShopChatInbox } from '@/components/chat/ShopChatInbox';
 import { SELLER_TABS, pick, replaceQuery, routes, type SellerTab } from '@/components/marketplace/routes';
+import { useChat } from '@/context/ChatContext';
 import { useCoreOrders } from '@/lib/use-core-orders';
 import { useSellerCatalog } from '@/lib/use-seller-catalog';
 import type { User } from '@/types';
 import { shopRating } from '@/utils/seller-stats';
+import { unreadOf } from '@/utils/shop-chat';
 import { MarketingTab } from './MarketingTab';
 import { OrdersTab } from './OrdersTab';
 import { OverviewTab } from './OverviewTab';
@@ -22,6 +25,7 @@ const TABS: Record<SellerTab, { label: string; icon: typeof Package }> = {
   products: { label: 'Sản phẩm', icon: Package },
   add: { label: 'Đăng sản phẩm', icon: PlusCircle },
   orders: { label: 'Đơn hàng', icon: ShoppingBag },
+  chats: { label: 'Tin nhắn', icon: MessageCircle },
   reviews: { label: 'Đánh giá', icon: Star },
   marketing: { label: 'Khuyến mãi', icon: Megaphone },
   shop: { label: 'Gian hàng', icon: Store },
@@ -33,6 +37,7 @@ const openTab = (tab: SellerTab) => replaceQuery({ tab: tab === 'overview' ? und
 export function SellerDashboard({ user }: { user: User }) {
   const tab = pick(SELLER_TABS, useSearchParams().get('tab')) ?? 'overview';
   const catalog = useSellerCatalog(user.id);
+  const { shopChats } = useChat();
   const { orders, ready, loadedAt, replaceOrder } = useCoreOrders('/seller/orders');
   // Đổi key để form đăng sản phẩm trở lại trống sau khi đăng xong.
   const [formKey, setFormKey] = useState(0);
@@ -42,6 +47,7 @@ export function SellerDashboard({ user }: { user: User }) {
   const counts: Partial<Record<SellerTab, number>> = {
     products: catalog.products.length,
     orders: orders.filter(order => order.status === 'PENDING' || order.status === 'PACKING').length,
+    chats: unreadOf(shopChats, 'SELLER'),
   };
 
   const onSaved = () => {
@@ -68,7 +74,8 @@ export function SellerDashboard({ user }: { user: User }) {
         </div>
       </header>
 
-      <div className="max-w-[1400px] w-full mx-auto px-3 sm:px-4 py-5 space-y-4">
+      {/* Chừa chỗ cuối trang để nút hỗ trợ ở góc không che nội dung. */}
+      <div className="max-w-[1400px] w-full mx-auto px-3 sm:px-4 pt-5 pb-20 space-y-4">
         <nav aria-label="Mục quản lý gian hàng" className="bg-white rounded-xl border border-slate-200 shadow-sm p-1.5 flex gap-2 overflow-x-auto">
           {SELLER_TABS.map(id => {
             const { label, icon: Icon } = TABS[id];
@@ -100,6 +107,7 @@ export function SellerDashboard({ user }: { user: User }) {
             </div>
           </Activity>
           {tab === 'orders' && <OrdersTab orders={orders} ready={ready} replaceOrder={replaceOrder} />}
+          {tab === 'chats' && <div className="space-y-4"><h2 className="font-black text-base">Tin nhắn của người mua</h2><ShopChatInbox side="SELLER" /></div>}
           {tab === 'reviews' && <ReviewsTab shopName={shopName} />}
           {tab === 'marketing' && <MarketingTab catalog={catalog} />}
           {tab === 'shop' && <ShopProfileTab />}

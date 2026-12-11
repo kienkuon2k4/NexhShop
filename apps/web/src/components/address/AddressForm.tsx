@@ -3,7 +3,9 @@
 import React, { useId, useState } from 'react';
 import { Building2, Home, MapPin } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+import { useWards } from '@/lib/use-wards';
 import type { ShippingAddress } from '@/types';
+import { findArea } from '@/utils/areas';
 import { validateAddressLine, validateAdministrativeArea, validateFullName, validatePhone } from '@/utils/validators';
 import { PROVINCES } from './provinces';
 
@@ -23,7 +25,6 @@ function problemOf(fields: Fields): string | null {
     validateFullName(fields.receiverName),
     validatePhone(fields.phone),
     validateAdministrativeArea(fields.city, 'Tỉnh/Thành phố'),
-    validateAdministrativeArea(fields.district, 'Quận/Huyện'),
     validateAdministrativeArea(fields.ward, 'Phường/Xã'),
     validateAddressLine(fields.addressLine),
   ];
@@ -37,7 +38,7 @@ export function AddressForm({ address, onSaved, onCancel }: {
   onCancel: () => void;
 }) {
   const { currentUser, addresses, addShippingAddress, updateShippingAddress } = useAuth();
-  const provincesId = useId();
+  const listId = useId();
   // Địa chỉ đầu tiên luôn là mặc định; địa chỉ mặc định chỉ đổi được bằng cách chọn địa chỉ khác làm mặc định.
   const mustBeDefault = address ? address.isDefault : addresses.length === 0;
   const [fields, setFields] = useState<Fields>(address ?? {
@@ -48,18 +49,36 @@ export function AddressForm({ address, onSaved, onCancel }: {
   const [saving, setSaving] = useState(false);
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) => setFields(current => ({ ...current, [key]: value }));
 
+  const province = findArea(PROVINCES, fields.city);
+  const wards = useWards(province);
+  // Địa chỉ lưu từ trước (có thể theo tên cũ, còn quận/huyện) mà không đổi khu vực thì giữ nguyên.
+  const sameArea = !!address && fields.city === address.city && fields.ward === address.ward;
+  const outdated = sameArea && !!address.district;
+  // Đổi sang tỉnh khác thì phường/xã đã nhập không còn đúng.
+  const changeCity = (city: string) => setFields(current => {
+    const next = findArea(PROVINCES, city);
+    return { ...current, city, ward: next && next !== findArea(PROVINCES, current.city) ? '' : current.ward };
+  });
+  const areaProblem = () => {
+    if (sameArea) return null;
+    if (!province) return 'Hãy chọn Tỉnh/Thành phố có trong danh sách.';
+    if (wards && !findArea(wards, fields.ward)) return `Hãy chọn Phường/Xã có trong danh sách của ${province}.`;
+    return null;
+  };
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const problem = problemOf(fields);
+    const problem = problemOf(fields) ?? areaProblem();
     setError(problem);
     if (problem || saving) return;
     const input: Fields = {
       ...fields,
       receiverName: fields.receiverName.trim(),
       phone: fields.phone.trim(),
-      city: fields.city.trim(),
-      district: fields.district.trim(),
-      ward: fields.ward.trim(),
+      // Lưu đúng tên trong danh mục, kể cả khi gõ tắt hoặc không dấu.
+      city: sameArea ? fields.city : province ?? fields.city.trim(),
+      district: sameArea ? fields.district : '',
+      ward: sameArea ? fields.ward : findArea(wards ?? [], fields.ward) ?? fields.ward.trim(),
       addressLine: fields.addressLine.trim(),
     };
     setSaving(true);
@@ -73,11 +92,19 @@ export function AddressForm({ address, onSaved, onCancel }: {
     }
   };
 
-  const textField = (key: 'receiverName' | 'phone' | 'district' | 'ward' | 'addressLine', label: string, placeholder: string,
+  const textField = (key: 'receiverName' | 'phone' | 'addressLine', label: string, placeholder: string,
     props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
     <label className="block">
       <span className="block font-bold text-slate-700 mb-1">{label} <span className="text-rose-500">*</span></span>
       <input required value={fields[key]} onChange={event => set(key, event.target.value)} placeholder={placeholder} className={inputClass} {...props} />
+    </label>
+  );
+  /** Ô vừa chọn từ danh sách vừa gõ để tìm. */
+  const areaField = (key: 'city' | 'ward', label: string, placeholder: string, options: readonly string[], onChange: (value: string) => void) => (
+    <label className="block">
+      <span className="block font-bold text-slate-700 mb-1">{label} <span className="text-rose-500">*</span></span>
+      <input required list={`${listId}-${key}`} value={fields[key]} onChange={event => onChange(event.target.value)} placeholder={placeholder} autoComplete="off" className={inputClass} />
+      <datalist id={`${listId}-${key}`}>{options.map(name => <option key={name} value={name} />)}</datalist>
     </label>
   );
 
@@ -109,22 +136,15 @@ export function AddressForm({ address, onSaved, onCancel }: {
         {textField('receiverName', 'Họ và tên người nhận', 'Ví dụ: Nguyễn Văn An', { autoComplete: 'name' })}
         {textField('phone', 'Số điện thoại nhận hàng', 'Ví dụ: 0912 345 678', { type: 'tel', autoComplete: 'tel' })}
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <label className="block">
-          <span className="block font-bold text-slate-700 mb-1">Tỉnh / Thành phố <span className="text-rose-500">*</span></span>
-          <input
-            required
-            list={provincesId}
-            value={fields.city}
-            onChange={event => set('city', event.target.value)}
-            placeholder="Chọn hoặc nhập"
-            className={inputClass}
-          />
-          <datalist id={provincesId}>{PROVINCES.map(name => <option key={name} value={name} />)}</datalist>
-        </label>
-        {textField('district', 'Quận / Huyện', 'Ví dụ: Cầu Giấy')}
-        {textField('ward', 'Phường / Xã', 'Ví dụ: Quan Hoa')}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {areaField('city', 'Tỉnh / Thành phố', 'Chọn hoặc gõ để tìm', PROVINCES, changeCity)}
+        {areaField('ward', 'Phường / Xã', province ? 'Chọn hoặc gõ để tìm' : 'Chọn tỉnh/thành phố trước', wards ?? [], value => set('ward', value))}
       </div>
+      {outdated && (
+        <p className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-900">
+          Địa chỉ này còn ghi {address.district}. Từ 01/07/2025 không còn cấp quận/huyện, hãy chọn lại phường/xã hiện hành để giao hàng đúng nơi.
+        </p>
+      )}
       {textField('addressLine', 'Số nhà, ngõ, tên đường', 'Ví dụ: Số 18, ngõ 86 đường Cầu Giấy', { autoComplete: 'street-address' })}
 
       <label className={`flex items-center gap-2 select-none ${mustBeDefault ? '' : 'cursor-pointer'}`}>

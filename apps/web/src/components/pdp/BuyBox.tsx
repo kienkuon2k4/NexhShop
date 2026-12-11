@@ -56,7 +56,7 @@ export function BuyBox({ product, variant, price, fromPrice, onMissingVariant }:
       {currentUser && (
         <button type="button" onClick={() => openBuyer('addresses')} className="text-[#007185] hover:underline cursor-pointer flex items-center gap-1 font-medium text-left">
           <MapPin className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-          <span>{address ? `Giao đến: ${address.district}, ${address.city}` : 'Thêm địa chỉ nhận hàng'}</span>
+          <span>{address ? `Giao đến: ${address.district || address.ward}, ${address.city}` : 'Thêm địa chỉ nhận hàng'}</span>
         </button>
       )}
 

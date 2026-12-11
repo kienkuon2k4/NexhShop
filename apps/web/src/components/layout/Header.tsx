@@ -2,10 +2,12 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Bolt, Briefcase, Footprints, Headphones, Heart, HelpCircle, MapPin, Menu, Package, ShieldAlert, ShoppingBag, Store, Utensils } from 'lucide-react';
+import { Bolt, Briefcase, Footprints, Headphones, Heart, HelpCircle, MapPin, Menu, MessageCircle, Package, ShieldAlert, ShoppingBag, Store, Utensils } from 'lucide-react';
 import { useMarketplace } from '@/components/marketplace/MarketplaceContext';
 import { routes } from '@/components/marketplace/routes';
 import { useAuth } from '@/context/AuthContext';
+import { useChat } from '@/context/ChatContext';
+import { unreadLabel, unreadOf } from '@/utils/shop-chat';
 import { formatVND } from '@/utils/format';
 import { AccountMenu } from './AccountMenu';
 import { NotificationBell, useNotifications } from './NotificationBell';
@@ -22,6 +24,9 @@ export function Header() {
   const { currentUser, addresses, buyerOrders } = useAuth();
   const { cart, openBuyer, openSellerPortal } = useMarketplace();
   const notifications = useNotifications(currentUser?.id ?? null);
+  const { shopChats } = useChat();
+  const unreadChats = unreadOf(shopChats, 'BUYER');
+  const unreadShopChats = unreadOf(shopChats, 'SELLER');
   const address = addresses.find(item => item.isDefault) ?? addresses[0];
   const cartBadge = (
     <span className="relative flex items-center">
@@ -44,7 +49,7 @@ export function Header() {
             className="flex items-center gap-1 text-amber-400 hover:text-amber-300 font-bold transition cursor-pointer shrink-0"
           >
             <Store className="w-3.5 h-3.5" />
-            <span>Kênh Người Bán</span>
+            <span>Kênh Người Bán{unreadShopChats > 0 && ` (${unreadLabel(unreadShopChats)} tin mới)`}</span>
           </button>
           {currentUser?.role === 'ADMIN' && (
             <>
@@ -84,7 +89,7 @@ export function Header() {
                 title="Sổ địa chỉ nhận hàng"
               >
                 <MapPin className="w-3.5 h-3.5 text-amber-400" />
-                {address ? <span>Giao đến: <strong className="text-white">{address.district}, {address.city}</strong></span> : <span>Thêm địa chỉ nhận hàng</span>}
+                {address ? <span>Giao đến: <strong className="text-white">{address.district || address.ward}, {address.city}</strong></span> : <span>Thêm địa chỉ nhận hàng</span>}
               </button>
             )}
           </div>
@@ -125,6 +130,19 @@ export function Header() {
           >
             <Heart className="w-4 h-4" />
           </button>
+          {currentUser && (
+            <Link
+              href={routes.buyer('chats')}
+              className="relative hidden md:flex items-center justify-center w-10 h-10 rounded-xl header-chip text-slate-200 hover:text-white transition"
+              title="Tin nhắn với shop"
+              aria-label={unreadChats ? `Tin nhắn, ${unreadChats} chưa đọc` : 'Tin nhắn'}
+            >
+              <MessageCircle className="w-4 h-4" />
+              {unreadChats > 0 && (
+                <span className="absolute -top-1.5 -right-1.5 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center border border-[#273142]">{unreadLabel(unreadChats)}</span>
+              )}
+            </Link>
+          )}
           {currentUser && <NotificationBell feed={notifications} />}
           <AccountMenu variant="desktop" />
           <Link

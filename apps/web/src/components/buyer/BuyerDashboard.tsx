@@ -2,11 +2,14 @@
 
 import React, { useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Heart, MapPin, Package, User as UserIcon } from 'lucide-react';
+import { Heart, MapPin, MessageCircle, Package, User as UserIcon } from 'lucide-react';
+import { ShopChatInbox } from '@/components/chat/ShopChatInbox';
 import { useMarketplace } from '@/components/marketplace/MarketplaceContext';
 import { ContentLoading } from '@/components/marketplace/StoreFrame';
 import { BUYER_TABS, pick, replaceQuery, routes, type BuyerTab } from '@/components/marketplace/routes';
 import { useAuth } from '@/context/AuthContext';
+import { useChat } from '@/context/ChatContext';
+import { unreadOf } from '@/utils/shop-chat';
 import { AddressesTab } from './AddressesTab';
 import { OrdersTab } from './OrdersTab';
 import { ProfileTab } from './ProfileTab';
@@ -20,6 +23,7 @@ export function BuyerDashboard() {
   const tab: BuyerTab = requested === 'settings' ? 'profile' : requested ?? 'orders';
   const { currentUser, sessionUserId, buyerOrders, addresses } = useAuth();
   const { wishlist } = useMarketplace();
+  const unreadChats = unreadOf(useChat().shopChats, 'BUYER');
 
   // Chưa đăng nhập (hoặc vừa đăng xuất) thì về trang chủ.
   useEffect(() => {
@@ -30,6 +34,7 @@ export function BuyerDashboard() {
 
   const tabs: { id: BuyerTab; label: string; icon: typeof Package }[] = [
     { id: 'orders', label: `Đơn mua (${buyerOrders.length})`, icon: Package },
+    { id: 'chats', label: `Tin nhắn${unreadChats ? ` (${unreadChats})` : ''}`, icon: MessageCircle },
     { id: 'wishlist', label: `Yêu thích (${wishlist.count})`, icon: Heart },
     { id: 'addresses', label: `Sổ địa chỉ (${addresses.length})`, icon: MapPin },
     { id: 'profile', label: 'Hồ sơ & bảo mật', icon: UserIcon },
@@ -65,6 +70,7 @@ export function BuyerDashboard() {
       </nav>
 
       {tab === 'orders' && <OrdersTab />}
+      {tab === 'chats' && <section aria-label="Tin nhắn" className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4"><ShopChatInbox side="BUYER" /></section>}
       {tab === 'wishlist' && <WishlistTab />}
       {tab === 'addresses' && <AddressesTab />}
       {tab === 'profile' && <ProfileTab key={currentUser.id} user={currentUser} />}

@@ -24,6 +24,7 @@ after(async () => { await ctx.close(); });
 
 const cases: Record<string, () => { params?: unknown; body?: unknown }> = {
   catalogSearchDocuments: () => ({ body: { ids: ['p-a'] } }),
+  productsLookup: () => ({ body: { ids: ['p-a'] } }),
   shopsLookup: () => ({ body: { sellerIds: ['shop-a', 'nobody'] } }),
 };
 

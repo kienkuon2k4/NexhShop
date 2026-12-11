@@ -4,6 +4,7 @@ import React, { useRef, useState } from 'react';
 import Link from 'next/link';
 import { BadgeCheck, FileText, Flame, Sparkles, Star, Store } from 'lucide-react';
 import { effectiveUnitPrice, variantPrice } from '@nextshop/contracts';
+import { ChatShopButton } from '@/components/chat/ChatShopButton';
 import { routes } from '@/components/marketplace/routes';
 import { notify } from '@/lib/notify';
 import { defaultVariant, discountPercent, hasPriceRange, isAvailable, isOnFlashSale } from '@/lib/product';
@@ -198,7 +199,13 @@ export function ProductDetailView({ product: initial, companions, shopProductCou
                 {shopProductCount > 0 && <span>{shopProductCount} sản phẩm đang bán</span>}
               </p>
             </div>
-            {product.sellerId && <Link href={routes.shop(product.sellerId)} className="ml-auto px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 font-bold shrink-0">Xem shop</Link>}
+            {product.sellerId && (
+              <div className="ml-auto flex flex-col gap-1.5 shrink-0">
+                <Link href={routes.shop(product.sellerId)} className="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 font-bold text-center">Xem shop</Link>
+                <ChatShopButton sellerId={product.sellerId} shopName={product.shopName || product.brand} product={{ id: product.id, title: product.title }}
+                  className="px-3 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950" />
+              </div>
+            )}
           </section>
         </div>
       </div>

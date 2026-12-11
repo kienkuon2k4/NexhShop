@@ -11,7 +11,7 @@ export interface ShippingAddress {
   phone: string;
   addressLine: string; // Số nhà, tên đường, ngõ, tòa nhà
   ward: string;        // Phường / Xã
-  district: string;    // Quận / Huyện
+  district: string;    // Quận / Huyện của địa chỉ cũ, địa chỉ mới để trống
   city: string;        // Tỉnh / Thành phố
   label: 'NHÀ RIÊNG' | 'CƠ QUAN' | 'KHÁC';
   isDefault: boolean;

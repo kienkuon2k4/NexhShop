@@ -502,6 +502,15 @@ export async function searchDocuments(db: Queryable, ids?: string[]): Promise<Se
   }));
 }
 
+/** Tên, ảnh, người bán của các sản phẩm đang bán. */
+export async function productCards(db: Queryable, ids: string[]) {
+  if (!ids.length) return [];
+  const { rows } = await db.query<{ id: string; seller_id: string; title: string; slug: string | null; image: string | null }>(`
+    SELECT id, seller_id, title, data->>'slug' AS slug, data->>'image' AS image FROM catalog.products
+    WHERE ${VISIBLE} AND id = ANY($1)`, [ids]);
+  return rows.map(({ seller_id, ...card }) => ({ ...card, sellerId: seller_id }));
+}
+
 export async function findProduct(db: Queryable, id: string): Promise<ProductRow | null> {
   const { rows } = await db.query<ProductRow>(`SELECT ${COLUMNS} FROM catalog.products WHERE id = $1`, [id]);
   return rows[0] ?? null;

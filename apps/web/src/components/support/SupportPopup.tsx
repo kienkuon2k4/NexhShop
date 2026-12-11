@@ -17,7 +17,10 @@ const TOPICS: { topic: HelpTopic; label: string }[] = [
 
 /** Khung chat với quản trị viên sàn, ở góc dưới bên phải. */
 export function SupportPopup() {
+  const { shopPopup } = useChat();
   const [open, setOpen] = useState(false);
+  // Khung chat với shop đang mở ở cùng góc.
+  if (shopPopup) return null;
   return (
     <div className="fixed bottom-3 sm:bottom-5 right-3 sm:right-5 z-50 text-xs">
       {open ? <ChatBox onClose={() => setOpen(false)} /> : (

@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { Clock, Eye, PackageCheck, MapPin, RotateCcw, Store, Truck, X } from 'lucide-react';
+import { ChatShopButton } from '@/components/chat/ChatShopButton';
 import { routes } from '@/components/marketplace/routes';
 import { OrderItem } from '@/components/orders/OrderItem';
 import { ShipmentInfo } from '@/components/orders/ShipmentInfo';
@@ -90,6 +91,10 @@ export function OrderCard({ order, busy, onDetail, onShowQr, onReturn, onReview,
               <span className="font-black text-base text-rose-700">{formatVND(order.finalPrice)}</span>
             </span>
             <button type="button" onClick={onDetail} className={outlineButton}><Eye className="w-3.5 h-3.5" /> Chi tiết</button>
+            {order.sellerId && order.shopName && (
+              <ChatShopButton sellerId={order.sellerId} shopName={order.shopName} draft={`Cho mình hỏi về đơn ${order.orderNumber}: `}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50 text-slate-700" />
+            )}
             {awaitingPayment && order.paymentMethod === 'VIETQR' && (
               <button type="button" onClick={onShowQr} className={`${buttonClass} bg-sky-600 hover:bg-sky-500 text-white`}>Xem mã QR thanh toán</button>
             )}
