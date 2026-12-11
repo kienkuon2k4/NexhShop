@@ -12,6 +12,11 @@ const configSchema = z.object({
   // Gửi email qua Resend; bỏ trống thì không gửi (email được ghi SKIPPED).
   RESEND_API_KEY: z.string().trim().optional(),
   EMAIL_FROM: z.string().default('NextShop <no-reply@nextshop.vn>'),
+  // Hộp thư thử (Mailpit): có đặt thì mọi email vào đây thay vì gửi ra ngoài, trừ người nhận trong EMAIL_REAL_RECIPIENTS.
+  MAIL_CATCHER_URL: z.preprocess(value => value || undefined, z.url().optional()),
+  // Các email (cách nhau bằng dấu phẩy) vẫn được gửi thật qua Resend khi đang dùng hộp thư thử.
+  EMAIL_REAL_RECIPIENTS: z.string().default('').transform(value =>
+    value.split(',').map(email => email.trim().toLowerCase()).filter(Boolean)),
   // Địa chỉ web để gắn link trong email.
   WEB_URL: z.url().default('http://localhost:3000'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
@@ -27,6 +32,8 @@ export type Config = {
   internalApiKey: string;
   resendApiKey: string | null;
   emailFrom: string;
+  mailCatcherUrl: string | null;
+  emailRealRecipients: string[];
   webUrl: string;
   logLevel: string;
 };
@@ -50,6 +57,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     internalApiKey: c.INTERNAL_API_KEY || DEV_INTERNAL_API_KEY,
     resendApiKey: c.RESEND_API_KEY || null,
     emailFrom: c.EMAIL_FROM,
+    mailCatcherUrl: c.MAIL_CATCHER_URL?.replace(/\/+$/, '') ?? null,
+    emailRealRecipients: c.EMAIL_REAL_RECIPIENTS,
     webUrl: c.WEB_URL.replace(/\/+$/, ''),
     logLevel: c.LOG_LEVEL,
   };

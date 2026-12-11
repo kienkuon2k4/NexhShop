@@ -147,6 +147,25 @@ export type OrderCancelledPayload = z.infer<typeof orderCancelledPayloadSchema>;
  * người mua và shop. `type` là loại mốc trong nhật ký đơn, `status` là trạng thái đơn sau mốc đó.
  */
 export const ORDER_STATUS_CHANGED = 'order.status_changed';
+/** Nội dung đơn để viết email (hàng, tiền, nơi nhận). */
+export const orderSummarySchema = z.object({
+  items: z.array(z.object({
+    title: z.string(),
+    variant: z.string().nullable(),
+    quantity: z.number().int().positive(),
+    unitPrice: z.number().int().nonnegative(),
+  })),
+  subtotal: z.number().int().nonnegative(),
+  shippingFee: z.number().int().nonnegative(),
+  /** Tổng giảm giá: tiền hàng và phí giao. */
+  discount: z.number().int().nonnegative(),
+  paymentMethod: z.enum(['COD', 'VIETQR', 'CARD']),
+  /** Tên, số điện thoại và địa chỉ nhận hàng (chỉ đưa vào email của người mua). */
+  shipTo: z.string(),
+  /** Hạn thanh toán của đơn đang chờ thanh toán. */
+  paymentDueAt: z.iso.datetime({ offset: true }).nullable(),
+});
+export type OrderSummary = z.infer<typeof orderSummarySchema>;
 export const orderStatusChangedPayloadSchema = z.object({
   orderId: z.string().min(1),
   orderNumber: z.string().min(1),
@@ -159,6 +178,8 @@ export const orderStatusChangedPayloadSchema = z.object({
   actor: z.string().min(1),
   total: z.number().int().nonnegative(),
   note: z.string().nullable(),
+  /** Sự kiện cũ không có. */
+  order: orderSummarySchema.optional(),
 });
 export type OrderStatusChangedPayload = z.infer<typeof orderStatusChangedPayloadSchema>;
 

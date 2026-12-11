@@ -64,6 +64,15 @@ services:
       <<: *healthcheck
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7700/health"]
 
+  # Hộp thư thử: giữ mọi email của hệ thống để xem tại http://localhost:8025, không gửi ra ngoài.
+  mailpit:
+    restart: unless-stopped
+    profiles: [app]
+    image: axllent/mailpit:v1.27
+    environment:
+      MP_MAX_MESSAGES: 500
+    ports: ["127.0.0.1:${MAILPIT_PORT:-8025}:8025"]
+
   # Kho ảnh chuẩn S3 cho dev (SeaweedFS). Khóa truy cập dev nằm ở infra/seaweedfs/s3.json;
   # chạy thật thì trỏ service media vào S3/MinIO/R2 bằng S3_ENDPOINT và khóa riêng.
   # Cổng 8333 mở ra máy chủ để trình duyệt PUT ảnh bằng presigned URL.
@@ -255,7 +264,10 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-nextshop}:${RABBITMQ_PASSWORD:-nextshop}@rabbitmq:5672
       IDENTITY_URL: http://identity:4100
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-dev-internal-key}
-      # Bỏ trống: không gửi email (thông báo trong ứng dụng vẫn chạy).
+      # Email thông báo vào hộp thư thử Mailpit; chỉ các địa chỉ ở EMAIL_REAL_RECIPIENTS mới nhận email thật qua Resend.
+      # Đặt MAIL_CATCHER_URL rỗng: gửi thật cho mọi người (cần RESEND_API_KEY và tên miền đã xác minh).
+      MAIL_CATCHER_URL: ${MAIL_CATCHER_URL-http://mailpit:8025}
+      EMAIL_REAL_RECIPIENTS: ${EMAIL_REAL_RECIPIENTS:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-NextShop <no-reply@nextshop.vn>}
       WEB_URL: ${WEB_URL:-http://localhost:3000}
@@ -266,6 +278,7 @@ services:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       identity: { condition: service_started }
+      mailpit: { condition: service_started }
 
   chat:
     restart: unless-stopped

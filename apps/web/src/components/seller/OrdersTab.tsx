@@ -7,6 +7,7 @@ import { ContentLoading } from '@/components/marketplace/StoreFrame';
 import { OrderDetailModal } from '@/components/orders/OrderDetailModal';
 import { coreApi, toUiOrder } from '@/lib/core-api';
 import { notify } from '@/lib/notify';
+import { useOrderSearch } from '@/lib/use-order-search';
 import type { BuyerOrder, OrderStatus } from '@/types';
 import { formatVND } from '@/utils/format';
 import { ORDER_STATUS, PAYMENT_LABEL } from '@/utils/order-labels';
@@ -38,7 +39,7 @@ export function OrdersTab({ orders, ready, replaceOrder }: {
   replaceOrder: (order: BuyerOrder) => void;
 }) {
   const [filter, setFilter] = useState<Filter>('ALL');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useOrderSearch();
   // Lưu id (không lưu bản sao) để hộp chi tiết luôn hiện trạng thái mới nhất của đơn.
   const [openId, setOpenId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);

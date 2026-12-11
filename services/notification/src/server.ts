@@ -8,7 +8,7 @@ import { PgListener } from '@nextshop/platform/pg-listener';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 import { migrate } from './data/db.ts';
-import { resendSender, startEmailLoop } from './domain/email.ts';
+import { createSender, startEmailLoop } from './domain/email.ts';
 import { notificationHandlers } from './events/handlers.ts';
 import { CHANNEL } from './data/repository.ts';
 
@@ -26,8 +26,8 @@ const listener = new PgListener({
   databaseUrl: config.databaseUrl, channel: CHANNEL,
   log: { info: message => console.log(message), warn: (obj, message) => console.warn(message, obj) },
 }).start();
-const sender = config.resendApiKey ? resendSender(config.resendApiKey) : null;
-const app = await buildApp({ config, db, listener, newsletterSender: sender });
+const sender = createSender(config);
+const app = await buildApp({ config, db, listener, newsletterSender: config.resendApiKey ? sender : null });
 const broker = new Broker(config.rabbitmqUrl, app.log).start();
 await new EventConsumer({ db, broker, queue: 'notification', handlers: notificationHandlers(config.webUrl), log: app.log }).start();
 const emails = startEmailLoop({
@@ -39,7 +39,8 @@ const emails = startEmailLoop({
 });
 
 await app.listen({ host: config.host, port: config.port });
-if (!config.resendApiKey) app.log.info('Chưa đặt RESEND_API_KEY: thông báo trong ứng dụng vẫn chạy, email được ghi SKIPPED');
+if (!sender) app.log.info('Chưa đặt RESEND_API_KEY hoặc MAIL_CATCHER_URL: thông báo trong ứng dụng vẫn chạy, email được ghi SKIPPED');
+else if (config.mailCatcherUrl) app.log.info('Email vào hộp thư thử (MAIL_CATCHER_URL), không gửi ra ngoài trừ EMAIL_REAL_RECIPIENTS');
 
 let closing = false;
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

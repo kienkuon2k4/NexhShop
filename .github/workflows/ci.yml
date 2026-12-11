@@ -92,6 +92,7 @@ jobs:
     env:
       # Mọi test đăng nhập từ cùng một IP.
       AUTH_RATE_LIMIT_PER_MINUTE: 1000
+      E2E_MAIL_URL: http://localhost:8025
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

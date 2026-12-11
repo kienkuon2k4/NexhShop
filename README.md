@@ -99,7 +99,7 @@ docker compose exec core node src/scripts/seed-demo.ts
 docker compose exec ordering node src/scripts/seed-demo.ts
 ```
 
-Chỉ web mở cổng ra máy (3000); gateway và các service chỉ nằm trong mạng nội bộ của compose.
+Ngoài hạ tầng (Postgres, Redis...), chỉ web (3000) và hộp thư thử Mailpit (http://localhost:8025) mở cổng ra máy; gateway và các service chỉ nằm trong mạng nội bộ của compose.
 
 ## Kiến trúc service
 
@@ -192,8 +192,11 @@ core     ── product.changed ────────────────
   gateway → notification): nhịp `: ping` mỗi 10 giây (ngắn hơn timeout 15 giây của gateway), luồng tự đóng trước khi
   token nội bộ hết hạn, EventSource nối lại và gửi `Last-Event-ID` để nhận bù đúng những gì đã lỡ.
   `Cache-Control: no-transform` để Next không nén (nén sẽ gom dữ liệu lại). Email: tiến trình riêng lấy email người
-  nhận từ identity lúc gửi, gửi qua Resend với `Idempotency-Key` = id email, lỗi tạm thời thử lại chậm dần (tối đa 8
-  lần), không đặt `RESEND_API_KEY` thì ghi `SKIPPED`.
+  nhận từ identity lúc gửi, gửi qua Resend (kèm `Idempotency-Key` = id email), lỗi tạm thời thử lại chậm dần (tối đa 8
+  lần). Email có bảng hàng, tiền và nơi nhận của đơn (ordering gửi kèm trong sự kiện), nút mở đúng đơn đó (`?don=`).
+  Stack Docker gửi mọi email thông báo vào **hộp thư thử Mailpit** (http://localhost:8025) qua `MAIL_CATCHER_URL`, nên
+  dữ liệu demo không gửi nhầm cho người thật; địa chỉ trong `EMAIL_REAL_RECIPIENTS` vẫn nhận email thật qua Resend. Không
+  có `MAIL_CATCHER_URL` lẫn `RESEND_API_KEY` thì ghi `SKIPPED`.
 - **Chat hỗ trợ** (service chat, tách từ core): gửi tin bằng POST, nhận qua SSE `GET /support/stream`. Mỗi thay đổi
   hội thoại gọi `pg_notify` trong cùng transaction; luồng phát `changed` (gộp trong 100ms) kèm id hội thoại để web
   tải lại: người dùng chỉ nhận tín hiệu hội thoại của mình, quản trị viên nhận của mọi hội thoại. Web tải lại mỗi lần

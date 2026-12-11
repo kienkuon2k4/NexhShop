@@ -253,12 +253,25 @@ async function addEvent(client: Queryable, orderId: string, event: {
     `INSERT INTO ordering.order_events (order_id, type, label, actor, actor_id, status, note) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
     [orderId, event.type, event.label, event.actor, event.actorId, event.status ?? null, event.note ?? null]);
   // Báo service notification (người mua và shop nhận thông báo), trong cùng transaction với thay đổi của đơn.
-  const { rows: [order] } = await client.query<Pick<OrderRow, 'order_number' | 'buyer_id' | 'seller_id' | 'shop_name' | 'status' | 'total' | 'checkout_id'>>(
-    `SELECT order_number, buyer_id, seller_id, shop_name, status, total, checkout_id FROM ordering.orders WHERE id = $1`, [orderId]);
+  const { rows: [order] } = await client.query<OrderRow>(`SELECT * FROM ordering.orders WHERE id = $1`, [orderId]);
+  const items = await purchasedLines(client, orderId);
+  const address = order.shipping_address;
   const payload: OrderStatusChangedPayload = {
     orderId, orderNumber: order.order_number, buyerId: order.buyer_id, sellerId: order.seller_id, shopName: order.shop_name,
     type: event.type, label: event.label, status: event.status ?? order.status, actor: event.actor, total: Number(order.total),
     note: event.note ?? null,
+    order: {
+      items: items.map(line => ({
+        title: line.title, variant: line.variant, quantity: line.quantity, unitPrice: Number(line.unit_price),
+      })),
+      subtotal: Number(order.subtotal),
+      shippingFee: Number(order.shipping_fee),
+      discount: Number(order.discount) + Number(order.shipping_discount),
+      paymentMethod: order.payment_method,
+      shipTo: [address.receiverName, address.phone, address.addressLine, address.ward, address.district, address.city]
+        .filter(Boolean).join(', '),
+      paymentDueAt: order.status === 'AWAITING_PAYMENT' ? order.payment_due_at?.toISOString() ?? null : null,
+    },
   };
   await enqueueEvent(client, { producer: PRODUCER, type: ORDER_STATUS_CHANGED, correlationId: order.checkout_id, payload });
 }

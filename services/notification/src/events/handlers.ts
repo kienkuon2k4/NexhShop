@@ -7,6 +7,6 @@ import { draftsFor } from '../domain/templates.ts';
 export const notificationHandlers = (webUrl: string): Record<string, EventHandler> => ({
   [ORDER_STATUS_CHANGED]: async (event, client) => {
     const payload = orderStatusChangedPayloadSchema.parse(event.payload);
-    await insertDrafts(client, draftsFor(payload), webUrl);
+    await insertDrafts(client, draftsFor(payload), webUrl, payload);
   },
 });

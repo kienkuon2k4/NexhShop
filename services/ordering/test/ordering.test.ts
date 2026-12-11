@@ -7,7 +7,7 @@ import {
   ORDER_DELIVERED,
   ORDER_REFUNDED,
   ORDER_REFUND_REQUIRED,
-  ORDER_RETURN_APPROVED,
+  ORDER_RETURN_APPROVED, ORDER_STATUS_CHANGED,
   ORDER_SHIPPED,
   PAYMENT_REFUND_REQUIRED,
   PAYMENT_REQUESTED,
@@ -340,6 +340,17 @@ describe('xử lý đơn và đổi trả', () => {
     assert.equal(refunded.returns[0].refundedAt, refundedAt);
     assert.equal(refunded.refund, null);
     assert.deepEqual(refunded.events.slice(-2).map(e => e.type), ['RESTOCKED', 'REFUNDED']);
+  });
+
+  test('sự kiện cho thông báo mang nội dung đơn để viết email', async () => {
+    const id = await orderOf(2);
+    const [created] = (await ctx.takeEvents({ all: true })).filter(item => item.type === ORDER_STATUS_CHANGED && item.payload.orderId === id);
+    const { shipTo, ...order } = created.payload.order as Record<string, unknown>;
+    assert.deepEqual(order, {
+      items: [{ title: 'Nồi chiên', variant: null, quantity: 2, unitPrice: 100_000 }],
+      subtotal: 200_000, shippingFee: 30_000, discount: 0, paymentMethod: 'COD', paymentDueAt: null,
+    });
+    assert.match(String(shipTo), /^[^,]+, \d+, /);
   });
 
   test('trả hàng ở đơn có mã giảm giá: hoàn theo số thật trả, kể cả yêu cầu cũ lưu giá gốc', async () => {

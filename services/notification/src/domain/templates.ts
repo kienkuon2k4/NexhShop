@@ -1,4 +1,4 @@
-import type { OrderStatusChangedPayload } from '@nextshop/contracts';
+import type { OrderStatusChangedPayload, OrderSummary } from '@nextshop/contracts';
 
 export type Draft = {
   userId: string;
@@ -6,12 +6,15 @@ export type Draft = {
   title: string;
   body: string;
   link: string;
+  role: 'buyer' | 'seller';
   /** Có gửi email kèm không (chỉ các mốc quan trọng, tránh làm phiền). */
   email: boolean;
 };
 
 const BUYER_LINK = '/tai-khoan?tab=orders';
 const SELLER_LINK = '/kenh-nguoi-ban?tab=orders';
+/** Mở danh sách đơn, lọc sẵn đúng đơn này. */
+const orderLink = (page: string, orderNumber: string) => `${page}&don=${encodeURIComponent(orderNumber)}`;
 const money = (value: number) => `${value.toLocaleString('vi-VN')}₫`;
 
 /**
@@ -21,9 +24,9 @@ const money = (value: number) => `${value.toLocaleString('vi-VN')}₫`;
 export function draftsFor(event: OrderStatusChangedPayload): Draft[] {
   const order = `#${event.orderNumber}`;
   const buyer = (title: string, body: string, email = false): Draft =>
-    ({ userId: event.buyerId, kind: `order.${event.type.toLowerCase()}`, title, body, link: BUYER_LINK, email });
+    ({ userId: event.buyerId, kind: `order.${event.type.toLowerCase()}`, title, body, link: orderLink(BUYER_LINK, event.orderNumber), role: 'buyer', email });
   const seller = (title: string, body: string, email = false): Draft =>
-    ({ userId: event.sellerId, kind: `order.${event.type.toLowerCase()}`, title, body, link: SELLER_LINK, email });
+    ({ userId: event.sellerId, kind: `order.${event.type.toLowerCase()}`, title, body, link: orderLink(SELLER_LINK, event.orderNumber), role: 'seller', email });
 
   switch (event.type) {
     case 'CREATED':
@@ -68,12 +71,52 @@ export function draftsFor(event: OrderStatusChangedPayload): Draft[] {
 export const escape = (value: string) => value.replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
 
-/** Email đơn giản (HTML) cho một thông báo; mọi nội dung đều được escape. */
-export function emailHtml(draft: Pick<Draft, 'title' | 'body' | 'link'>, webUrl: string) {
-  return `<!doctype html><html lang="vi"><body style="font-family:Arial,sans-serif;color:#0f172a">
-<h2 style="margin:0 0 8px">${escape(draft.title)}</h2>
-<p style="margin:0 0 16px">${escape(draft.body)}</p>
-<p><a href="${escape(`${webUrl}${draft.link}`)}" style="background:#f59e0b;color:#0f172a;padding:8px 14px;border-radius:8px;text-decoration:none;font-weight:bold">Xem đơn hàng</a></p>
-<p style="color:#64748b;font-size:12px">NextShop — email tự động, vui lòng không trả lời.</p>
-</body></html>`;
+const PAYMENT_LABELS: Record<OrderSummary['paymentMethod'], string> = {
+  COD: 'Thanh toán khi nhận hàng', VIETQR: 'Chuyển khoản VietQR', CARD: 'Thẻ',
+};
+
+/** Bảng hàng, tiền và nơi nhận của đơn. Email cho shop không kèm địa chỉ người mua (xem trong kênh người bán). */
+function orderHtml(order: OrderSummary, total: number, role: Draft['role']) {
+  const cell = 'padding:8px 0;border-bottom:1px solid #e2e8f0;vertical-align:top';
+  const items = order.items.map(item => `<tr>
+<td style="${cell}">${escape(item.title)}${item.variant ? `<br><span style="color:#64748b">${escape(item.variant)}</span>` : ''}
+<br><span style="color:#64748b">${item.quantity} × ${money(item.unitPrice)}</span></td>
+<td style="${cell};text-align:right;white-space:nowrap">${money(item.unitPrice * item.quantity)}</td></tr>`);
+  const line = (label: string, value: string, style = '') =>
+    `<tr><td style="padding:4px 0;${style}">${label}</td><td style="padding:4px 0;text-align:right;white-space:nowrap;${style}">${value}</td></tr>`;
+  const info = (label: string, value: string) => `<p style="margin:0 0 4px"><span style="color:#64748b">${label}:</span> ${escape(value)}</p>`;
+  const due = order.paymentDueAt && new Date(order.paymentDueAt)
+    .toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short' });
+  return `<table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px;margin:0 0 16px">
+${items.join('\n')}
+${line('Tiền hàng', money(order.subtotal), 'padding-top:12px')}
+${line('Phí giao hàng', money(order.shippingFee))}
+${order.discount > 0 ? line('Giảm giá', `-${money(order.discount)}`, 'color:#047857') : ''}
+${line('Tổng cộng', money(total), 'font-weight:bold;font-size:16px')}
+</table>
+<div style="font-size:14px;margin:0 0 20px">
+${info('Thanh toán', PAYMENT_LABELS[order.paymentMethod])}
+${due ? info('Hạn thanh toán', due) : ''}
+${role === 'buyer' ? info('Giao tới', order.shipTo) : ''}
+</div>`;
+}
+
+/**
+ * Email (HTML) cho một thông báo, kèm nội dung đơn nếu có. Chỉ dùng bảng và style ngay trên thẻ vì hộp thư bỏ CSS khác;
+ * mọi nội dung đều được escape.
+ */
+export function emailHtml(draft: Pick<Draft, 'title' | 'body' | 'link' | 'role'>, webUrl: string,
+  event?: Pick<OrderStatusChangedPayload, 'order' | 'total'>) {
+  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin:0;padding:24px 12px;background:#f1f5f9;font-family:Arial,sans-serif;color:#0f172a">
+<table width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden">
+<tr><td style="background:#0f172a;color:#ffffff;padding:16px 24px;font-size:18px;font-weight:bold">Next<span style="color:#fbbf24">Shop</span></td></tr>
+<tr><td style="padding:24px">
+<h2 style="margin:0 0 8px;font-size:20px">${escape(draft.title)}</h2>
+<p style="margin:0 0 20px;line-height:1.5">${escape(draft.body)}</p>
+${event?.order ? orderHtml(event.order, event.total, draft.role) : ''}
+<a href="${escape(`${webUrl}${draft.link}`)}" style="display:inline-block;background:#fbbf24;color:#0f172a;padding:12px 20px;border-radius:8px;text-decoration:none;font-weight:bold">Xem đơn hàng</a>
+</td></tr>
+<tr><td style="padding:16px 24px;border-top:1px solid #e2e8f0;color:#64748b;font-size:12px">Email tự động từ NextShop, vui lòng không trả lời. Cần hỗ trợ, hãy nhắn cho NextShop ngay trên web.</td></tr>
+</table></body></html>`;
 }

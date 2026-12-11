@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { NotificationDto, NotificationListDto } from '@nextshop/contracts';
+import type { NotificationDto, NotificationListDto, OrderStatusChangedPayload } from '@nextshop/contracts';
 import type { Queryable, TxClient } from '@nextshop/platform/db';
 import { emailHtml, type Draft } from '../domain/templates.ts';
 
@@ -30,7 +30,7 @@ export const toDto = (row: NotificationRow): NotificationDto => ({
  * Ghi thông báo (và email kèm theo, chờ tiến trình gửi) trong transaction của consumer. pg_notify chỉ được phát khi
  * transaction commit, nên kết nối SSE không bao giờ thấy thông báo chưa ghi xong hoặc bị rollback.
  */
-export async function insertDrafts(client: TxClient, drafts: Draft[], webUrl: string) {
+export async function insertDrafts(client: TxClient, drafts: Draft[], webUrl: string, event?: OrderStatusChangedPayload) {
   for (const draft of drafts) {
     const { rows: [row] } = await client.query<{ id: number }>(`
       INSERT INTO notification.notifications (user_id, kind, title, body, link)
@@ -39,7 +39,7 @@ export async function insertDrafts(client: TxClient, drafts: Draft[], webUrl: st
       await client.query(`
         INSERT INTO notification.emails (id, notification_id, user_id, subject, html, status)
         VALUES ($1, $2, $3, $4, $5, 'PENDING')`,
-      [randomUUID(), row!.id, draft.userId, draft.title, emailHtml(draft, webUrl)]);
+      [randomUUID(), row!.id, draft.userId, draft.title, emailHtml(draft, webUrl, event)]);
     }
     await client.query('SELECT pg_notify($1, $2)', [CHANNEL, draft.userId]);
   }

@@ -32,6 +32,41 @@ export function resendSender(apiKey: string, fetchImpl: typeof fetch = fetch): E
   };
 }
 
+/** Gửi vào hộp thư thử Mailpit (chạy ở máy dev, không gửi ra ngoài). */
+export function mailpitSender(url: string, fetchImpl: typeof fetch = fetch): EmailSender {
+  return async message => {
+    const from = /^(.*?)\s*<([^<>]+)>$/.exec(message.from.trim());
+    try {
+      const response = await fetchImpl(`${url}/api/v1/send`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          From: from ? { Name: from[1], Email: from[2] } : { Email: message.from },
+          To: [{ Email: message.to }], Subject: message.subject, HTML: message.html,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const data = await response.json().catch(() => null) as { ID?: string; Error?: string } | null;
+      if (response.ok) return { ok: true, providerId: data?.ID ?? null };
+      return { ok: false, retry: response.status >= 500, error: `Mailpit ${response.status}: ${data?.Error ?? response.statusText}`.slice(0, 500) };
+    } catch (error) {
+      return { ok: false, retry: true, error: `Không gọi được Mailpit: ${(error as Error).message}` };
+    }
+  };
+}
+
+/**
+ * Nơi gửi email theo cấu hình; null: chưa có nơi nào. Đang dùng hộp thư thử thì chỉ người nhận được nêu rõ mới nhận
+ * email thật, để dữ liệu demo không gửi nhầm tới địa chỉ của người khác.
+ */
+export function createSender(config: { resendApiKey: string | null; mailCatcherUrl: string | null; emailRealRecipients: string[] },
+  fetchImpl: typeof fetch = fetch): EmailSender | null {
+  const real = config.resendApiKey ? resendSender(config.resendApiKey, fetchImpl) : null;
+  const catcher = config.mailCatcherUrl ? mailpitSender(config.mailCatcherUrl, fetchImpl) : null;
+  if (!real || !catcher) return real ?? catcher;
+  return message => (config.emailRealRecipients.includes(message.to.toLowerCase()) ? real : catcher)(message);
+}
+
 const MAX_ATTEMPTS = 8;
 /** Giữ chỗ email đang gửi: tiến trình chết giữa chừng thì sau khoảng này bản khác gửi lại (idempotency-key chặn trùng). */
 const LEASE_MS = 5 * 60_000;

@@ -10,7 +10,7 @@ import { PgListener } from '@nextshop/platform/pg-listener';
 import { buildApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { migrate } from '../src/data/db.ts';
-import { sendDueEmails, type EmailMessage, type SendResult } from '../src/domain/email.ts';
+import { createSender, sendDueEmails, type EmailMessage, type SendResult } from '../src/domain/email.ts';
 import { notificationHandlers } from '../src/events/handlers.ts';
 import { CHANNEL } from '../src/data/repository.ts';
 import { draftsFor, emailHtml } from '../src/domain/templates.ts';
@@ -99,10 +99,34 @@ describe('mẫu thông báo', () => {
   });
 
   test('email escape nội dung', () => {
-    const html = emailHtml({ title: '<script>x</script>', body: 'a & "b"', link: '/x?a=1&b=2' }, 'https://shop.test');
+    const html = emailHtml({ title: '<script>x</script>', body: 'a & "b"', link: '/x?a=1&b=2', role: 'buyer' }, 'https://shop.test');
     assert.ok(!html.includes('<script>'));
     assert.ok(html.includes('&lt;script&gt;') && html.includes('a &amp; &quot;b&quot;'));
     assert.ok(html.includes('href="https://shop.test/x?a=1&amp;b=2"'));
+  });
+
+  test('email kèm nội dung đơn: hàng, tiền, nơi nhận; email của shop không có địa chỉ người mua', () => {
+    const order: OrderStatusChangedPayload['order'] = {
+      items: [{ title: 'Áo <b>polo</b>', variant: 'Size M', quantity: 2, unitPrice: 120_000 }],
+      subtotal: 240_000, shippingFee: 30_000, discount: 20_000, paymentMethod: 'VIETQR', shipTo: 'An, 0901234567, 1 Lê Lợi, Huế',
+      paymentDueAt: '2026-12-11T09:30:00.000Z',
+    };
+    const payload = event({ type: 'CREATED', status: 'PENDING', order });
+    const [buyer, seller] = draftsFor(payload).map(draft => emailHtml(draft, 'https://shop.test', payload));
+    for (const html of [buyer, seller]) {
+      assert.ok(html.includes('Áo &lt;b&gt;polo&lt;/b&gt;') && html.includes('Size M'));
+      for (const amount of ['2 × 120.000₫', '240.000₫', '30.000₫', '-20.000₫', '250.000₫']) assert.ok(html.includes(amount), amount);
+      assert.ok(html.includes('Chuyển khoản VietQR'));
+      // Giờ Việt Nam.
+      assert.match(html, /Hạn thanh toán:<\/span> 16:30/);
+    }
+    assert.ok(buyer.includes('Giao tới') && buyer.includes('0901234567'));
+    assert.ok(!seller.includes('0901234567'));
+    assert.ok(buyer.includes('href="https://shop.test/tai-khoan?tab=orders&amp;don=NX1001"'));
+    assert.ok(seller.includes('href="https://shop.test/kenh-nguoi-ban?tab=orders&amp;don=NX1001"'));
+    // Đơn không giảm giá, đã hết chờ thanh toán: không có các dòng đó.
+    const plain = emailHtml(draftsFor(payload)[0], 'https://shop.test', { total: 270_000, order: { ...order, discount: 0, paymentDueAt: null } });
+    assert.ok(!plain.includes('Giảm giá') && !plain.includes('Hạn thanh toán'));
   });
 });
 
@@ -114,7 +138,7 @@ describe('hộp thông báo', () => {
     const list = (await app.inject({ method: 'GET', url: '/notifications', headers: buyer })).json();
     assert.equal(list.unread, 2);
     assert.deepEqual(list.notifications.map((n: { title: string }) => n.title), ['Đơn #NX1001: Đang giao', 'Đặt hàng thành công #NX1001']);
-    assert.equal(list.notifications[0].link, '/tai-khoan?tab=orders');
+    assert.equal(list.notifications[0].link, '/tai-khoan?tab=orders&don=NX1001');
     assert.equal(list.notifications[0].read, false);
 
     const shop = (await app.inject({ method: 'GET', url: '/notifications', headers: await as('shop') })).json();
@@ -204,7 +228,7 @@ describe('gửi email', () => {
     };
     assert.equal(await sendDueEmails({ db, sender, identity: identity({ buyer: 'buyer@test.vn' }), from: 'NextShop <a@b.vn>', log: quiet }), 2);
     assert.deepEqual(sent.map(m => [m.to, m.subject]), [['buyer@test.vn', 'Đặt hàng thành công #NX1001']]);
-    assert.ok(sent[0]!.html.includes('https://shop.test/tai-khoan?tab=orders'));
+    assert.ok(sent[0]!.html.includes('https://shop.test/tai-khoan?tab=orders&amp;don=NX1001'));
     assert.deepEqual((await statuses()).map(r => [r.user_id, r.status, r.to_email]),
       [['buyer', 'SENT', 'buyer@test.vn'], ['shop', 'SKIPPED', null]]);
     // Không gửi lại.
@@ -229,6 +253,44 @@ describe('gửi email', () => {
     await deliver(event());
     await sendDueEmails({ db, sender: null, identity: users, from: 'x', log: quiet });
     assert.deepEqual((await statuses()).map(r => r.status), ['FAILED', 'SKIPPED', 'FAILED']);
+  });
+
+  test('nơi gửi: có hộp thư thử thì chỉ người nhận được nêu rõ mới nhận email thật', async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    let status = 200;
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)) });
+      return new Response(JSON.stringify(status === 200 ? { id: 're_1', ID: 'mp_1' } : { Error: 'lỗi' }), { status });
+    }) as unknown as typeof fetch;
+    const message = (to: string): EmailMessage => ({ id: 'e1', from: 'NextShop <a@b.vn>', to, subject: 'S', html: '<p>H</p>' });
+    const catcher = { mailCatcherUrl: 'http://mailpit:8025', resendApiKey: null, emailRealRecipients: [] };
+    const make = (extra: object) => createSender({ ...catcher, ...extra }, fetchImpl)!;
+
+    assert.equal(createSender({ ...catcher, mailCatcherUrl: null }), null);
+    assert.deepEqual(await make({})(message('x@test.vn')), { ok: true, providerId: 'mp_1' });
+    assert.deepEqual(calls.at(-1), { url: 'http://mailpit:8025/api/v1/send', body: {
+      From: { Name: 'NextShop', Email: 'a@b.vn' }, To: [{ Email: 'x@test.vn' }], Subject: 'S', HTML: '<p>H</p>',
+    } });
+
+    const both = make({ resendApiKey: 'k', emailRealRecipients: ['toi@test.vn'] });
+    await both(message('Toi@test.vn'));
+    assert.equal(calls.at(-1)!.url, 'https://api.resend.com/emails');
+    await both(message('customer@nextshop.vn'));
+    assert.equal(calls.at(-1)!.url, 'http://mailpit:8025/api/v1/send');
+    await make({ resendApiKey: 'k', mailCatcherUrl: null })(message('x@test.vn'));
+    assert.equal(calls.at(-1)!.url, 'https://api.resend.com/emails');
+
+    status = 500;
+    assert.equal((await make({})(message('x@test.vn')) as { retry: boolean }).retry, true);
+    status = 400;
+    assert.deepEqual(await make({})(message('x@test.vn')), { ok: false, retry: false, error: 'Mailpit 400: lỗi' });
+  });
+
+  test('cấu hình hộp thư thử: bỏ trống là tắt; danh sách người nhận thật chuẩn hóa chữ thường', () => {
+    const off = loadConfig({ NODE_ENV: 'test', MAIL_CATCHER_URL: '', EMAIL_REAL_RECIPIENTS: '' });
+    assert.deepEqual([off.mailCatcherUrl, off.emailRealRecipients], [null, []]);
+    const on = loadConfig({ NODE_ENV: 'test', MAIL_CATCHER_URL: 'http://mailpit:8025/', EMAIL_REAL_RECIPIENTS: ' A@test.vn, b@test.vn ,' });
+    assert.deepEqual([on.mailCatcherUrl, on.emailRealRecipients], ['http://mailpit:8025', ['a@test.vn', 'b@test.vn']]);
   });
 
   test('identity không trả lời: email trở lại hàng chờ, không mất lượt thử', async () => {

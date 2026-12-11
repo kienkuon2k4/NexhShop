@@ -167,3 +167,26 @@ test('người bán đặt tồn kho từng phân loại: phân loại hết hà
   await page.reload();
   await expect(page.getByRole('button', { name: /Bản Tiêu Chuẩn 6\.5L/ })).toBeEnabled();
 });
+
+test('đặt hàng xong: email tới người mua và shop, nút trong email mở đúng đơn', async ({ page, request }) => {
+  const mailbox = process.env.E2E_MAIL_URL;
+  test.skip(!mailbox, 'Cần E2E_MAIL_URL (hộp thư thử Mailpit của stack).');
+  await signIn(page, 'customer');
+  await addFryer(page);
+  const orderNumber = await checkout(page, 'COD');
+
+  type Found = { messages: { ID: string; Subject: string; To: { Address: string }[] }[] };
+  const find = async () => (await (await request.get(`${mailbox}/api/v1/search`, { params: { query: `subject:"${orderNumber}"` } })).json() as Found).messages;
+  await expect.poll(async () => (await find()).map(mail => `${mail.To[0].Address}: ${mail.Subject}`).sort(), { timeout: 30_000 }).toEqual([
+    `${ACCOUNTS.customer}: Đặt hàng thành công #${orderNumber}`,
+    `${ACCOUNTS.seller}: Đơn mới #${orderNumber}`,
+  ]);
+
+  const mail = (await find()).find(item => item.To[0].Address === ACCOUNTS.customer)!;
+  const { HTML } = await (await request.get(`${mailbox}/api/v1/message/${mail.ID}`)).json() as { HTML: string };
+  expect(HTML).toContain('2.150.000₫');
+  const link = new URL(/href="([^"]+)"/.exec(HTML)![1].replaceAll('&amp;', '&'));
+  await page.goto(link.pathname + link.search);
+  await expect(page.getByTestId('order-card')).toHaveCount(1);
+  await expect(page.getByTestId('order-card')).toContainText(orderNumber);
+});

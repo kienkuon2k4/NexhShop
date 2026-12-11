@@ -14,6 +14,7 @@ import { ReviewForm } from '@/components/reviews/ReviewForm';
 import { Modal } from '@/components/ui/Modal';
 import { useAuth } from '@/context/AuthContext';
 import { confirmDialog, notify } from '@/lib/notify';
+import { useOrderSearch } from '@/lib/use-order-search';
 import { fetchProducts } from '@/lib/use-products';
 import type { BuyerOrder, OrderStatus, Product } from '@/types';
 import { formatVND, shorten } from '@/utils/format';
@@ -41,7 +42,7 @@ export function OrdersTab() {
   const { buyerOrders, buyerOrdersLoaded, cancelOrder, payCheckout } = useAuth();
   const { addToCart } = useMarketplace();
   const [filter, setFilter] = useState<Filter>('ALL');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useOrderSearch();
   const [dialog, setDialog] = useState<Dialog | null>(null);
   // Đơn đang chạy một thao tác (hủy, thanh toán, mua lại): khóa nút để không bấm hai lần.
   const [busyId, setBusyId] = useState<string | null>(null);
