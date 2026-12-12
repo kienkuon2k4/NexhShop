@@ -4,6 +4,15 @@
 {{ $.Values.image.registry }}/{{ $.Values.image.prefix }}{{ $name }}:{{ $.Values.image.tag }}
 {{- end -}}
 
+{{/* Địa chỉ công khai của web, không có dấu / ở cuối. */}}
+{{- define "nextshop.publicUrl" -}}
+{{- if .Values.publicUrl -}}
+{{ trimSuffix "/" .Values.publicUrl }}
+{{- else -}}
+{{ ternary "https" "http" .Values.ingress.tls.enabled }}://{{ .Values.ingress.host }}
+{{- end -}}
+{{- end -}}
+
 {{- define "nextshop.labels" -}}
 {{- $ := index . 0 -}}{{- $name := index . 1 -}}
 app.kubernetes.io/name: {{ $name }}

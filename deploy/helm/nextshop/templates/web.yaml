@@ -21,6 +21,8 @@ spec:
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext: {{- toYaml .Values.common.podSecurityContext | nindent 8 }}
+      # Không gắn biến *_PORT, *_SERVICE_HOST theo tên Service: Service `core` sinh CORE_PORT=tcp://..., trùng biến cấu hình.
+      enableServiceLinks: false
       terminationGracePeriodSeconds: {{ .Values.common.terminationGracePeriodSeconds }}
       containers:
         - name: web
@@ -30,8 +32,8 @@ spec:
           securityContext: {{- toYaml .Values.common.securityContext | nindent 12 }}
           env:
             - { name: API_GATEWAY_URL, value: "http://gateway:8080" }
-            {{- if .Values.ingress.enabled }}
-            - { name: WEB_URL, value: {{ printf "%s://%s" (ternary "https" "http" .Values.ingress.tls.enabled) .Values.ingress.host | quote }} }
+            {{- if or .Values.ingress.enabled .Values.publicUrl }}
+            - { name: WEB_URL, value: {{ include "nextshop.publicUrl" . | quote }} }
             {{- end }}
           ports:
             - { name: http, containerPort: {{ .Values.web.port }} }
@@ -55,6 +57,7 @@ spec:
   selector: {{- include "nextshop.selector" (list $ "web") | nindent 4 }}
   ports:
     - { name: http, port: {{ .Values.web.port }}, targetPort: http }
+{{- with (.Values.web.pdb | default .Values.defaults.pdb) }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -62,9 +65,10 @@ metadata:
   name: web
   labels: {{- include "nextshop.labels" (list $ "web") | nindent 4 }}
 spec:
-  minAvailable: 1
+  {{- toYaml . | nindent 2 }}
   selector:
     matchLabels: {{- include "nextshop.selector" (list $ "web") | nindent 6 }}
+{{- end }}
 {{- end }}
 {{- if and .Values.web.enabled .Values.ingress.enabled }}
 ---

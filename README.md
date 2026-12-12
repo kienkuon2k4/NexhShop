@@ -369,6 +369,29 @@ helm upgrade --install nextshop deploy/helm/nextshop -n nextshop --create-namesp
 
 CI chạy `helm lint`, `helm template` và kiểm schema bằng kubeconform.
 
+Đặt `publicUrl` khi người dùng mở web qua cổng khác 80/443 hoặc qua HTTP (link trong email, Google OAuth, trang
+về sau thanh toán dùng địa chỉ này); để trống thì là `https://<ingress.host>`.
+
+### Cài thử trên cluster lab
+
+`deploy/k8s-lab` cài cả hạ tầng lẫn NextShop lên một cluster kubeadm nhỏ (một máy worker, không có StorageClass,
+HAProxy ingress qua NodePort 32080), không cần registry hay tên miền:
+
+```bash
+KUBECONFIG=<kubeconfig của lab> WORKER=ubuntu@192.168.29.21 deploy/k8s-lab/deploy.sh
+```
+
+- Build image bằng `docker compose`, gắn tag theo commit và nạp thẳng vào containerd của máy worker
+  (`docker save | ssh ... ctr images import`, `imagePullPolicy: Never`). `SKIP_IMAGES=1` dùng lại image đã nạp.
+- `infra.yaml`: Postgres, Redis, RabbitMQ, Meilisearch, SeaweedFS, Mailpit, mỗi thứ một bản, dữ liệu ở
+  `/data/nextshop/<tên>` trên máy worker. Ở production service không tự tạo database nên script tạo sẵn.
+- Lần đầu sinh mật khẩu ngẫu nhiên vào Secret `nextshop-infra` và `nextshop-secrets`; chạy lại thì giữ nguyên.
+- `values.yaml`: một bản mỗi service, request bộ nhớ nhỏ, không HPA/PDB, cookie không `Secure` (HTTP), thanh toán
+  và vận chuyển giả lập, email vào Mailpit.
+- Địa chỉ dùng tên miền miễn phí sslip.io trỏ về IP máy worker: web `http://nextshop.<IP>.sslip.io:32080`,
+  hộp thư thử `http://<IP>:32025`, kho S3 (trình duyệt tải ảnh lên) `http://<IP>:32333`.
+- Cuối cùng nạp dữ liệu demo (`SEED=0` để bỏ qua); tài khoản như ở dev.
+
 ## Quan sát hệ thống
 
 Phần chung của mọi service nằm trong `@nextshop/platform/service` (`createServiceApp`):

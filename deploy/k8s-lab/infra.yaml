@@ -1,0 +1,230 @@
+# Hạ tầng cho bản cài thử trên cluster lab (một máy worker, không có StorageClass): Postgres, Redis, RabbitMQ,
+# Meilisearch, SeaweedFS (kho S3), Mailpit. Mỗi thứ một bản, dữ liệu nằm ở /data/nextshop/<tên> trên máy worker.
+# Mật khẩu ở Secret nextshop-infra (deploy.sh tạo). Môi trường thật: dùng dịch vụ managed hoặc chart riêng.
+apiVersion: v1
+kind: Namespace
+metadata: { name: nextshop }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: postgres, namespace: nextshop }
+spec:
+  selector: { app: postgres }
+  ports: [{ port: 5432 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: postgres, namespace: nextshop, labels: { app: postgres } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: postgres } }
+  template:
+    metadata: { labels: { app: postgres } }
+    spec:
+      nodeSelector: { kubernetes.io/hostname: k8s-worker }
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          env:
+            - { name: POSTGRES_USER, value: nextshop }
+            - { name: POSTGRES_DB, value: nextshop }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: nextshop-infra, key: POSTGRES_PASSWORD } }
+          ports: [{ containerPort: 5432 }]
+          readinessProbe:
+            exec: { command: [pg_isready, -U, nextshop, -d, nextshop] }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 512Mi }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+      volumes:
+        - name: data
+          hostPath: { path: /data/nextshop/postgres, type: DirectoryOrCreate }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: redis, namespace: nextshop }
+spec:
+  selector: { app: redis }
+  ports: [{ port: 6379 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: redis, namespace: nextshop, labels: { app: redis } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: redis } }
+  template:
+    metadata: { labels: { app: redis } }
+    spec:
+      nodeSelector: { kubernetes.io/hostname: k8s-worker }
+      containers:
+        - name: redis
+          image: redis:8-alpine
+          args: [redis-server, --appendonly, "yes"]
+          ports: [{ containerPort: 6379 }]
+          readinessProbe:
+            exec: { command: [redis-cli, ping] }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes:
+        - name: data
+          hostPath: { path: /data/nextshop/redis, type: DirectoryOrCreate }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: rabbitmq, namespace: nextshop }
+spec:
+  selector: { app: rabbitmq }
+  ports: [{ name: amqp, port: 5672 }, { name: ui, port: 15672 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: rabbitmq, namespace: nextshop, labels: { app: rabbitmq } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: rabbitmq } }
+  template:
+    metadata: { labels: { app: rabbitmq } }
+    spec:
+      nodeSelector: { kubernetes.io/hostname: k8s-worker }
+      # Tên máy cố định: RabbitMQ lưu dữ liệu theo tên node.
+      hostname: rabbitmq
+      containers:
+        - name: rabbitmq
+          image: rabbitmq:4-management-alpine
+          env:
+            - { name: RABBITMQ_DEFAULT_USER, value: nextshop }
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom: { secretKeyRef: { name: nextshop-infra, key: RABBITMQ_PASSWORD } }
+          ports: [{ containerPort: 5672 }, { containerPort: 15672 }]
+          readinessProbe:
+            exec: { command: [rabbitmq-diagnostics, -q, check_port_connectivity] }
+            periodSeconds: 10
+            timeoutSeconds: 10
+          resources:
+            requests: { cpu: 50m, memory: 192Mi }
+            limits: { memory: 512Mi }
+          volumeMounts: [{ name: data, mountPath: /var/lib/rabbitmq }]
+      volumes:
+        - name: data
+          hostPath: { path: /data/nextshop/rabbitmq, type: DirectoryOrCreate }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: meilisearch, namespace: nextshop }
+spec:
+  selector: { app: meilisearch }
+  ports: [{ port: 7700 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: meilisearch, namespace: nextshop, labels: { app: meilisearch } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: meilisearch } }
+  template:
+    metadata: { labels: { app: meilisearch } }
+    spec:
+      nodeSelector: { kubernetes.io/hostname: k8s-worker }
+      containers:
+        - name: meilisearch
+          image: getmeili/meilisearch:v1.13
+          env:
+            - { name: MEILI_ENV, value: production }
+            - { name: MEILI_NO_ANALYTICS, value: "true" }
+            - name: MEILI_MASTER_KEY
+              valueFrom: { secretKeyRef: { name: nextshop-infra, key: MEILI_MASTER_KEY } }
+          ports: [{ containerPort: 7700 }]
+          readinessProbe:
+            httpGet: { path: /health, port: 7700 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 512Mi }
+          volumeMounts: [{ name: data, mountPath: /meili_data }]
+      volumes:
+        - name: data
+          hostPath: { path: /data/nextshop/meilisearch, type: DirectoryOrCreate }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: seaweedfs, namespace: nextshop }
+spec:
+  selector: { app: seaweedfs }
+  ports: [{ port: 8333 }]
+---
+# Trình duyệt PUT ảnh thẳng lên kho S3 (presigned URL) nên cổng S3 phải mở ra ngoài cluster.
+apiVersion: v1
+kind: Service
+metadata: { name: seaweedfs-public, namespace: nextshop }
+spec:
+  type: NodePort
+  selector: { app: seaweedfs }
+  ports: [{ port: 8333, nodePort: 32333 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: seaweedfs, namespace: nextshop, labels: { app: seaweedfs } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: seaweedfs } }
+  template:
+    metadata: { labels: { app: seaweedfs } }
+    spec:
+      nodeSelector: { kubernetes.io/hostname: k8s-worker }
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:4.56
+          args: [server, -dir=/data, -s3, -s3.port=8333, -s3.config=/etc/seaweedfs/s3.json, -volume.max=0]
+          ports: [{ containerPort: 8333 }]
+          readinessProbe:
+            httpGet: { path: /cluster/status, port: 9333 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: config, mountPath: /etc/seaweedfs, readOnly: true }
+      volumes:
+        - name: data
+          hostPath: { path: /data/nextshop/seaweedfs, type: DirectoryOrCreate }
+        - name: config
+          secret: { secretName: nextshop-infra, items: [{ key: s3.json, path: s3.json }] }
+---
+# Hộp thư thử: mọi email của bản lab vào đây, không gửi ra ngoài.
+apiVersion: v1
+kind: Service
+metadata: { name: mailpit, namespace: nextshop }
+spec:
+  type: NodePort
+  selector: { app: mailpit }
+  ports: [{ port: 8025, nodePort: 32025 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: mailpit, namespace: nextshop, labels: { app: mailpit } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: mailpit } }
+  template:
+    metadata: { labels: { app: mailpit } }
+    spec:
+      containers:
+        - name: mailpit
+          image: axllent/mailpit:v1.27
+          ports: [{ containerPort: 8025 }]
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }

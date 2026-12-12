@@ -1,0 +1,56 @@
+# Giá trị cho cluster lab (deploy.sh): image nạp sẵn vào containerd của máy worker, một bản mỗi service,
+# HTTP qua NodePort của HAProxy ingress, thanh toán và vận chuyển giả lập, email vào Mailpit.
+# deploy.sh đặt thêm image.tag, ingress.host và publicUrl.
+image:
+  registry: docker.io/library
+  prefix: nextshop-
+  pullPolicy: Never
+
+defaults:
+  resources:
+    requests: { cpu: 25m, memory: 96Mi }
+    limits: { memory: 384Mi }
+  pdb: null
+
+services:
+  identity:
+    replicas: 1
+    env:
+      # Lab chạy HTTP: cookie Secure thì trình duyệt không gửi lại.
+      COOKIE_SECURE: "false"
+  core: { replicas: 1 }
+  ordering:
+    replicas: 1
+    env:
+      SHIPPING_SANDBOX: "true"
+  search: { replicas: 1 }
+  media: { replicas: 1 }
+  payment:
+    replicas: 1
+    env:
+      PAYMENT_PROVIDER: sandbox
+      PAYMENT_ALLOW_SANDBOX: "true"
+  notification:
+    replicas: 1
+    env:
+      MAIL_CATCHER_URL: http://mailpit:8025
+  chat: { replicas: 1 }
+  gateway:
+    replicas: 1
+    hpa: null
+
+web:
+  replicas: 1
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+
+ingress:
+  className: haproxy
+  tls: { enabled: false }
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: null
+    nginx.ingress.kubernetes.io/proxy-read-timeout: null
+    nginx.ingress.kubernetes.io/proxy-body-size: null
+    # Luồng SSE (thông báo, chat) giữ kết nối lâu.
+    haproxy.org/timeout-server: 1h

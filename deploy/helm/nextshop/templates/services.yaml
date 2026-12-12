@@ -28,6 +28,8 @@ spec:
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext: {{- toYaml $.Values.common.podSecurityContext | nindent 8 }}
+      # Không gắn biến *_PORT, *_SERVICE_HOST theo tên Service: Service `core` sinh CORE_PORT=tcp://..., trùng biến cấu hình.
+      enableServiceLinks: false
       terminationGracePeriodSeconds: {{ $.Values.common.terminationGracePeriodSeconds }}
       containers:
         - name: {{ $name }}

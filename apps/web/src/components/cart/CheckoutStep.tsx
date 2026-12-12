@@ -15,6 +15,7 @@ import { notify } from '@/lib/notify';
 import type { CartItem } from '@/types';
 import { formatVND } from '@/utils/format';
 import { PAYMENT_LABEL } from '@/utils/order-labels';
+import { newUuid } from '@/utils/uuid';
 import { AddressPicker } from './AddressPicker';
 import { PriceSummary } from './PriceSummary';
 import { RadioCard } from './RadioCard';
@@ -63,7 +64,7 @@ export function CheckoutStep({ items, blocked, voucher, options, onOptionsChange
     if (!currentUser) return openLogin('Đăng nhập để đặt hàng.');
     if (!address) return notify.error('Hãy thêm địa chỉ nhận hàng trước khi đặt hàng.');
     if (placing || blocked) return;
-    const id = checkoutId.current ??= crypto.randomUUID();
+    const id = checkoutId.current ??= newUuid();
     const request: CheckoutRequest = {
       checkoutId: id,
       items: items.map(item => ({
