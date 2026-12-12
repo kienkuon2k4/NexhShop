@@ -4,6 +4,34 @@ Sàn thương mại điện tử đa gian hàng (người mua, người bán, qu
 
 [![Architecture diagram of kienkuon2k4/nexhshop](https://gitdiagram.com/kienkuon2k4/nexhshop/diagram.png)](https://gitdiagram.com/kienkuon2k4/nexhshop?utm_source=readme&utm_medium=picture)
 
+## Chức năng
+
+**Người mua**
+- Tìm kiếm có dấu/không dấu, chịu sai chính tả nhẹ; lọc theo ngành hàng, khoảng giá, số sao, còn hàng, gian hàng chính
+  hãng; sắp xếp, phân trang. Flash sale có suất giới hạn.
+- Trang sản phẩm (phân loại có tồn kho riêng, gợi ý mua kèm), trang gian hàng, danh sách yêu thích.
+- Giỏ hàng đồng bộ theo tài khoản; đặt hàng nhiều shop một lần, áp mã giảm giá; thanh toán COD, VietQR (payOS hoặc
+  sandbox) hoặc thẻ giả lập.
+- Sổ địa chỉ theo danh mục hành chính mới: 34 tỉnh/thành, 3.321 phường/xã (Cục Thống kê).
+- Theo dõi đơn và hành trình vận đơn, xác nhận đã nhận hàng; hủy đơn, trả hàng; tự hoàn tiền khi đơn đã trả trước
+  bị hủy hoặc trả lại.
+- Đánh giá kèm ảnh sau khi nhận hàng (mỗi sản phẩm một lần).
+- Chat với shop từ trang sản phẩm, gian hàng hoặc đơn mua; chat với ban quản trị.
+- Đăng nhập email/mật khẩu hoặc Google có mã OTP; quên mật khẩu, đổi email; thông báo trong ứng dụng và email theo
+  từng mốc của đơn; đăng ký nhận tin.
+
+**Người bán** (`/kenh-nguoi-ban`)
+- Đăng ký mở gian hàng (quản trị viên duyệt); đăng, sửa sản phẩm và ảnh, tồn kho từng phân loại, cảnh báo sắp hết hàng;
+  nội dung qua kiểm duyệt.
+- Xử lý đơn: xác nhận, bàn giao kèm đơn vị vận chuyển và mã vận đơn, cập nhật hành trình (hoặc NextShip giả lập tự
+  chạy); duyệt yêu cầu trả hàng; doanh thu và quyết toán.
+- Trả lời đánh giá, chat với người mua; đẩy top sản phẩm, đăng ký flash sale, mã giảm giá của shop; sửa trang giới
+  thiệu gian hàng.
+
+**Quản trị viên** (`/quan-tri`)
+- Duyệt hồ sơ mở shop, quản lý gian hàng, xem doanh số; hàng chờ kiểm duyệt sản phẩm và đánh giá (OpenAI hoặc bộ lọc
+  từ khóa); duyệt flash sale; theo dõi thanh toán, hoàn tiền bằng tay khi không tự hoàn được; trả lời chat hỗ trợ.
+
 ## Cấu trúc repo
 
 Monorepo dùng npm workspaces.
@@ -22,7 +50,7 @@ Monorepo dùng npm workspaces.
 | `services/core` | Backend modular monolith (Fastify + PostgreSQL + Redis): danh mục và tồn kho, voucher, shop, marketing, đánh giá, kiểm duyệt |
 | `packages/contracts` | Hợp đồng dùng chung: schema zod của API, hàm tính giá dùng cho cả web và core, domain event |
 | `packages/platform` | Hạ tầng dùng chung của các service: Postgres/migration, Redis, lỗi HTTP, xác minh token, API nội bộ, outbox/inbox RabbitMQ |
-| `docs/bao-cao` | Báo cáo bài tập lớn |
+| `docs/bao-cao` | Báo cáo bài tập lớn (bản Word) |
 | `docker-compose.yml` | Hạ tầng dev: PostgreSQL, Redis, RabbitMQ, Meilisearch, SeaweedFS (kho S3) |
 
 Mọi service sắp `src/` theo cùng một khuôn (thư mục không cần thì không có):
@@ -68,11 +96,11 @@ Các trang của web (`apps/web/src/app`):
 
 | Đường dẫn | Trang |
 |---|---|
-| `/` (`?q=` từ khóa, `?cat=` ngành hàng hoặc `flash` cho sản phẩm đang flash sale) | Trang chủ, tìm kiếm |
+| `/` (`?q=` từ khóa, `?cat=` ngành hàng hoặc `flash` cho sản phẩm đang flash sale, `?min=`/`?max=` khoảng giá, `?rating=` số sao tối thiểu, `?stock=1` còn hàng, `?mall=1` chính hãng, `?sort=`, `?page=`) | Trang chủ, tìm kiếm; trang đang lọc không cho Google lập chỉ mục |
 | `/san-pham/<slug>` | Chi tiết sản phẩm, đánh giá |
 | `/gian-hang/<mã người bán>` | Gian hàng: giới thiệu, số liệu, mã giảm giá, sản phẩm của shop |
 | `/gio-hang` | Giỏ hàng và đặt hàng |
-| `/tai-khoan` (`?tab=orders\|wishlist\|addresses\|profile`) | Đơn mua, yêu thích, sổ địa chỉ, hồ sơ (cần đăng nhập) |
+| `/tai-khoan` (`?tab=orders\|chats\|wishlist\|addresses\|profile`) | Đơn mua, tin nhắn với shop, yêu thích, sổ địa chỉ, hồ sơ (cần đăng nhập) |
 | `/dat-hang/[mã]` | Kết quả một lần đặt hàng, mã QR thanh toán |
 | `/tro-giup`, `/tro-giup/[chủ đề]` | Trung tâm trợ giúp (nội dung: `src/components/help/topics.tsx`) |
 | `/kenh-nguoi-ban` (`?tab=`, `?subtab=`) | Kênh người bán (tài khoản SELLER) |
@@ -98,6 +126,7 @@ docker compose --profile app up -d --build
 docker compose exec identity node src/scripts/seed-demo.ts
 docker compose exec core node src/scripts/seed-demo.ts
 docker compose exec ordering node src/scripts/seed-demo.ts
+docker compose exec chat node src/scripts/seed-demo.ts
 ```
 
 Ngoài hạ tầng (Postgres, Redis...), chỉ web (3000) và hộp thư thử Mailpit (http://localhost:8025) mở cổng ra máy; gateway và các service chỉ nằm trong mạng nội bộ của compose.
